@@ -36,7 +36,7 @@ npm package rather than as a rebuilt source tree.
 
 ```sh
 npm install -g @cloudcli-ai/cloudcli@1.37.11
-git clone https://github.com/<you>/YABCCF.git && cd YABCCF
+git clone https://github.com/l2near/YABCCF.git && cd YABCCF
 ./install.sh            # or ./install.sh /path/to/@cloudcli-ai/cloudcli
 ```
 
