@@ -1,6 +1,8 @@
+<p align="center"><img src="assets/icon.png" width="128" alt=""></p>
+
 # YABCCF — Yet Another Boring CloudCLI Fork
 
-A personal fork of [CloudCLI UI](https://github.com/siteboon/claudecodeui) (`@cloudcli-ai/cloudcli` **1.37.11**),
+Part of *yet another boring scripts*. A personal fork of [CloudCLI UI](https://github.com/siteboon/claudecodeui) (`@cloudcli-ai/cloudcli` **1.37.11**),
 the web UI for Claude Code, Codex, Cursor CLI and OpenCode. It is shipped as an overlay on top of the
 npm package rather than as a rebuilt source tree.
 

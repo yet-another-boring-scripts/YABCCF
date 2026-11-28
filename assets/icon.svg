@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>yet another boring scripts</title>
+  <rect width="512" height="512" rx="112" fill="#24292f"/>
+  <rect x="56" y="72" width="400" height="368" rx="36" fill="#2f353d" stroke="#3d444d" stroke-width="6"/>
+  <circle cx="104" cy="118" r="11" fill="#57606a"/>
+  <circle cx="140" cy="118" r="11" fill="#57606a"/>
+  <circle cx="176" cy="118" r="11" fill="#57606a"/>
+  <text x="256" y="318" text-anchor="middle" font-family="Liberation Mono, DejaVu Sans Mono, monospace" font-weight="700" font-size="150" fill="#d0d7de">-_-</text>
+  <text x="96" y="398" font-family="Liberation Mono, DejaVu Sans Mono, monospace" font-weight="700" font-size="44" fill="#8c959f">$</text>
+  <rect x="136" y="366" width="26" height="40" fill="#8c959f"/>
+</svg>

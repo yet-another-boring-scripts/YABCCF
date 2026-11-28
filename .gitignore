@@ -1,5 +1,6 @@
 node_modules/
-*.png
+tools/*.png
+crawl/
 tok
 final.js
 final.prev.js
