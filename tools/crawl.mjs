@@ -1,0 +1,24 @@
+// Visits the main views, records console errors / failed requests per step, screenshots each into crawl/.
+import { createRequire } from 'node:module';
+import fs from 'node:fs';
+const require = createRequire('/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli/package.json');
+const { chromium } = require('playwright-core');
+const tok = fs.readFileSync('/home/dev/cloudcli-hub/tok', 'utf8').trim();
+const [w = 1280, h = 800, dark = ''] = process.argv.slice(2);
+const b = await chromium.launch({ args: ['--no-sandbox'] });
+const ctx = await b.newContext({ viewport: { width: +w, height: +h }, serviceWorkers: 'block', colorScheme: dark ? 'dark' : 'light' });
+await ctx.addInitScript(t => localStorage.setItem('auth-token', t), tok);
+const p = await ctx.newPage();
+let step = 'load'; const log = [];
+p.on('pageerror', e => log.push(`[${step}] pageerror: ${e.message.slice(0, 200)}`));
+p.on('console', m => (m.type() === 'error' || m.type() === 'warning') && log.push(`[${step}] ${m.type()}: ${m.text().slice(0, 220)}`));
+p.on('response', r => r.status() >= 400 && log.push(`[${step}] HTTP ${r.status()} ${r.request().method()} ${r.url().replace('http://localhost:3001', '')}`));
+p.on('requestfailed', r => !r.url().includes('/ws') && log.push(`[${step}] FAILED ${r.url().slice(0, 120)} ${r.failure()?.errorText}`));
+const shot = async (name) => p.screenshot({ path: `crawl/${name}.png` });
+const run = async (name, fn) => { step = name; try { await fn(); await p.waitForTimeout(1200); await shot(name); } catch (e) { log.push(`[${name}] STEP FAILED: ${e.message.split('\n')[0]}`); } };
+const btn = (re) => p.locator('button:visible', { hasText: re }).first();
+await p.goto('http://localhost:3001/', { waitUntil: 'networkidle' }); await p.waitForTimeout(2000); await shot('00-home');
+for (const steps of JSON.parse(fs.readFileSync(0, 'utf8'))) await run(steps[0], () => eval(`(async () => { ${steps[1]} })()`));
+fs.writeFileSync('crawl/log.txt', log.join('\n'));
+console.log(log.length ? log.join('\n') : 'clean');
+await b.close();
