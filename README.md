@@ -20,6 +20,31 @@ npm package rather than as a rebuilt source tree.
   - **Combos**: one picker entry that falls back across models/accounts on usage thresholds, errors or rate limits.
 - GitHub star, issue/Discord links, Prompt Vault and Pro upsells removed.
 
+**Agent plugins** (OpenCode-style plugins inside Claude Code chats)
+- Drop plugin files (`.ts`, `.js`, `.mjs`, each `export default { setup(ctx) }`, the same format OpenCode loads) into
+  `~/.cloudcli/agent-plugins`. A sidebar entry lists them, shows the hooks each one uses and any load error, and has
+  an on/off switch and a reload button.
+- They run in a separate process, so a slow or crashing plugin (for example `tsc` in a typecheck plugin) cannot stall
+  the server. A plugin call that takes too long is skipped, and the worker restarts after three in a row.
+- What a plugin can do, by OpenCode hook:
+
+  | OpenCode hook | Claude Code event | Effect |
+  |---|---|---|
+  | `tool.execute.before` | `PreToolUse` | `throw` denies the tool call; an edited `input` replaces the call's input |
+  | `tool.execute.after` | `PostToolUse`, `PostToolUseFailure` | an edited `result.output` / `result.content` replaces what the model reads (Bash, Read, Grep, WebFetch); for other tools the text becomes a note |
+  | `session.prompt` | `UserPromptSubmit` | sees the user's message, e.g. to switch modes |
+  | `session.context` | `UserPromptSubmit`, after each tool | `event.system` rules go out once per change; text added to the end of the last message goes out as a note |
+  | `session.compaction` | `PreCompact` | runs before the conversation is compacted |
+
+- **Steering:** notes travel as `additionalContext`, which the model reads at its next step of the same turn, and
+  `ctx.session.steer(sessionID, text)` pushes a message straight into the running turn.
+- Limits, stated plainly: Claude Code keeps its own history, so plugins cannot rewrite earlier messages (the sliding
+  pruning of `prune-tool-outputs` has nothing to act on, while its output compression does); tool names are mapped to
+  OpenCode's (`Bash` is `shell`, `Read` is `read`, ...) and `file_path` arrives as `filePath`.
+- The [yaoofp](https://github.com/yet-another-boring-scripts/yaoofp) pack works unchanged. Checked against a real model:
+  smart outline reads (a 12 KB file read as 2.4 KB), Bash output compression (3.0 KB to 0.6 KB), the guard against
+  destructive commands, and standing rules.
+
 **Chat**
 - **Auto steer**: while a turn runs, Enter steers the message into it (read at the next tool call); Ctrl/⌘+Enter
   queues it for after. Steered messages keep their place when the history reloads.
@@ -42,7 +67,7 @@ git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd YABCCF
 ./install.sh            # or ./install.sh /path/to/@cloudcli-ai/cloudcli
 ```
 
-The script backs up what it replaces. Then restart CloudCLI. Optional environment: `TELEGRAM_BOT_TOKEN`
+The script backs up what it replaces. Then restart CloudCLI (the plugin host and its routes are server code). Optional environment: `TELEGRAM_BOT_TOKEN`
 (default bot for notifications) and `CLOUDCLI_VPS_HOST` (used in the PC bridge setup guide).
 
 ## Layout
@@ -53,9 +78,24 @@ The script backs up what it replaces. Then restart CloudCLI. Optional environmen
 | `src/bundle.pretty.js` | The UI bundle, pretty-printed: the source the client is built from |
 | `src/hub.jsx` | Sidebar usage card, Agents and Models dialogs, Clawd |
 | `patches/client-bundle.diff` | Every change to the stock UI bundle, for review |
-| `tools/` | Build (`deploy.sh`), TDZ checks, Tailwind class check, Playwright screenshots and site crawler |
+| `tools/` | Build (`deploy.sh`), TDZ checks, Tailwind class check, Playwright screenshots and site crawler, `server-test.mjs`, `agent-plugins-e2e.mjs` |
+| `tests/` | `agent-plugins.test.mjs`: plugin host wiring into the runtime and routes, no model needed |
 
 Only Tailwind classes already present in the stock CSS work; `tools/build-hub.mjs` lists missing ones.
+
+Tests (against an installed copy; set `CLOUDCLI_APP` if it is not the global npm install):
+
+```sh
+node --test tests/agent-plugins.test.mjs     # plugin host: hooks, deny, output rewrite, steer, toggle (offline)
+node tools/server-test.mjs                   # provider routes incl. /agent-plugins
+node tools/agent-plugins-e2e.mjs             # the same host against a real model (a few Haiku calls)
+```
+
+Install the yaoofp pack on the server:
+
+```sh
+mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yaoofp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yaoofp-main/plugins
+```
 
 ## License
 

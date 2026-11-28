@@ -4,6 +4,7 @@ const APP = '/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@clou
 const require = createRequire(APP + '/package.json');
 const express = require('express');
 const routes = (await import(APP + '/dist-server/server/modules/providers/provider.routes.js')).default;
+process.env.CLOUDCLI_AGENT_PLUGINS_DIR ??= '/tmp/agent-plugins-route-test-empty';
 const app = express();
 app.use(express.json());
 app.use('/api/providers', routes);
@@ -32,6 +33,15 @@ try {
   ok(f.status === 400, 'discover refused for cursor', f.status);
   const t = await call('POST', '/claude/models/test', { modelId: 'qa-two', baseUrl: 'https://api.deepseek.com/anthropic' });
   ok(t.status === 200 && t.json.data?.status === 401, 'test uses saved key', `${t.status} upstream=${t.json.data?.status}`);
+  // agent plugins: list, toggle, reload and input validation (the plugin folder is a throwaway one)
+  const ap = await call('GET', '/agent-plugins');
+  ok(ap.status === 200 && Array.isArray(ap.json.data?.plugins) && typeof ap.json.data?.dir === 'string', 'agent-plugins lists plugins', ap.status);
+  const apBad = await call('PUT', '/agent-plugins/anything', { enabled: 'yes' });
+  ok(apBad.status === 400, 'agent-plugins toggle rejects a non-boolean', apBad.status);
+  const apMissing = await call('PUT', '/agent-plugins/not-installed', { enabled: false });
+  ok(apMissing.status === 404, 'agent-plugins toggle of an unknown plugin is 404', apMissing.status);
+  const apReload = await call('POST', '/agent-plugins/reload');
+  ok(apReload.status === 200, 'agent-plugins reload', apReload.status);
   const ev = await call('DELETE', '/combos/events');
   ok(ev.status === 200, 'clear combo events', ev.status);
 } finally {

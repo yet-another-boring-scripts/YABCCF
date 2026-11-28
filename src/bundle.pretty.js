@@ -132709,6 +132709,8 @@ function Hat({
       variant: "rail"
     }), s.jsx(HubModelsNav, {
       variant: "rail"
+    }), s.jsx(HubPluginsNav, {
+      variant: "rail"
     }), s.jsx("button", {
       onClick: t,
       className: "group flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80",
@@ -132837,7 +132839,7 @@ function Gat({
       })]
     }), s.jsx("div", {
       className: "nav-divider"
-    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx("div", {
+    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx("div", {
       className: "hidden px-2 pb-1.5 md:block",
       children: s.jsxs("button", {
         className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",

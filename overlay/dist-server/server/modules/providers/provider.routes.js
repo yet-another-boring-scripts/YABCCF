@@ -12,6 +12,7 @@ import { telegramService } from '../../modules/providers/services/telegram.servi
 import { marketplaceService } from '../../modules/providers/services/marketplace.service.js';
 import { autonomousAgentService } from '../../modules/providers/services/autonomous-agent.service.js';
 import { promptVaultService } from '../../modules/providers/services/prompt-vault.service.js';
+import { agentPluginsService } from '../../modules/providers/services/agent-plugins.service.js';
 import { modelRouterService } from '../../modules/providers/services/model-router.service.js';
 import { providerTokenUsageService } from '../../modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '../../modules/providers/services/skills.service.js';
@@ -1191,6 +1192,22 @@ router.delete('/autonomous-agents/:agentId', asyncHandler(async (req, res) => {
     const agentId = readPathParam(req.params.agentId, 'agentId').trim();
     const agent = autonomousAgentService.deleteAgent(agentId);
     res.json(createApiSuccessResponse({ agent }));
+}));
+
+router.get('/agent-plugins', asyncHandler(async (_req, res) => {
+    res.json(createApiSuccessResponse(await agentPluginsService.status()));
+}));
+
+router.post('/agent-plugins/reload', asyncHandler(async (_req, res) => {
+    res.json(createApiSuccessResponse(await agentPluginsService.reload()));
+}));
+
+router.put('/agent-plugins/:name', asyncHandler(async (req, res) => {
+    const name = readPathParam(req.params.name, 'name').trim();
+    if (typeof req.body?.enabled !== 'boolean') {
+        throw new AppError('enabled must be true or false.', { code: 'INVALID_REQUEST_BODY', statusCode: 400 });
+    }
+    res.json(createApiSuccessResponse(await agentPluginsService.setEnabled(name, req.body.enabled)));
 }));
 
 router.get('/prompts', asyncHandler(async (_req, res) => {

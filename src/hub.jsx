@@ -1,6 +1,6 @@
 // Hub UI spliced into the CloudCLI bundle: sidebar Claude usage, Agents (scheduled agents) and Models (custom models, OpenRouter, combos).
 // Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo).
-const { HubAgentsNav, HubModelsNav, HubUsageCard, HubOpenModels, HubClawd } = (() => {
+const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, HubClawd } = (() => {
   const ICONS = __ICONS__;
   const iconCache = {};
   function Icon({ name, className = "h-4 w-4" }) {
@@ -1512,9 +1512,76 @@ const { HubAgentsNav, HubModelsNav, HubUsageCard, HubOpenModels, HubClawd } = ((
     );
   }
 
+  /* ---------- Agent plugins ---------- */
+
+  const HOOK_LABELS = { "session.prompt": "prompt", "session.context": "context", "tool.execute.before": "before tool", "tool.execute.after": "after tool", "session.compaction": "compaction", "session.retry": "retry" };
+
+  function PluginsDialog({ onClose }) {
+    const [info, setInfo] = f.useState(null);
+    const [busy, setBusy] = f.useState(null);
+    const [error, setError] = f.useState("");
+    const load = f.useCallback(async () => {
+      try { setInfo(await api("/agent-plugins")); setError(""); } catch (e) { setError(e.message); setInfo((i) => i || { dir: "", plugins: [] }); }
+    }, []);
+    usePoll(load, 15000);
+    const run = async (key, fn) => {
+      setBusy(key);
+      setError("");
+      try { setInfo(await fn()); } catch (e) { setError(e.message); } finally { setBusy(null); }
+    };
+    const reload = (
+      <button type="button" className={btnSecondary} disabled={busy === "reload"} onClick={() => run("reload", () => api("/agent-plugins/reload", "POST", {}))}>
+        <Icon name="refresh-cw" className={`h-3.5 w-3.5 ${busy === "reload" ? "animate-spin" : ""}`} />Reload
+      </button>
+    );
+    const plugins = info?.plugins || [];
+    return (
+      <DialogFrame title="Agent plugins" onClose={onClose} actions={reload}
+        subtitle="OpenCode-style plugins that run inside Claude Code chats: shorten tool output, block dangerous commands, add notes and steer the agent mid-turn.">
+        <div className="space-y-4">
+          {(error || info?.error) && <Alert>{error || info.error}</Alert>}
+          {info === null && <p className="py-12 text-center text-xs text-muted-foreground">Loading…</p>}
+          {info && plugins.length === 0 && (
+            <EmptyState icon="puzzle" title="No plugins installed"
+              text={`Put plugin files (.ts, .js or .mjs, each exporting { setup(ctx) }) into ${info.dir || "the agent-plugins folder"}, then press Reload. To get the yaoofp pack run the line below on the server.`}
+              action={<code className="mt-4 block max-w-full select-all overflow-x-auto whitespace-pre rounded-md bg-muted px-3 py-2 text-left font-mono text-[11px] text-foreground">{"mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yaoofp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yaoofp-main/plugins"}</code>} />
+          )}
+          {plugins.map((p) => (
+            <div key={p.name} className="rounded-lg border border-border bg-card p-3">
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-mono text-sm text-foreground">{p.name}</div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {Object.keys(p.hooks || {}).map((k) => (
+                      <span key={k} className="rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{HOOK_LABELS[k] || k}</span>
+                    ))}
+                    {p.enabled && !p.error && Object.keys(p.hooks || {}).length === 0 && <span className="text-[11px] text-muted-foreground">no hooks</span>}
+                    {!p.enabled && <span className="text-[11px] text-muted-foreground">off</span>}
+                  </div>
+                </div>
+                <Switch checked={p.enabled} disabled={busy === p.name} label={p.enabled ? `Turn ${p.name} off` : `Turn ${p.name} on`} onChange={() => run(p.name, () => api(`/agent-plugins/${encodeURIComponent(p.name)}`, "PUT", { enabled: !p.enabled }))} />
+              </div>
+              {p.error && <p className="mt-2 break-words text-xs text-red-500">{p.error}</p>}
+            </div>
+          ))}
+          {plugins.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              Folder: <span className="font-mono">{info.dir}</span>. A change applies from the next message that starts a new run.
+              {info.commands?.length > 0 && ` Commands registered by plugins: ${info.commands.map((c) => c.name).join(", ")}.`}
+            </p>
+          )}
+        </div>
+      </DialogFrame>
+    );
+  }
+
+  function HubPluginsNav({ variant = "footer" }) {
+    return <NavEntry variant={variant} icon="puzzle" label="Agent plugins" onClick={() => showHost(<PluginsDialog onClose={closeHost} />)} />;
+  }
+
   function HubModelsNav({ variant = "footer" }) {
     return <NavEntry variant={variant} icon="layers" label="Models" onClick={() => HubOpenModels("claude")} />;
   }
 
-  return { HubAgentsNav, HubModelsNav, HubUsageCard, HubOpenModels, HubClawd };
+  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, HubClawd };
 })();

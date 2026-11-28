@@ -22,6 +22,7 @@ import { resolveClaudeCodeExecutablePath } from '../../../../shared/claude-cli-p
 import { askClaudeSideQuestion } from '../../../../modules/providers/list/claude/claude-side-question.provider.js';
 import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '../../../../modules/notifications/index.js';
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
+import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '../../../../shared/utils.js';
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`)
@@ -1149,6 +1150,13 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
                         }]
                 }]
         };
+        // OpenCode-style plugins (~/.cloudcli/agent-plugins): null when none are installed.
+        const pluginHooks = agentPluginsService.hooksFor({
+            cwd: options.cwd,
+            model: resolvedModel || options.model,
+            steer: (text) => steerIntoTurn({ command: text, messageId: crypto.randomUUID() }),
+        });
+        if (pluginHooks) Object.assign(sdkOptions.hooks, pluginHooks);
         // An MCP server asking the person for input mid-call ("elicitation"). The
         // CLI declares form and URL elicitation support to every server, and without
         // this callback the SDK answers each request with `decline` itself — the
