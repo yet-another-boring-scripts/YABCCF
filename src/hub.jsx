@@ -1565,6 +1565,14 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
                   </div>
                 ))}
               </dl>
+              <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-foreground">Compact long chats at</div>
+                  <div className="text-xs text-muted-foreground">Claude re-reads the whole chat on every step, so a 400K chat costs far more than a 150K one. It compacts about 33K tokens before this size. Applies to new chats.</div>
+                </div>
+                <Segmented label="Compact long chats at" value={String(pack.contextCap ?? 0)} onChange={(tokens) => run("cap", async () => { setPack(await api("/agent-plugins/pack/cap", "PUT", { tokens: Number(tokens) })); return info; })}
+                  options={[["0", "Off"], ["150000", "150K"], ["200000", "200K"], ["300000", "300K"]]} />
+              </div>
               <p className="mt-2 text-xs text-muted-foreground">
                 {pack.preset === "save-tokens" ? "Prunes old tool results continuously and keeps replies terse." : pack.preset === "save-money" ? "Keeps the prompt cache warm: prunes old tool results in batches." : "Custom settings, changed in the yabtsp panel."}
                 {" "}Savings since the server started; tokens are estimated as characters / 4.

@@ -24,6 +24,12 @@ The unshortened text is saved to a file that the shortened output points to, so 
 the rest. Claude Code only lets hooks shorten the output of commands that succeeded, so failing test runs are not
 shortened here; the yabtsp README lists this and the other limits.
 
+The bigger lever is chat length: Claude re-reads the whole chat on every step, so the plugin dialog also has
+**Compact long chats at** (on at 200K by default, new chats only; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set on the
+server wins). Measured and estimated numbers, with their limits, are in the yabtsp README. The benchmark behind them is
+`tools/savings-bench.mjs`; it takes the model and key from `BENCH_*` environment variables and keeps your Claude login
+and plugin settings out of the run.
+
 ## What's different
 
 **Sidebar**

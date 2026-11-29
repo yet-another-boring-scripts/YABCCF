@@ -1202,6 +1202,10 @@ router.put('/agent-plugins/pack/preset', asyncHandler(async (req, res) => {
     res.json(createApiSuccessResponse(await agentPluginsService.setPreset(req.body?.name)));
 }));
 
+router.put('/agent-plugins/pack/cap', asyncHandler(async (req, res) => {
+    res.json(createApiSuccessResponse(await agentPluginsService.setCap(req.body?.tokens)));
+}));
+
 router.get('/agent-plugins', asyncHandler(async (_req, res) => {
     res.json(createApiSuccessResponse(await agentPluginsService.status()));
 }));

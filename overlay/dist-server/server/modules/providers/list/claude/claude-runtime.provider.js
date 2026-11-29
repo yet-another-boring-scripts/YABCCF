@@ -245,6 +245,7 @@ export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null) 
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
         DISABLE_TELEMETRY: '1',
         DO_NOT_TRACK: '1',
+        ...agentPluginsService.claudeEnv(),
         ...hostEnv,
         CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS),
     };

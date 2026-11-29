@@ -275,13 +275,43 @@ async function packStatus() {
         available: true,
         version: r.json.version,
         preset: r.json.settings?.optimizationPreset ?? 'custom',
+        contextCap: r.json.settings?.contextCap ?? 0,
         tokensSavedEst: r.json.tokensSavedEst ?? 0,
         metrics: { charsSaved: m.charsSaved ?? 0, outputsShortened: (m.rtkCompressed ?? 0) + (m.prunedOutputs ?? 0), outlines: m.smartOutlines ?? 0, duplicateReads: m.dedupReads ?? 0, blocked: m.destructiveBlocked ?? 0 },
     };
 }
 
+// Defaults for the Claude CLI that come from the pack settings, read when a session starts (a host env var still wins).
+// contextCap = the auto-compact window: Claude Code compacts the chat roughly 33K tokens before it, so long chats stop
+// re-reading hundreds of thousands of cached tokens on every step. A missing key means the pack default (the file may predate it).
+const DEFAULT_CONTEXT_CAP = 200000;
+function claudeEnv() {
+    if (!listFiles().includes('pack-dashboard.ts')) return {};
+    try {
+        const cap = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.config', 'opencode', 'yabtsp-settings.json'), 'utf8')).contextCap ?? DEFAULT_CONTEXT_CAP;
+        return Number.isFinite(cap) && cap >= 60000 ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(Math.round(cap)) } : {};
+    }
+    catch {
+        return { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(DEFAULT_CONTEXT_CAP) };
+    }
+}
+
 export const agentPluginsService = {
     packStatus,
+    claudeEnv,
+    async setCap(tokens) {
+        const n = Number(tokens);
+        if (!Number.isFinite(n) || (n !== 0 && (n < 60000 || n > 1000000))) {
+            throw new AppError('tokens must be 0 (off) or between 60000 and 1000000.', { code: 'INVALID_CAP', statusCode: 400 });
+        }
+        const cur = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
+        if (!cur.ok || !cur.available || cur.status !== 200 || !cur.json?.settings) {
+            throw new AppError('The yabtsp plugin is not available.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        }
+        const r = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/settings', body: { ...cur.json.settings, contextCap: Math.round(n) } }, TIMEOUT.status);
+        if (!r.ok || r.status !== 200) throw new AppError('The yabtsp plugin did not accept the setting.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        return packStatus();
+    },
     async setPreset(name) {
         if (!PRESETS.includes(name)) {
             throw new AppError(`preset must be one of: ${PRESETS.join(', ')}.`, { code: 'INVALID_PRESET', statusCode: 400 });

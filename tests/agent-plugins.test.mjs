@@ -2,7 +2,7 @@
 //   node --test tests/agent-plugins.test.mjs            (CLOUDCLI_APP=<path to @cloudcli-ai/cloudcli> if not the global install)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,7 +13,7 @@ const providers = `${APP}/dist-server/server/modules/providers`;
 const pluginsDir = await mkdtemp(path.join(os.tmpdir(), 'agent-plugins-'));
 process.env.CLOUDCLI_AGENT_PLUGINS_DIR = pluginsDir; // read on every call, so each test can fill or empty it
 
-const { queryClaudeSDK } = await import(`${providers}/list/claude/claude-runtime.provider.js`);
+const { queryClaudeSDK, buildClaudeSdkEnv } = await import(`${providers}/list/claude/claude-runtime.provider.js`);
 const { ClaudeSessionsProvider } = await import(`${providers}/list/claude/claude-sessions.provider.js`);
 const { CLAUDE_PREDEFINED_MODELS } = await import(`${providers}/list/claude/claude-models.provider.js`);
 const { agentPluginsService, responseText } = await import(`${providers}/services/agent-plugins.service.js`);
@@ -154,10 +154,35 @@ test('the yabtsp panel state and preset are reachable through the host', async (
   assert.equal(none.available, false, 'no panel registered yet');
   await writeFile(path.join(pluginsDir, 'zz-pack.mjs'), PACK_FIXTURE); await agentPluginsService.reload();
   const st = await agentPluginsService.packStatus();
-  assert.deepEqual(st, { available: true, version: '9.9.9', preset: 'save-money', tokensSavedEst: 1234, metrics: { charsSaved: 4936, outputsShortened: 5, outlines: 1, duplicateReads: 4, blocked: 1 } });
+  assert.deepEqual(st, { available: true, version: '9.9.9', preset: 'save-money', contextCap: 0, tokensSavedEst: 1234, metrics: { charsSaved: 4936, outputsShortened: 5, outlines: 1, duplicateReads: 4, blocked: 1 } });
   assert.equal((await agentPluginsService.setPreset('save-tokens')).preset, 'save-tokens');
   await assert.rejects(() => agentPluginsService.setPreset('free-lunch'), /preset must be one of/);
   await rm(path.join(pluginsDir, 'zz-pack.mjs')); await agentPluginsService.reload();
+});
+
+test('the pack context cap becomes the Claude auto-compact window; a host value wins', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-plugins-home-'));
+  const prevHome = process.env.HOME; process.env.HOME = home; // os.homedir() follows it, so the real settings stay untouched
+  const settings = path.join(home, '.config', 'opencode', 'yabtsp-settings.json');
+  const window = () => agentPluginsService.claudeEnv().CLAUDE_CODE_AUTO_COMPACT_WINDOW;
+  try {
+    assert.equal(window(), undefined, 'no pack installed: nothing to set');
+    await writeFile(path.join(pluginsDir, 'pack-dashboard.ts'), 'export default {}');
+    assert.equal(window(), '200000', 'pack installed, no settings file yet: the pack default');
+    await mkdir(path.dirname(settings), { recursive: true });
+    for (const [content, want] of [['{"contextCap":300000}', '300000'], ['{"contextCap":0}', undefined], ['{"contextCap":1000}', undefined], ['{"ponytailLevel":"full"}', '200000'], ['not json', '200000']]) {
+      await writeFile(settings, content);
+      assert.equal(window(), want, content);
+    }
+    await writeFile(settings, '{"contextCap":250000}');
+    assert.equal(buildClaudeSdkEnv({}).CLAUDE_CODE_AUTO_COMPACT_WINDOW, '250000');
+    assert.equal(buildClaudeSdkEnv({ CLAUDE_CODE_AUTO_COMPACT_WINDOW: '123456' }).CLAUDE_CODE_AUTO_COMPACT_WINDOW, '123456');
+    await assert.rejects(() => agentPluginsService.setCap(5000), /tokens must be 0/);
+  } finally {
+    process.env.HOME = prevHome;
+    await rm(path.join(pluginsDir, 'pack-dashboard.ts'), { force: true });
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test.after(async () => { await agentPluginsService.reload(); await rm(pluginsDir, { recursive: true, force: true }); });
