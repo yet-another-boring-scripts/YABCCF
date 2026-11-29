@@ -126,6 +126,9 @@ Tests (against an installed copy; set `CLOUDCLI_APP` if it is not the global npm
 
 ```sh
 node --test tests/agent-plugins.test.mjs     # plugin host: hooks, deny, output rewrite, steer, toggle (offline)
+# steer/queue tests ship in the overlay (they replace the stock ones that expect the old behaviour):
+M=$CLOUDCLI_APP/dist-server/server/modules
+node --test $M/providers/tests/claude-steer.test.js $M/websocket/tests/chat-steer.test.js $M/websocket/tests/chat-run-registry.test.js $M/scheduled-messages/tests/scheduled-messages.test.js
 node tools/server-test.mjs                   # provider routes incl. /agent-plugins
 node tools/agent-plugins-e2e.mjs             # the same host against a real model (a few Haiku calls)
 ```
