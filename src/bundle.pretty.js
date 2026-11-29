@@ -69421,7 +69421,7 @@ Path: \`${ke.path}\``,
       const ne = Pe(We.current);
       We.current = ne, $e(ne);
     }, []),
-    Le = f.useCallback((Pe, ne) => {
+    Le = f.useCallback((Pe, ne, Ye) => {
       const ke = Ov();
       ae(Me => [...Me, {
         messageId: ke,
@@ -69429,7 +69429,8 @@ Path: \`${ke.path}\``,
         content: Pe.content,
         attachments: Pe.attachments,
         uploadedAttachments: Pe.uploadedAttachments,
-        status: "sending"
+        status: "sending",
+        resume: Ye?.resume === !0
       }]), g({
         type: "chat.steer",
         sessionId: ne,
@@ -69452,6 +69453,12 @@ Path: \`${ke.path}\``,
             ...Je,
             status: "accepted"
           } : Je));
+          // A steer into a held process (the turn had ended) starts a turn the
+          // client was not told about: show the session as working again.
+          Me.resume && k?.(Me.sessionKey, {
+            statusText: null,
+            canInterrupt: !0
+          });
           return;
         }
         ae(Ee => Ee.filter(Je => Je.messageId !== ne)), et({
@@ -69463,7 +69470,7 @@ Path: \`${ke.path}\``,
           fromComposer: !1
         });
       }
-    }, [hn, et, ae]),
+    }, [hn, et, ae, k]),
     Gt = f.useRef(u);
   f.useEffect(() => {
     const Pe = Gt.current;
@@ -69612,6 +69619,19 @@ Path: \`${ke.path}\``,
       }
       const rp = ln.current?.get(ea);
       if (rp?.background) {
+        // Enter while background work holds the process: steer the message into
+        // it instead of asking. It is read at the next tool-call boundary, and
+        // nothing is stopped. A refused steer falls back to the queue (see Xe).
+        if (ke?.steerIntoTurn === !0 && x && !ne && !Ee.trimStart().startsWith("/")) {
+          Le({
+            content: Ee,
+            attachments: Je,
+            uploadedAttachments: Qr
+          }, ea, {
+            resume: !0
+          });
+          return;
+        }
         const Pn = M2(rp.tasks ?? []).map(jr => Jz(jr, E)),
           Dn = ke?.presetBackgroundChoice ?? (await yr(Pn));
         if (Dn === "cancel") return;

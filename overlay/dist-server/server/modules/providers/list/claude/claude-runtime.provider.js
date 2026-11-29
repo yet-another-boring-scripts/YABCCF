@@ -986,6 +986,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // turn of its own.
     const pendingSteerIds = new Set();
     let steerFollowUpTimer = null;
+    // Assigned once the stream is running (it needs `settleTurnResult`); `steerIntoTurn` below can only be called after that.
+    let awaitSteerFollowUp = () => { };
     let idleReleaseTimer = null;
     // The client is told the turn is over as soon as `result` lands, even though
     // the process lingers, so the UI never waits out the idle hold.
@@ -1002,6 +1004,10 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // True while the process is being held open for background work, so a later
     // `result` can be recognised as that work reporting back.
     let heldForBackgroundWork = false;
+    // True between a turn's `init` and its `result` — also for the follow-up turns the
+    // CLI starts by itself on a held process, which a message steered in has to tell
+    // from an idle process (that one reads it as a turn of its own at once).
+    let turnInFlight = false;
     // Set once a turn publishes a budget read from an assistant message, so the
     // turn-ending `result` is only mined for usage when nothing better arrived.
     let assistantBudgetSent = false;
@@ -1085,23 +1091,36 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // Delivers a message into this run while its turn is going. Priority `next`
     // makes the CLI read it at the next tool-call boundary, without stopping the
     // turn; a turn that ends before one runs it as a follow-up turn instead.
-    // Refused once the turn has been reported complete: the client then sends
-    // it as an ordinary new turn.
+    // Refused once the turn has been reported complete and the process is not
+    // held for background work: the client then sends it as an ordinary new turn.
+    // A held process takes it: the CLI runs it as a follow-up turn on the same
+    // process, and the background work keeps going (a new send would replace the
+    // process and stop it).
     const steerIntoTurn = async ({ command: steerCommand, images, files, messageId }) => {
-        if (turnCompleteSent) {
+        if (turnCompleteSent && !heldForBackgroundWork) {
             return false;
         }
         const [steerMessage] = await buildPromptMessages(steerCommand, images, files, options.cwd);
         // Reading attachments takes a moment; the turn may have ended meanwhile.
-        if (turnCompleteSent || !steerMessage) {
+        if ((turnCompleteSent && !heldForBackgroundWork) || !steerMessage) {
             return false;
         }
+        const wasComplete = turnCompleteSent;
         pendingSteerIds.add(messageId);
         steeredMessageIds.add(messageId);
         const pushed = pushPromptMessage({ ...steerMessage, priority: 'next', uuid: messageId });
         if (!pushed) {
             pendingSteerIds.delete(messageId);
             steeredMessageIds.delete(messageId);
+        }
+        else if (wasComplete) {
+            // The follow-up turn is this run's again: its `result` reports complete.
+            turnCompleteSent = false;
+            // An idle process starts that turn within milliseconds; one that is
+            // mid-turn reads the message at a tool boundary, or at its `result`.
+            if (!turnInFlight) {
+                awaitSteerFollowUp();
+            }
         }
         return pushed;
     };
@@ -1388,7 +1407,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         // arrives within milliseconds); the grace timer only covers a CLI that
         // drops them instead, so the run cannot sit "processing" until the idle
         // ceiling with nothing coming.
-        const awaitSteerFollowUp = () => {
+        awaitSteerFollowUp = () => {
             if (steerFollowUpTimer) {
                 clearTimeout(steerFollowUpTimer);
             }
@@ -1420,6 +1439,9 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             }
             else {
                 // session_id already captured
+            }
+            if (message.type === 'system' && message.subtype === 'init') {
+                turnInFlight = true;
             }
             // The follow-up turn for unread steered messages has started; its own
             // `result` ends the run.
@@ -1519,6 +1541,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
                 maybeReleasePromptStream();
             }
             if (message.type === 'result') {
+                turnInFlight = false;
                 recordUsage({ bucket: usageBucket, model: mainThreadModel, result: message });
                 const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
                 if (pendingSteerIds.size > 0 && !abortPending) {
@@ -1669,9 +1692,13 @@ async function abortClaudeSDKSession(sessionId) {
  * follow-up turn on the same process, and the run is not reported complete
  * until it has.
  *
- * Resolves false when the session has no live run or its turn has already been
- * reported complete — the message could only start a new turn then, which is
- * the caller's to send.
+ * A turn already reported complete still takes it while its process is held
+ * open for background work: the message starts a follow-up turn on that
+ * process, and the work keeps running.
+ *
+ * Resolves false when the session has no live run, or its turn has already been
+ * reported complete and the process is not held — the message could only start
+ * a new turn then, which is the caller's to send.
  * @param {string} sessionId - App session identifier
  * @param {string} command - The message text
  * @param {Object} options - `images`, `files` (verified descriptors) and `messageId`

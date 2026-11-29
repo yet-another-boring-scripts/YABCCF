@@ -167,7 +167,68 @@
          permissionMode: mt(De.permissionMode)
        });
      }, []),
-@@ -69735,7 +69773,9 @@
+@@ -69383,7 +69421,7 @@
+       const ne = Pe(We.current);
+       We.current = ne, $e(ne);
+     }, []),
+-    Le = f.useCallback((Pe, ne) => {
++    Le = f.useCallback((Pe, ne, Ye) => {
+       const ke = Ov();
+       ae(Me => [...Me, {
+         messageId: ke,
+@@ -69391,7 +69429,8 @@
+         content: Pe.content,
+         attachments: Pe.attachments,
+         uploadedAttachments: Pe.uploadedAttachments,
+-        status: "sending"
++        status: "sending",
++        resume: Ye?.resume === !0
+       }]), g({
+         type: "chat.steer",
+         sessionId: ne,
+@@ -69414,6 +69453,12 @@
+             ...Je,
+             status: "accepted"
+           } : Je));
++          // A steer into a held process (the turn had ended) starts a turn the
++          // client was not told about: show the session as working again.
++          Me.resume && k?.(Me.sessionKey, {
++            statusText: null,
++            canInterrupt: !0
++          });
+           return;
+         }
+         ae(Ee => Ee.filter(Je => Je.messageId !== ne)), et({
+@@ -69425,7 +69470,7 @@
+           fromComposer: !1
+         });
+       }
+-    }, [hn, et, ae]),
++    }, [hn, et, ae, k]),
+     Gt = f.useRef(u);
+   f.useEffect(() => {
+     const Pe = Gt.current;
+@@ -69574,6 +69619,19 @@
+       }
+       const rp = ln.current?.get(ea);
+       if (rp?.background) {
++        // Enter while background work holds the process: steer the message into
++        // it instead of asking. It is read at the next tool-call boundary, and
++        // nothing is stopped. A refused steer falls back to the queue (see Xe).
++        if (ke?.steerIntoTurn === !0 && x && !ne && !Ee.trimStart().startsWith("/")) {
++          Le({
++            content: Ee,
++            attachments: Je,
++            uploadedAttachments: Qr
++          }, ea, {
++            resume: !0
++          });
++          return;
++        }
+         const Pn = M2(rp.tasks ?? []).map(jr => Jz(jr, E)),
+           Dn = ke?.presetBackgroundChoice ?? (await yr(Pn));
+         if (Dn === "cancel") return;
+@@ -69735,7 +69793,9 @@
            Pe.preventDefault(), i();
            return;
          }
@@ -178,7 +239,7 @@
        }
      }, [Kn, i, pr, Pt, ve, Cn, y, R, en, Zt]),
      Hc = f.useCallback(Pe => {
-@@ -71460,7 +71500,9 @@
+@@ -71460,7 +71520,9 @@
        [h, m] = f.useState(!1),
        g = h || p,
        [b, v] = f.useState(!1),
@@ -189,7 +250,7 @@
      f.useEffect(() => {
        !y.current && c && o && (y.current = !0, m(!0));
      }, [c, o]);
-@@ -71519,7 +71561,18 @@
+@@ -71519,7 +71581,18 @@
            children: t
          }), s.jsx("pre", {
            className: je("max-h-80 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-xs leading-relaxed", r ? "text-red-600 dark:text-red-400" : "text-muted-foreground"),
@@ -209,7 +270,7 @@
          })]
        })]
      });
-@@ -77058,446 +77111,15 @@
+@@ -77058,446 +77131,15 @@
    id: "opencode",
    label: "OpenCode"
  }];
@@ -660,7 +721,7 @@
  }
  const gA = [{
      id: "claude",
-@@ -77570,7 +77192,11 @@
+@@ -77570,7 +77212,11 @@
        r(T), gw(T), i(T, H), j(!1), setTimeout(() => a.current?.focus(), 100);
      }, [r, i, j, a]),
      E = () => {
@@ -673,7 +734,7 @@
      },
      z = () => {
        x(!1), j(!0);
-@@ -77581,7 +77207,10 @@
+@@ -77581,7 +77227,10 @@
        className: "w-full max-w-[34.25rem]",
        children: [s.jsxs("div", {
          className: "mb-8 text-center",
@@ -685,7 +746,7 @@
            className: "text-lg font-semibold tracking-tight text-foreground sm:text-xl",
            children: g("providerSelection.title")
          }), s.jsx("p", {
-@@ -79596,7 +79225,7 @@
+@@ -79596,7 +79245,7 @@
    },
    m4e = {
      modeProjects: "Projects",
@@ -694,7 +755,7 @@
      modeMore: "More",
      conversationsPlaceholder: "Search in conversations...",
      searching: "Searching...",
-@@ -113241,7 +112870,8 @@
+@@ -113241,7 +112890,8 @@
  function EQe({
    activity: e,
    onAbort: t,
@@ -704,7 +765,7 @@
  }) {
    const {
        t: r
-@@ -113291,7 +112921,10 @@
+@@ -113291,7 +112941,10 @@
        className: "flex items-end justify-between gap-2",
        children: [s.jsxs("div", {
          className: `${x} min-w-0 max-w-full gap-2`,
@@ -716,7 +777,7 @@
            className: `h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${p ? "bg-purple-500 dark:bg-purple-400" : "bg-primary"}`,
            "aria-hidden": !0
          }), s.jsx(fc, {
-@@ -115191,11 +114824,18 @@
+@@ -115191,11 +114844,18 @@
              })
            }), a.map(A => s.jsx(Do, {
              label: A.label || A.value,
@@ -736,7 +797,7 @@
          })]
        })]
      }), document.body)]
-@@ -115444,7 +115084,8 @@
+@@ -115444,7 +115104,8 @@
      }) : c("sendMenu.queue.descriptionBackground", {
        defaultValue: "Send when the background work ends"
      }),
@@ -746,7 +807,7 @@
      C = e === "responding" ? "esc" : null;
    return s.jsxs(s.Fragment, {
      children: [s.jsx(Fe, {
-@@ -115489,6 +115130,9 @@
+@@ -115489,6 +115150,9 @@
          description: c("sendMenu.steer.description", {
            defaultValue: "Send into this turn; read at the next tool call"
          }),
@@ -756,7 +817,7 @@
          onSelect: () => y("steer")
        }), r && s.jsx(Do, {
          disabled: !n,
-@@ -115520,6 +115164,882 @@
+@@ -115520,6 +115184,882 @@
    });
  }
  const yet = [];
@@ -1639,7 +1700,7 @@
  function ket({
    pendingPermissionRequests: e,
    handlePermissionDecision: t,
-@@ -115647,7 +116167,7 @@
+@@ -115647,7 +116187,7 @@
      Ce = !!_,
      De = !!(ge.trim() || J.length > 0),
      Be = a && De,
@@ -1648,7 +1709,7 @@
        defaultValue: "Enter to add to the queued message"
      }) : He("input.hintText.queue", {
        defaultValue: "Enter to queue your next message"
-@@ -115662,7 +116182,8 @@
+@@ -115662,7 +116202,8 @@
          children: s.jsx(EQe, {
            activity: r,
            onAbort: o,
@@ -1658,7 +1719,7 @@
          })
        })
      }), e.length > 0 && s.jsx("div", {
-@@ -115824,7 +116345,7 @@
+@@ -115824,7 +116365,7 @@
              }), s.jsx(AA, {
                usage: x,
                onClick: S
@@ -1667,7 +1728,7 @@
                tooltip: {
                  content: He("misc.clearContext")
                },
-@@ -115838,10 +116359,7 @@
+@@ -115838,10 +116379,7 @@
                },
                onClick: w,
                className: "relative",
@@ -1679,7 +1740,7 @@
              }), C && s.jsx(Hl, {
                tooltip: {
                  content: He("input.clearInput", {
-@@ -116154,7 +116672,11 @@
+@@ -116154,7 +116692,11 @@
          type: "button",
          variant: "outline",
          size: "sm",
@@ -1692,7 +1753,7 @@
          className: "h-9 shrink-0 rounded-xl bg-background px-3 text-xs",
          children: [s.jsx(Bn, {
            className: "h-3.5 w-3.5"
-@@ -116569,7 +117091,7 @@
+@@ -116569,7 +117111,7 @@
        allMessagesLoaded: re,
        isLoadingAllMessages: W,
        loadAllJustFinished: G,
@@ -1701,7 +1762,7 @@
        createDiff: ue,
        scrollContainerRef: le,
        scrollToBottom: he,
-@@ -116809,7 +117331,22 @@
+@@ -116809,7 +117351,22 @@
    }, [Ce, De]);
    Rw({
      insertComposerText: pg
@@ -1725,7 +1786,7 @@
      canAbortSession: q,
      onAbortSession: Pe,
      composerRef: De
-@@ -116920,7 +117457,7 @@
+@@ -116920,7 +117477,7 @@
              allMessagesLoaded: re,
              isLoadingAllMessages: W,
              loadAllJustFinished: G,
@@ -1734,7 +1795,7 @@
              createDiff: ue,
              onFileOpen: o,
              onShowSettings: c,
-@@ -118532,7 +119069,7 @@
+@@ -118532,7 +119089,7 @@
              className: "text-xs leading-relaxed text-muted-foreground",
              children: r
            })
@@ -1743,7 +1804,7 @@
            className: "mt-4 flex items-center justify-center gap-1.5",
            children: [s.jsx("svg", {
              className: "h-3.5 w-3.5 text-muted-foreground/50",
-@@ -130986,7 +131523,7 @@
+@@ -130986,7 +131543,7 @@
      onClick: r,
      onMouseDown: a,
      onTouchStart: o,
@@ -1752,7 +1813,7 @@
      style: {
        ...n,
        touchAction: "none",
-@@ -132168,6 +132705,12 @@
+@@ -132168,6 +132725,12 @@
        })
      }), s.jsx("div", {
        className: "nav-divider my-1 w-6"
@@ -1765,7 +1826,7 @@
      }), s.jsx("button", {
        onClick: t,
        className: "group flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80",
-@@ -132176,26 +132719,6 @@
+@@ -132176,26 +132739,6 @@
        children: s.jsx(mn, {
          className: "h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground"
        })
@@ -1792,7 +1853,7 @@
      }), r && s.jsxs("div", {
        className: "relative flex h-8 w-8 items-center justify-center rounded-lg",
        "aria-label": o("version.restartRequired"),
-@@ -132316,36 +132839,8 @@
+@@ -132316,36 +132859,8 @@
        })]
      }), s.jsx("div", {
        className: "nav-divider"
@@ -1831,7 +1892,7 @@
        children: s.jsxs("button", {
          className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
          onClick: i,
-@@ -132357,48 +132852,8 @@
+@@ -132357,48 +132872,8 @@
          })]
        })
      }), !fn && s.jsx("div", {
@@ -1882,7 +1943,7 @@
      }), s.jsx("div", {
        className: "px-3 pb-3 pt-2 md:hidden",
        children: s.jsxs("button", {
-@@ -132487,40 +132942,7 @@
+@@ -132487,40 +132962,7 @@
    });
  }
  function Zat() {
@@ -1924,7 +1985,7 @@
  }
  const P6 = .5;
  function Jat({
-@@ -136577,7 +136999,7 @@
+@@ -136577,7 +137019,7 @@
          className: "text-sm text-muted-foreground",
          children: n("mcpServers.help.description")
        })]
@@ -1933,7 +1994,7 @@
        provider: e,
        editingServer: d.editingServer,
        currentProjects: t,
-@@ -136597,7 +137019,7 @@
+@@ -136597,7 +137039,7 @@
        supportedTransports: s_,
        onClose: h,
        onSubmit: C => g(C)
@@ -1942,7 +2003,7 @@
    });
  }
  const est = 5 * 6e4,
-@@ -137743,9 +138165,9 @@
+@@ -137743,9 +138185,9 @@
                children: r("agents.connectionStatus")
              }), s.jsx("div", {
                className: `text-sm ${a.subtextClass}`,
@@ -1955,7 +2016,7 @@
              })]
            }), s.jsx("div", {
              children: t.loading ? s.jsx(Fn, {
-@@ -138498,10 +138920,13 @@
+@@ -138498,10 +138940,13 @@
  }) {
    return s.jsxs("div", {
      className: "min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4",
@@ -1973,7 +2034,7 @@
      }), t === "permissions" && e === "claude" && s.jsx(yx, {
        agent: "claude",
        skipPermissions: r.skipPermissions,
-@@ -138644,28 +139069,46 @@
+@@ -138644,28 +139089,46 @@
    onCodexPermissionModeChange: l,
    projects: c
  }) {
@@ -2041,7 +2102,7 @@
    return f.useEffect(() => {
      m.includes(p) || h(m[0] ?? "account");
    }, [p, m]), s.jsxs("div", {
-@@ -140397,7 +140840,7 @@
+@@ -140397,7 +140860,7 @@
            }), p("notifications.events.error")]
          })]
        })]
@@ -2050,7 +2111,7 @@
    });
  }
  function ait() {
-@@ -140603,8 +141046,7 @@
+@@ -140603,8 +141066,7 @@
        latestVersion: n,
        currentVersion: r,
        releaseInfo: a
@@ -2060,7 +2121,7 @@
    return s.jsxs("div", {
      className: "space-y-6",
      children: [s.jsxs("div", {
-@@ -140623,110 +141065,20 @@
+@@ -140623,110 +141085,20 @@
                fontFamily: ow
              },
              children: "CloudCLI"
@@ -2178,7 +2239,7 @@
      }), s.jsx("div", {
        className: "border-t border-border/50 pt-4",
        children: s.jsx("p", {
-@@ -140782,6 +141134,7 @@
+@@ -140782,6 +141154,7 @@
        }
      };
    };
@@ -2186,7 +2247,7 @@
  function fit({
    isOpen: e,
    initialTab: t
-@@ -140831,6 +141184,7 @@
+@@ -140831,6 +141204,7 @@
          } catch {
            x(Ll());
          }
@@ -2194,7 +2255,7 @@
        } catch (q) {
          console.error("Error loading settings:", q), g(eP()), v(tP()), x(Ll()), S("default"), u("name");
        }
-@@ -140863,7 +141217,7 @@
+@@ -140863,7 +141237,7 @@
              permissionMode: k
            }
          }), !(await ye.settings.saveNotificationPreferences(y)).ok) throw new Error("Failed to save notification preferences");

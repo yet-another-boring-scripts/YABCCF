@@ -83,6 +83,9 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 **Chat**
 - **Auto steer**: while a turn runs, Enter steers the message into it (read at the next tool call); Ctrl/⌘+Enter
   queues it for after. Steered messages keep their place when the history reloads.
+  It also works after the turn has "finished" while background agents or commands keep the process open: the message
+  goes into that process (nothing is stopped), and a queued message goes at once instead of waiting for all the
+  background work. A steer is still read only at the next tool call, so a long foreground tool or subagent delays it.
 - Long command output is folded to its head and tail with a "+N lines" expander, like the Claude Code CLI.
 - Clawd keeps you company while Claude works.
 - Fixes: chat crash (TDZ), Hub panels that never loaded (wrong fetch helper), "Logged in as Authenticated",
