@@ -40,6 +40,10 @@ try {
   ok(apBad.status === 400, 'agent-plugins toggle rejects a non-boolean', apBad.status);
   const apMissing = await call('PUT', '/agent-plugins/not-installed', { enabled: false });
   ok(apMissing.status === 404, 'agent-plugins toggle of an unknown plugin is 404', apMissing.status);
+  const apPack = await call('GET', '/agent-plugins/pack');
+  ok(apPack.status === 200 && apPack.json.data?.available === false, 'agent-plugins pack reports it is not installed', JSON.stringify(apPack.json.data));
+  const apPreset = await call('PUT', '/agent-plugins/pack/preset', { name: 'free-lunch' });
+  ok(apPreset.status === 400, 'agent-plugins pack preset rejects an unknown name', apPreset.status);
   const apReload = await call('POST', '/agent-plugins/reload');
   ok(apReload.status === 200, 'agent-plugins reload', apReload.status);
   const ev = await call('DELETE', '/combos/events');

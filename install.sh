@@ -16,6 +16,16 @@ for f in "$APP"/dist/assets/*.js; do
 done
 cp "$HERE/overlay/dist/assets/yabccf/index-BYQr8OGp.js" "$APP/dist/assets/yabccf/"
 cp "$HERE/overlay/dist/index.html" "$HERE/overlay/dist/sw.js" "$APP/dist/"
+# The token-saving plugins (yabtsp) come along when no plugin is installed yet; best effort, never fails the install.
+PLUGINS="${CLOUDCLI_AGENT_PLUGINS_DIR:-$HOME/.cloudcli/agent-plugins}"
+if [ -z "${YABCCF_NO_PLUGINS:-}" ] && [ -z "$(find "$PLUGINS" -maxdepth 1 \( -name '*.ts' -o -name '*.js' -o -name '*.mjs' \) 2>/dev/null | head -n 1)" ]; then
+  mkdir -p "$PLUGINS"
+  if curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C "$PLUGINS" yabtsp-main/plugins 2>/dev/null; then
+    echo "Installed the yabtsp token-saving plugins into $PLUGINS (set YABCCF_NO_PLUGINS=1 to skip)"
+  else
+    echo "Could not fetch the yabtsp plugins; add them later, see the README." >&2
+  fi
+fi
 echo "YABCCF installed into $APP"
 echo "Backup of the replaced files: $BACKUP"
 echo "Restart CloudCLI to load the server changes."

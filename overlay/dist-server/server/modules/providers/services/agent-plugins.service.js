@@ -264,7 +264,34 @@ async function status() {
     };
 }
 
+const PRESETS = ['save-money', 'save-tokens'];
+// State of the yabtsp panel (settings, savings), or { available: false } when that plugin is not installed or not loaded.
+async function packStatus() {
+    if (!listFiles().length) return { available: false };
+    const r = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
+    if (!r.ok || !r.available || r.status !== 200 || !r.json) return { available: false };
+    const m = r.json.metrics || {};
+    return {
+        available: true,
+        version: r.json.version,
+        preset: r.json.settings?.optimizationPreset ?? 'custom',
+        tokensSavedEst: r.json.tokensSavedEst ?? 0,
+        metrics: { charsSaved: m.charsSaved ?? 0, outputsShortened: (m.rtkCompressed ?? 0) + (m.prunedOutputs ?? 0), outlines: m.smartOutlines ?? 0, duplicateReads: m.dedupReads ?? 0, blocked: m.destructiveBlocked ?? 0 },
+    };
+}
+
 export const agentPluginsService = {
+    packStatus,
+    async setPreset(name) {
+        if (!PRESETS.includes(name)) {
+            throw new AppError(`preset must be one of: ${PRESETS.join(', ')}.`, { code: 'INVALID_PRESET', statusCode: 400 });
+        }
+        const r = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/preset', body: { name } }, TIMEOUT.status);
+        if (!r.ok || !r.available || r.status !== 200) {
+            throw new AppError('The yabtsp plugin is not available.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        }
+        return packStatus();
+    },
     dir: pluginsDir,
     status,
     async reload() {

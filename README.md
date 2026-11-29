@@ -6,6 +6,24 @@ Part of *yet another boring scripts*. A personal fork of [CloudCLI UI](https://g
 the web UI for Claude Code, Codex, Cursor CLI and OpenCode. It is shipped as an overlay on top of the
 npm package rather than as a rebuilt source tree.
 
+## Cheaper Claude Code
+
+The fork runs [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening
+Plugin) inside every Claude Code chat, and the sidebar entry **Agent plugins** shows what it saved and switches
+between its *Save Money* and *Save Tokens* presets. It shortens what the model reads, not what you see in the chat.
+Measured on real output (characters before → after):
+
+| Output | Before | After |
+|---|---:|---:|
+| `git log -n 60` in a real repo | 138,369 | 5,939 |
+| `ls -la` of a real `node_modules` | 36,992 | 6,533 |
+| `curl` of a 476-item JSON response | 923,212 | 4,954 |
+| `Read` of a 447-line source file (outline) | 11,969 | 2,406 |
+
+The unshortened text is saved to a file that the shortened output points to, so the agent can open it when it needs
+the rest. Claude Code only lets hooks shorten the output of commands that succeeded, so failing test runs are not
+shortened here; the yabtsp README lists this and the other limits.
+
 ## What's different
 
 **Sidebar**
@@ -41,7 +59,7 @@ npm package rather than as a rebuilt source tree.
 - Limits, stated plainly: Claude Code keeps its own history, so plugins cannot rewrite earlier messages (the sliding
   pruning of `prune-tool-outputs` has nothing to act on, while its output compression does); tool names are mapped to
   OpenCode's (`Bash` is `shell`, `Read` is `read`, ...) and `file_path` arrives as `filePath`.
-- The [yaoofp](https://github.com/yet-another-boring-scripts/yaoofp) pack works unchanged. Checked against a real model:
+- The [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) pack works unchanged. Checked against a real model:
   smart outline reads (a 12 KB file read as 2.4 KB), Bash output compression (3.0 KB to 0.6 KB), the guard against
   destructive commands, and standing rules.
 
@@ -91,10 +109,10 @@ node tools/server-test.mjs                   # provider routes incl. /agent-plug
 node tools/agent-plugins-e2e.mjs             # the same host against a real model (a few Haiku calls)
 ```
 
-Install the yaoofp pack on the server:
+Install the yabtsp pack on the server (`install.sh` already does this when the folder is empty; `YABCCF_NO_PLUGINS=1` skips it):
 
 ```sh
-mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yaoofp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yaoofp-main/plugins
+mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yabtsp-main/plugins
 ```
 
 ## License

@@ -3,6 +3,7 @@
 // agent-plugins.service.js; nothing here knows about Claude Code, it only speaks the OpenCode hook names.
 import fs from 'node:fs';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 
 const EXT = /\.(?:ts|mts|js|mjs)$/;
@@ -113,6 +114,26 @@ const handlers = {
         return {};
     },
     run: runHook,
+    // The pack's own web panel API (yabtsp), called in-process the way its HTTP server would: state and preset.
+    pack: async ({ cwd, method, path: urlPath, body }) => {
+        await instanceFor(cwd); // the panel registers its handler while its plugin sets up
+        const handler = globalThis.__OPENCODE_PACK_HANDLER__;
+        if (typeof handler !== 'function') return { available: false };
+        return new Promise((resolve) => {
+            const req = Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]);
+            req.url = urlPath;
+            req.method = method;
+            let status = 0;
+            handler(req, {
+                writeHead: (s) => { status = s; },
+                end: (chunk) => {
+                    let json = null;
+                    try { json = JSON.parse(String(chunk || 'null')); } catch { }
+                    resolve({ available: true, status, json });
+                },
+            });
+        });
+    },
     status: async ({ cwd }) => {
         const inst = await instanceFor(cwd);
         // Commands carry functions, which cannot cross the process boundary: names and descriptions only.

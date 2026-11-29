@@ -137,4 +137,27 @@ test('a plugin that fails to load is reported, not fatal', async () => {
   assert.ok(st.plugins.find((p) => p.name === 'fixture').hooks['tool.execute.before']);
 });
 
+const PACK_FIXTURE = `export default { async setup() {
+  let preset = 'save-money'
+  globalThis.__OPENCODE_PACK_HANDLER__ = (req, res) => {
+    const reply = (status, body) => { res.writeHead(status); res.end(JSON.stringify(body)) }
+    if (req.url === '/api/state') return reply(200, { version: '9.9.9', tokensSavedEst: 1234, settings: { optimizationPreset: preset }, metrics: { charsSaved: 4936, rtkCompressed: 3, prunedOutputs: 2, smartOutlines: 1, dedupReads: 4, destructiveBlocked: 1 } })
+    if (req.url === '/api/preset' && req.method === 'POST') {
+      let body = ''; req.on('data', (c) => { body += c }); req.on('end', () => { preset = JSON.parse(body).name; reply(200, { ok: true }) }); return
+    }
+    reply(404, {})
+  }
+} }\n`;
+
+test('the yabtsp panel state and preset are reachable through the host', async () => {
+  const none = await agentPluginsService.packStatus();
+  assert.equal(none.available, false, 'no panel registered yet');
+  await writeFile(path.join(pluginsDir, 'zz-pack.mjs'), PACK_FIXTURE); await agentPluginsService.reload();
+  const st = await agentPluginsService.packStatus();
+  assert.deepEqual(st, { available: true, version: '9.9.9', preset: 'save-money', tokensSavedEst: 1234, metrics: { charsSaved: 4936, outputsShortened: 5, outlines: 1, duplicateReads: 4, blocked: 1 } });
+  assert.equal((await agentPluginsService.setPreset('save-tokens')).preset, 'save-tokens');
+  await assert.rejects(() => agentPluginsService.setPreset('free-lunch'), /preset must be one of/);
+  await rm(path.join(pluginsDir, 'zz-pack.mjs')); await agentPluginsService.reload();
+});
+
 test.after(async () => { await agentPluginsService.reload(); await rm(pluginsDir, { recursive: true, force: true }); });

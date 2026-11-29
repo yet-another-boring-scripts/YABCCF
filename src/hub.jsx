@@ -1518,10 +1518,16 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
 
   function PluginsDialog({ onClose }) {
     const [info, setInfo] = f.useState(null);
+    const [pack, setPack] = f.useState(null);
     const [busy, setBusy] = f.useState(null);
     const [error, setError] = f.useState("");
     const load = f.useCallback(async () => {
-      try { setInfo(await api("/agent-plugins")); setError(""); } catch (e) { setError(e.message); setInfo((i) => i || { dir: "", plugins: [] }); }
+      try {
+        const [list, packState] = await Promise.all([api("/agent-plugins"), api("/agent-plugins/pack").catch(() => ({ available: false }))]);
+        setInfo(list);
+        setPack(packState);
+        setError("");
+      } catch (e) { setError(e.message); setInfo((i) => i || { dir: "", plugins: [] }); }
     }, []);
     usePoll(load, 15000);
     const run = async (key, fn) => {
@@ -1541,10 +1547,34 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
         <div className="space-y-4">
           {(error || info?.error) && <Alert>{error || info.error}</Alert>}
           {info === null && <p className="py-12 text-center text-xs text-muted-foreground">Loading…</p>}
+          {pack?.available && (
+            <div className="rounded-lg border border-border bg-card p-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-foreground">yabtsp <span className="text-xs font-normal text-muted-foreground">v{pack.version}</span></div>
+                  <div className="text-xs text-muted-foreground">Shortens tool output and file reads before the model reads them.</div>
+                </div>
+                <Segmented label="Preset" value={pack.preset} onChange={(name) => run("preset", async () => { setPack(await api("/agent-plugins/pack/preset", "PUT", { name })); return info; })}
+                  options={[["save-money", "Save Money"], ["save-tokens", "Save Tokens"]]} />
+              </div>
+              <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+                {[["Tokens saved ≈", pack.tokensSavedEst], ["Results shortened", pack.metrics.outputsShortened], ["Files read as outline", pack.metrics.outlines], ["Risky commands blocked", pack.metrics.blocked]].map(([label, value]) => (
+                  <div key={label}>
+                    <dt className="text-xs text-muted-foreground">{label}</dt>
+                    <dd className="text-lg font-semibold tabular-nums text-foreground">{Number(value).toLocaleString("en")}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-2 text-xs text-muted-foreground">
+                {pack.preset === "save-tokens" ? "Prunes old tool results continuously and keeps replies terse." : pack.preset === "save-money" ? "Keeps the prompt cache warm: prunes old tool results in batches." : "Custom settings, changed in the yabtsp panel."}
+                {" "}Savings since the server started; tokens are estimated as characters / 4.
+              </p>
+            </div>
+          )}
           {info && plugins.length === 0 && (
             <EmptyState icon="puzzle" title="No plugins installed"
-              text={`Put plugin files (.ts, .js or .mjs, each exporting { setup(ctx) }) into ${info.dir || "the agent-plugins folder"}, then press Reload. To get the yaoofp pack run the line below on the server.`}
-              action={<code className="mt-4 block max-w-full select-all overflow-x-auto whitespace-pre rounded-md bg-muted px-3 py-2 text-left font-mono text-[11px] text-foreground">{"mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yaoofp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yaoofp-main/plugins"}</code>} />
+              text={`Put plugin files (.ts, .js or .mjs, each exporting { setup(ctx) }) into ${info.dir || "the agent-plugins folder"}, then press Reload. To get the yabtsp pack run the line below on the server.`}
+              action={<code className="mt-4 block max-w-full select-all overflow-x-auto whitespace-pre rounded-md bg-muted px-3 py-2 text-left font-mono text-[11px] text-foreground">{"mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yabtsp-main/plugins"}</code>} />
           )}
           {plugins.map((p) => (
             <div key={p.name} className="rounded-lg border border-border bg-card p-3">
