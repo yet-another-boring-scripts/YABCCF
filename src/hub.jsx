@@ -114,8 +114,21 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
     );
   }
 
+  // Reply time of Claude chats, from the savings ledger: the last reply and the average over all recorded ones.
+  function useReplyTime() {
+    const [t, setT] = f.useState(null);
+    const load = f.useCallback(async () => {
+      try { setT(await api("/agent-plugins/usage")); } catch {}
+    }, []);
+    usePoll(load, 60000);
+    return t?.last ? t : null;
+  }
+
+  const secs = (ms) => (ms < 10000 ? `${(ms / 1000).toFixed(1)}s` : dur(ms));
+
   function HubUsageCard() {
     const [items, setItems] = f.useState(null);
+    const replyTime = useReplyTime();
     const [loading, setLoading] = f.useState(false);
     const [open, setOpen] = f.useState(() => localStorage.getItem("hub-usage-open") !== "0");
     const load = f.useCallback(async (refresh) => {
@@ -155,6 +168,12 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
           {open && (
             <div className="mt-2 space-y-3">
               {items.map((it, i) => <AccountUsage key={it.accountInfo?.id || i} item={it} showName={items.length > 1} />)}
+              {replyTime && (
+                <div className="flex items-baseline justify-between gap-2 text-[11px]" title="Time from sending a message to the end of Claude's answer">
+                  <span className="text-foreground">Reply time</span>
+                  <span className="tabular-nums text-muted-foreground">last <span className="text-foreground">{secs(replyTime.last.ms)}</span> · avg <span className="text-foreground">{secs(replyTime.avgMs)}</span></span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1514,18 +1533,67 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
 
   /* ---------- Agent plugins ---------- */
 
+  const MODES = [["off", "No plugin"], ["save-money", "Save Money"], ["save-tokens", "Save Tokens"], ["custom", "Custom"], ["plugins", "Other plugins"]];
+  const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}K` : String(Math.round(n)));
+  const RIGHT = { textAlign: "right" }; // the prebuilt CSS has no text-right
+  const money = (n) => `$${n >= 100 ? Math.round(n) : n.toFixed(n >= 1 ? 2 : 3)}`;
+
+  // What the replies cost under each mode: totals, and "saved" = money per reply against "No plugin".
+  function ModeUsage({ usage }) {
+    const rows = MODES.map(([name, label]) => [label, name === "off", (usage?.rows || []).find((r) => r.name === name)]).filter((x) => x[2]);
+    const head = ["Mode", "Replies", "Turns", "Input", "Output", "Time per reply", "Saved"];
+    return (
+      <div className="mt-3 border-t border-border pt-3">
+        <div className="text-sm font-medium text-foreground">Spent per mode</div>
+        {rows.length === 0 ? (
+          <p className="mt-1 text-xs text-muted-foreground">Nothing recorded yet. Every finished Claude reply is added to the mode it ran in. Set the preset to Off for a while to get a no-plugin baseline.</p>
+        ) : (
+          <>
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="text-muted-foreground">
+                  <tr>{head.map((h, i) => <th key={h} scope="col" className="whitespace-nowrap py-1 pl-3 font-normal" style={i ? RIGHT : { paddingLeft: 0 }}>{h}</th>)}</tr>
+                </thead>
+                <tbody className="tabular-nums text-foreground">
+                  {rows.map(([label, base, r]) => (
+                    <tr key={label} className="border-t border-border/60 align-top">
+                      <th scope="row" className="whitespace-nowrap py-1.5 text-left font-medium">{label}</th>
+                      <td className="py-1.5 pl-3" style={RIGHT}>{r.replies}</td>
+                      <td className="py-1.5 pl-3" style={RIGHT}>{r.turns}</td>
+                      <td className="whitespace-nowrap py-1.5 pl-3" style={RIGHT}>{tok(r.input)}<div className="text-muted-foreground">{money(r.inputUsd)}</div></td>
+                      <td className="whitespace-nowrap py-1.5 pl-3" style={RIGHT}>{tok(r.output)}<div className="text-muted-foreground">{money(r.outputUsd)}</div></td>
+                      <td className="whitespace-nowrap py-1.5 pl-3" style={RIGHT}>{r.avgMs ? secs(r.avgMs) : "—"}</td>
+                      <td className="whitespace-nowrap py-1.5 pl-3" style={RIGHT}>
+                        {r.saved == null ? <span className="text-muted-foreground">{base ? "baseline" : "—"}</span> : [[r.savedTokens, "tokens"], [r.saved, "money"]].map(([v, what]) => <div key={what} className={v < 0 ? "text-red-500" : ""}>{Math.round(v * 100)}% <span className="text-muted-foreground">{what}</span></div>)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Money is the API list price of the model that answered (a model without a price is counted as Sonnet 5.5), not your bill. Saved compares tokens and money per reply with No plugin and appears once both modes have {usage.minReplies} replies. They can disagree: a compaction makes the chat shorter but rewrites the prompt cache. The chats differ, so treat it as a rough figure. Recorded since {new Date(usage.since).toLocaleDateString()}.
+            </p>
+          </>
+        )}
+      </div>
+    );
+  }
+
   const HOOK_LABELS = { "session.prompt": "prompt", "session.context": "context", "tool.execute.before": "before tool", "tool.execute.after": "after tool", "session.compaction": "compaction", "session.retry": "retry" };
 
   function PluginsDialog({ onClose }) {
     const [info, setInfo] = f.useState(null);
     const [pack, setPack] = f.useState(null);
+    const [usage, setUsage] = f.useState(null);
     const [busy, setBusy] = f.useState(null);
     const [error, setError] = f.useState("");
     const load = f.useCallback(async () => {
       try {
-        const [list, packState] = await Promise.all([api("/agent-plugins"), api("/agent-plugins/pack").catch(() => ({ available: false }))]);
+        const [list, packState, spent] = await Promise.all([api("/agent-plugins"), api("/agent-plugins/pack").catch(() => ({ available: false })), api("/agent-plugins/usage").catch(() => null)]);
         setInfo(list);
         setPack(packState);
+        setUsage(spent);
         setError("");
       } catch (e) { setError(e.message); setInfo((i) => i || { dir: "", plugins: [] }); }
     }, []);
@@ -1555,7 +1623,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
                   <div className="text-xs text-muted-foreground">Shortens tool output and file reads before the model reads them.</div>
                 </div>
                 <Segmented label="Preset" value={pack.preset} onChange={(name) => run("preset", async () => { setPack(await api("/agent-plugins/pack/preset", "PUT", { name })); return info; })}
-                  options={[["save-money", "Save Money"], ["save-tokens", "Save Tokens"]]} />
+                  options={[["off", "Off"], ["save-money", "Save Money"], ["save-tokens", "Save Tokens"]]} />
               </div>
               <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                 {[["Tokens saved ≈", pack.tokensSavedEst], ["Results shortened", pack.metrics.outputsShortened], ["Files read as outline", pack.metrics.outlines], ["Risky commands blocked", pack.metrics.blocked]].map(([label, value]) => (
@@ -1574,9 +1642,10 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
                   options={[["0", "Off"], ["150000", "150K"], ["200000", "200K"], ["300000", "300K"]]} />
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
-                {pack.preset === "save-tokens" ? "Prunes old tool results continuously and keeps replies terse." : pack.preset === "save-money" ? "Keeps the prompt cache warm: prunes old tool results in batches." : "Custom settings, changed in the yabtsp panel."}
+                {pack.preset === "off" ? "Plugins and the compaction cap are off for new chats: this is the no-plugin baseline." : pack.preset === "save-tokens" ? "Prunes old tool results continuously and keeps replies terse." : pack.preset === "save-money" ? "Keeps the prompt cache warm: prunes old tool results in batches." : "Custom settings, changed in the yabtsp panel."}
                 {" "}Savings since the server started; tokens are estimated as characters / 4.
               </p>
+              <ModeUsage usage={usage} />
             </div>
           )}
           {info && plugins.length === 0 && (

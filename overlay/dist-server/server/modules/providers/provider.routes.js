@@ -13,6 +13,7 @@ import { marketplaceService } from '../../modules/providers/services/marketplace
 import { autonomousAgentService } from '../../modules/providers/services/autonomous-agent.service.js';
 import { promptVaultService } from '../../modules/providers/services/prompt-vault.service.js';
 import { agentPluginsService } from '../../modules/providers/services/agent-plugins.service.js';
+import { summary as usageSummary } from '../../modules/providers/services/yabtsp-usage.service.js';
 import { modelRouterService } from '../../modules/providers/services/model-router.service.js';
 import { providerTokenUsageService } from '../../modules/providers/services/provider-token-usage.service.js';
 import { providerSkillsService } from '../../modules/providers/services/skills.service.js';
@@ -1204,6 +1205,10 @@ router.put('/agent-plugins/pack/preset', asyncHandler(async (req, res) => {
 
 router.put('/agent-plugins/pack/cap', asyncHandler(async (req, res) => {
     res.json(createApiSuccessResponse(await agentPluginsService.setCap(req.body?.tokens)));
+}));
+
+router.get('/agent-plugins/usage', asyncHandler(async (_req, res) => {
+    res.json(createApiSuccessResponse(usageSummary()));
 }));
 
 router.get('/agent-plugins', asyncHandler(async (_req, res) => {

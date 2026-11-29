@@ -20,6 +20,7 @@ import { appConfigDb } from '../../../modules/database/index.js';
 import { AppError } from '../../../shared/utils.js';
 
 const DISABLED_KEY = 'agent_plugins:disabled:v1';
+const OFF_KEY = 'agent_plugins:off:v1'; // '1' = every chat runs without plugins (the "no plugin" baseline of the savings table)
 const WORKER = fileURLToPath(new URL('./agent-plugin-worker.js', import.meta.url));
 const EXT = /\.(?:ts|mts|js|mjs)$/;
 const MAX_HISTORY = 60;
@@ -30,6 +31,7 @@ const listFiles = () => {
     try { return fs.readdirSync(pluginsDir()).filter((n) => EXT.test(n) && !n.endsWith('.d.ts') && !n.startsWith('.')).sort(); }
     catch { return []; }
 };
+const isOff = () => appConfigDb.get(OFF_KEY) === '1';
 const readDisabled = () => {
     try {
         const v = JSON.parse(appConfigDb.get(DISABLED_KEY) || '[]');
@@ -274,7 +276,7 @@ async function packStatus() {
     return {
         available: true,
         version: r.json.version,
-        preset: r.json.settings?.optimizationPreset ?? 'custom',
+        preset: isOff() ? 'off' : r.json.settings?.optimizationPreset ?? 'custom',
         contextCap: r.json.settings?.contextCap ?? 0,
         tokensSavedEst: r.json.tokensSavedEst ?? 0,
         metrics: { charsSaved: m.charsSaved ?? 0, outputsShortened: (m.rtkCompressed ?? 0) + (m.prunedOutputs ?? 0), outlines: m.smartOutlines ?? 0, duplicateReads: m.dedupReads ?? 0, blocked: m.destructiveBlocked ?? 0 },
@@ -285,10 +287,11 @@ async function packStatus() {
 // contextCap = the auto-compact window: Claude Code compacts the chat roughly 33K tokens before it, so long chats stop
 // re-reading hundreds of thousands of cached tokens on every step. A missing key means the pack default (the file may predate it).
 const DEFAULT_CONTEXT_CAP = 200000;
+const packSettings = () => path.join(os.homedir(), '.config', 'opencode', 'yabtsp-settings.json');
 function claudeEnv() {
-    if (!listFiles().includes('pack-dashboard.ts')) return {};
+    if (isOff() || !listFiles().includes('pack-dashboard.ts')) return {};
     try {
-        const cap = JSON.parse(fs.readFileSync(path.join(os.homedir(), '.config', 'opencode', 'yabtsp-settings.json'), 'utf8')).contextCap ?? DEFAULT_CONTEXT_CAP;
+        const cap = JSON.parse(fs.readFileSync(packSettings(), 'utf8')).contextCap ?? DEFAULT_CONTEXT_CAP;
         return Number.isFinite(cap) && cap >= 60000 ? { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(Math.round(cap)) } : {};
     }
     catch {
@@ -296,9 +299,24 @@ function claudeEnv() {
     }
 }
 
+// The mode a new chat runs under, as the savings table groups it: off | plugins (no yabtsp pack) | save-money | save-tokens | custom.
+function bucket() {
+    const files = listFiles();
+    if (isOff() || !files.length) return 'off';
+    if (!files.includes('pack-dashboard.ts')) return 'plugins';
+    try {
+        const p = JSON.parse(fs.readFileSync(packSettings(), 'utf8')).optimizationPreset;
+        return PRESETS.includes(p) ? p : 'custom';
+    }
+    catch {
+        return 'save-money'; // no settings file yet: the pack default
+    }
+}
+
 export const agentPluginsService = {
     packStatus,
     claudeEnv,
+    bucket,
     async setCap(tokens) {
         const n = Number(tokens);
         if (!Number.isFinite(n) || (n !== 0 && (n < 60000 || n > 1000000))) {
@@ -313,13 +331,17 @@ export const agentPluginsService = {
         return packStatus();
     },
     async setPreset(name) {
-        if (!PRESETS.includes(name)) {
-            throw new AppError(`preset must be one of: ${PRESETS.join(', ')}.`, { code: 'INVALID_PRESET', statusCode: 400 });
+        // "off" runs new chats with no plugin hooks and no compaction cap; it changes no pack setting.
+        if (name !== 'off' && !PRESETS.includes(name)) {
+            throw new AppError(`preset must be one of: off, ${PRESETS.join(', ')}.`, { code: 'INVALID_PRESET', statusCode: 400 });
         }
-        const r = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/preset', body: { name } }, TIMEOUT.status);
-        if (!r.ok || !r.available || r.status !== 200) {
-            throw new AppError('The yabtsp plugin is not available.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        if (name !== 'off') {
+            const r = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/preset', body: { name } }, TIMEOUT.status);
+            if (!r.ok || !r.available || r.status !== 200) {
+                throw new AppError('The yabtsp plugin is not available.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+            }
         }
+        appConfigDb.set(OFF_KEY, name === 'off' ? '1' : '0');
         return packStatus();
     },
     dir: pluginsDir,
@@ -339,7 +361,7 @@ export const agentPluginsService = {
     },
     /** SDK hooks for one Claude run, or null when no plugin is installed. `steer(text)` delivers into that run. */
     hooksFor({ cwd, model, steer }) {
-        if (!listFiles().length) return null;
+        if (isOff() || !listFiles().length) return null;
         return createRun({ cwd, model, steer });
     },
 };

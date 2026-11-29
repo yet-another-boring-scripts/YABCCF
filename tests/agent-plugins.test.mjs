@@ -12,11 +12,15 @@ const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '
 const providers = `${APP}/dist-server/server/modules/providers`;
 const pluginsDir = await mkdtemp(path.join(os.tmpdir(), 'agent-plugins-'));
 process.env.CLOUDCLI_AGENT_PLUGINS_DIR = pluginsDir; // read on every call, so each test can fill or empty it
+// Own database and usage ledger, so the tests never touch the live app's settings.
+process.env.DATABASE_PATH = path.join(pluginsDir, '..', `agent-plugins-${process.pid}.db`);
+process.env.YABTSP_USAGE_FILE = path.join(os.tmpdir(), `yabtsp-usage-${process.pid}.json`);
 
 const { queryClaudeSDK, buildClaudeSdkEnv } = await import(`${providers}/list/claude/claude-runtime.provider.js`);
 const { ClaudeSessionsProvider } = await import(`${providers}/list/claude/claude-sessions.provider.js`);
 const { CLAUDE_PREDEFINED_MODELS } = await import(`${providers}/list/claude/claude-models.provider.js`);
 const { agentPluginsService, responseText } = await import(`${providers}/services/agent-plugins.service.js`);
+const usage = await import(`${providers}/services/yabtsp-usage.service.js`);
 
 const FIXTURE = `export default { async setup(ctx) {
   await ctx.session.hook('context', (e) => { e.system.push({ type: 'text', text: 'RULE-ONE' }) })
@@ -38,7 +42,7 @@ function scriptedQuery() {
     const it = (async function* () { for (;;) { if (!queue.length) { await new Promise((r) => { wake = r; }); wake = null; continue; } const n = queue.shift(); if (n == null) return; yield n; } })();
     return Object.assign(it, { interrupt: async () => {}, stopTask: async () => {} });
   };
-  return { createQuery, stdin, end: () => { queue.push(null); wake?.(); }, options: () => options };
+  return { createQuery, stdin, push: (m) => { queue.push(m); wake?.(); }, end: () => { queue.push(null); wake?.(); }, options: () => options };
 }
 async function withRun(fn) {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'agent-plugins-cwd-'));
@@ -185,4 +189,80 @@ test('the pack context cap becomes the Claude auto-compact window; a host value 
   }
 });
 
-test.after(async () => { await agentPluginsService.reload(); await rm(pluginsDir, { recursive: true, force: true }); });
+const result = (extra) => ({ type: 'result', subtype: 'success', session_id: 'sess-1', is_error: false, result: 'done', num_turns: 3, duration_ms: 2000, usage: { input_tokens: 100, output_tokens: 50, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }, ...extra });
+const ledger = () => usage.summary().rows.find((r) => r.name === 'save-money');
+
+test('usage: price per model, cache write 1.25x, unknown models priced as Sonnet', () => {
+  const u = { inputTokens: 1_000_000, outputTokens: 1_000_000, cacheCreationInputTokens: 1_000_000, cacheReadInputTokens: 1_000_000 };
+  const c = usage.costOf('claude-opus-5-5', u);
+  assert.equal(c.input, 3_000_000);
+  assert.equal(c.inputUsd, 4 + 5 + 0.2);
+  assert.equal(c.outputUsd, 20);
+  assert.equal(usage.costOf('gemini-4-hydrogen', u).outputUsd, 10, 'unknown model: Sonnet 5.5 price');
+});
+
+test('usage: replies are grouped by mode and "saved" needs enough replies on both sides', async () => {
+  await rm(process.env.YABTSP_USAGE_FILE, { force: true });
+  const rec = (bucket, out) => usage.record({ bucket, model: 'claude-sonnet-5-5', result: result({ usage: { input_tokens: 1000, output_tokens: out } }) });
+  for (let i = 0; i < 4; i++) { rec('off', 1000); rec('save-money', 500); }
+  assert.equal(usage.summary().rows.find((r) => r.name === 'save-money').saved, null, 'four replies are not enough');
+  rec('off', 1000); rec('save-money', 500);
+  const sm = usage.summary().rows.find((r) => r.name === 'save-money');
+  assert.equal(sm.replies, 5);
+  assert.equal(sm.turns, 15);
+  assert.equal(sm.avgMs, 2000);
+  assert.ok(Math.abs(sm.saved - (1 - (1000 * 2 + 500 * 10) / (1000 * 2 + 1000 * 10))) < 1e-9, 'per-reply money against "off"');
+  assert.ok(Math.abs(sm.savedTokens - (1 - 1500 / 2000)) < 1e-9, 'per-reply tokens against "off"');
+  usage.record({ bucket: 'off', model: 'x', result: { usage: {} } });
+  assert.equal(usage.summary().rows.find((r) => r.name === 'off').replies, 5, 'a reply with no tokens is not counted');
+  usage.record({ bucket: 'save-money', model: 'x', result: result({ modelUsage: { 'claude-opus-5-5': { inputTokens: 10, outputTokens: 10 }, 'claude-haiku-5-5': { inputTokens: 10, outputTokens: 10 } } }) });
+  assert.equal(ledger().input, sm.input + 20, 'modelUsage wins over usage and adds every model');
+});
+
+test('off mode: no hooks, no compaction cap, bucket "off"; a preset turns it back on', async () => {
+  const home = await mkdtemp(path.join(os.tmpdir(), 'agent-plugins-home-'));
+  const prevHome = process.env.HOME; process.env.HOME = home;
+  try {
+    await writeFile(path.join(pluginsDir, 'zz-pack.mjs'), PACK_FIXTURE);
+    await writeFile(path.join(pluginsDir, 'pack-dashboard.ts'), 'export default {}');
+    await agentPluginsService.reload();
+    await mkdir(path.join(home, '.config', 'opencode'), { recursive: true });
+    const settings = path.join(home, '.config', 'opencode', 'yabtsp-settings.json');
+    for (const [preset, want] of [['save-tokens', 'save-tokens'], ['save-money', 'save-money'], ['custom', 'custom'], ['nonsense', 'custom']]) {
+      await writeFile(settings, JSON.stringify({ optimizationPreset: preset }));
+      assert.equal(agentPluginsService.bucket(), want, preset);
+    }
+    assert.equal((await agentPluginsService.setPreset('off')).preset, 'off');
+    assert.equal(agentPluginsService.bucket(), 'off');
+    assert.equal(agentPluginsService.hooksFor({ cwd: home, model: 'm', steer() {} }), null);
+    assert.deepEqual(agentPluginsService.claudeEnv(), {});
+    assert.equal((await agentPluginsService.setPreset('save-money')).preset, 'save-money');
+    assert.ok(agentPluginsService.hooksFor({ cwd: home, model: 'm', steer() {} }));
+    assert.equal(agentPluginsService.claudeEnv().CLAUDE_CODE_AUTO_COMPACT_WINDOW, '200000');
+  } finally {
+    process.env.HOME = prevHome;
+    await agentPluginsService.setPreset('save-money').catch(() => {});
+    await rm(path.join(pluginsDir, 'zz-pack.mjs'), { force: true });
+    await rm(path.join(pluginsDir, 'pack-dashboard.ts'), { force: true });
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test('a finished reply is recorded under the mode the run started in', async () => {
+  await rm(process.env.YABTSP_USAGE_FILE, { force: true });
+  await rm(pluginsDir, { recursive: true, force: true }); await agentPluginsService.reload();
+  await withRun(async (s) => {
+    s.push(result({ modelUsage: { 'claude-sonnet-5-5': { inputTokens: 100, outputTokens: 50, cacheReadInputTokens: 900, cacheCreationInputTokens: 0 } } }));
+    await waitFor(() => usage.summary().rows.length);
+  });
+  const row = usage.summary().rows[0];
+  assert.equal(row.name, 'off', 'no plugin installed: the no-plugin bucket');
+  assert.deepEqual([row.replies, row.turns, row.input, row.output, row.ms], [1, 3, 1000, 50, 2000]);
+});
+
+test.after(async () => {
+  await agentPluginsService.reload();
+  await rm(pluginsDir, { recursive: true, force: true });
+  await rm(process.env.YABTSP_USAGE_FILE, { force: true });
+  await rm(process.env.DATABASE_PATH, { force: true });
+});

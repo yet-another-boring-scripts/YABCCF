@@ -23,6 +23,7 @@ import { askClaudeSideQuestion } from '../../../../modules/providers/list/claude
 import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '../../../../modules/notifications/index.js';
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
 import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
+import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '../../../../shared/utils.js';
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`)
@@ -1010,6 +1011,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // right total when the turn's `result` is the first to state the window.
     let reportedContextWindow = getReportedClaudeContextWindow(providerSessionId) ?? null;
     let mainThreadModel = null;
+    let usageBucket = 'off';
     let lastSentTokenBudget = null;
     // A new turn supersedes any earlier one still holding this session's process
     // open, so held runs cannot stack up across a conversation.
@@ -1158,6 +1160,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             steer: (text) => steerIntoTurn({ command: text, messageId: crypto.randomUUID() }),
         });
         if (pluginHooks) Object.assign(sdkOptions.hooks, pluginHooks);
+        // The CLI process keeps the env it started with, so the whole run belongs to the mode that was on now.
+        usageBucket = agentPluginsService.bucket();
         // An MCP server asking the person for input mid-call ("elicitation"). The
         // CLI declares form and URL elicitation support to every server, and without
         // this callback the SDK answers each request with `decline` itself — the
@@ -1515,6 +1519,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
                 maybeReleasePromptStream();
             }
             if (message.type === 'result') {
+                recordUsage({ bucket: usageBucket, model: mainThreadModel, result: message });
                 const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
                 if (pendingSteerIds.size > 0 && !abortPending) {
                     // The turn ended before Claude reached a tool-call boundary, so the

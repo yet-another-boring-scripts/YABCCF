@@ -2,6 +2,8 @@
 
 # YABCCF — Yet Another Boring CloudCLI Fork
 
+English · [Русский](README.ru.md)
+
 Part of *yet another boring scripts*. A personal fork of [CloudCLI UI](https://github.com/siteboon/claudecodeui) (`@cloudcli-ai/cloudcli` **1.37.11**),
 the web UI for Claude Code, Codex, Cursor CLI and OpenCode. It is shipped as an overlay on top of the
 npm package rather than as a rebuilt source tree.
@@ -26,9 +28,18 @@ shortened here; the yabtsp README lists this and the other limits.
 
 The bigger lever is chat length: Claude re-reads the whole chat on every step, so the plugin dialog also has
 **Compact long chats at** (on at 200K by default, new chats only; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set on the
-server wins). Measured and estimated numbers, with their limits, are in the yabtsp README. The benchmark behind them is
+server wins). Measured and estimated numbers, with their limits, are in the yabtsp README; the short version is that the
+cap cuts tokens but, in an 11-step chat that read ten big files, cost 4-16% more money and took 1.5-2 times as long,
+because a compaction rewrites the prompt cache, so it is a bet on long chats. The benchmark behind them is
 `tools/savings-bench.mjs`; it takes the model and key from `BENCH_*` environment variables and keeps your Claude login
-and plugin settings out of the run.
+and plugin settings out of the run. It runs every task with no plugin, with *Save Money* and with *Save Tokens* and
+prints a table of turns, input and output (tokens and dollars), reply time and the share saved.
+
+The same table is kept live for your own chats: **Agent plugins** has *Spent per mode*, filled from every finished
+Claude reply and grouped by the mode it ran in (set the preset to **Off**, which runs new chats with no plugin hooks
+and no compaction cap, for a while to get a no-plugin baseline). Money there is the API list price of the model that
+answered, not a subscription bill, and *Saved* compares money per reply between chats that were not the same task, so
+it is a rough figure. The sidebar *Claude usage* card shows the last and the average reply time.
 
 ## What's different
 
