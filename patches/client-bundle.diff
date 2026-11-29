@@ -1813,7 +1813,7 @@
      style: {
        ...n,
        touchAction: "none",
-@@ -132168,6 +132725,12 @@
+@@ -132168,6 +132725,14 @@
        })
      }), s.jsx("div", {
        className: "nav-divider my-1 w-6"
@@ -1823,10 +1823,12 @@
 +      variant: "rail"
 +    }), s.jsx(HubPluginsNav, {
 +      variant: "rail"
++    }), s.jsx(HubGithubNav, {
++      variant: "rail"
      }), s.jsx("button", {
        onClick: t,
        className: "group flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80",
-@@ -132176,26 +132739,6 @@
+@@ -132176,26 +132741,6 @@
        children: s.jsx(mn, {
          className: "h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground"
        })
@@ -1853,7 +1855,7 @@
      }), r && s.jsxs("div", {
        className: "relative flex h-8 w-8 items-center justify-center rounded-lg",
        "aria-label": o("version.restartRequired"),
-@@ -132316,36 +132859,8 @@
+@@ -132316,36 +132861,8 @@
        })]
      }), s.jsx("div", {
        className: "nav-divider"
@@ -1887,12 +1889,12 @@
 -      })
 -    }), s.jsx("div", {
 -      className: "hidden px-2 py-1.5 md:block",
-+    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx("div", {
++    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
 +      className: "hidden px-2 pb-1.5 md:block",
        children: s.jsxs("button", {
          className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
          onClick: i,
-@@ -132357,48 +132872,8 @@
+@@ -132357,48 +132874,8 @@
          })]
        })
      }), !fn && s.jsx("div", {
@@ -1938,12 +1940,12 @@
 -          children: l("actions.joinCommunity")
 -        })]
 -      })
-+      className: "hidden px-3 pb-2 text-center text-[10px] text-muted-foreground/40 md:block",
++      className: "hidden px-3 pb-2 text-center text-[10px] text-muted-foreground/70 md:block",
 +      children: `CloudCLI v${a}`
      }), s.jsx("div", {
        className: "px-3 pb-3 pt-2 md:hidden",
        children: s.jsxs("button", {
-@@ -132487,40 +132962,7 @@
+@@ -132487,40 +132964,7 @@
    });
  }
  function Zat() {
@@ -1985,7 +1987,7 @@
  }
  const P6 = .5;
  function Jat({
-@@ -136577,7 +137019,7 @@
+@@ -136577,7 +137021,7 @@
          className: "text-sm text-muted-foreground",
          children: n("mcpServers.help.description")
        })]
@@ -1994,7 +1996,7 @@
        provider: e,
        editingServer: d.editingServer,
        currentProjects: t,
-@@ -136597,7 +137039,7 @@
+@@ -136597,7 +137041,7 @@
        supportedTransports: s_,
        onClose: h,
        onSubmit: C => g(C)
@@ -2003,7 +2005,7 @@
    });
  }
  const est = 5 * 6e4,
-@@ -137743,9 +138185,9 @@
+@@ -137743,9 +138187,9 @@
                children: r("agents.connectionStatus")
              }), s.jsx("div", {
                className: `text-sm ${a.subtextClass}`,
@@ -2016,7 +2018,7 @@
              })]
            }), s.jsx("div", {
              children: t.loading ? s.jsx(Fn, {
-@@ -138498,10 +138940,13 @@
+@@ -138498,10 +138942,13 @@
  }) {
    return s.jsxs("div", {
      className: "min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4",
@@ -2034,7 +2036,7 @@
      }), t === "permissions" && e === "claude" && s.jsx(yx, {
        agent: "claude",
        skipPermissions: r.skipPermissions,
-@@ -138644,28 +139089,46 @@
+@@ -138644,28 +139091,46 @@
    onCodexPermissionModeChange: l,
    projects: c
  }) {
@@ -2102,7 +2104,7 @@
    return f.useEffect(() => {
      m.includes(p) || h(m[0] ?? "account");
    }, [p, m]), s.jsxs("div", {
-@@ -140397,7 +140860,7 @@
+@@ -140397,7 +140862,7 @@
            }), p("notifications.events.error")]
          })]
        })]
@@ -2111,7 +2113,7 @@
    });
  }
  function ait() {
-@@ -140603,8 +141066,7 @@
+@@ -140603,8 +141068,7 @@
        latestVersion: n,
        currentVersion: r,
        releaseInfo: a
@@ -2121,7 +2123,7 @@
    return s.jsxs("div", {
      className: "space-y-6",
      children: [s.jsxs("div", {
-@@ -140623,110 +141085,20 @@
+@@ -140623,110 +141087,20 @@
                fontFamily: ow
              },
              children: "CloudCLI"
@@ -2239,7 +2241,7 @@
      }), s.jsx("div", {
        className: "border-t border-border/50 pt-4",
        children: s.jsx("p", {
-@@ -140782,6 +141154,7 @@
+@@ -140782,6 +141156,7 @@
        }
      };
    };
@@ -2247,7 +2249,7 @@
  function fit({
    isOpen: e,
    initialTab: t
-@@ -140831,6 +141204,7 @@
+@@ -140831,6 +141206,7 @@
          } catch {
            x(Ll());
          }
@@ -2255,7 +2257,7 @@
        } catch (q) {
          console.error("Error loading settings:", q), g(eP()), v(tP()), x(Ll()), S("default"), u("name");
        }
-@@ -140863,7 +141237,7 @@
+@@ -140863,7 +141239,7 @@
              permissionMode: k
            }
          }), !(await ye.settings.saveNotificationPreferences(y)).ok) throw new Error("Failed to save notification preferences");

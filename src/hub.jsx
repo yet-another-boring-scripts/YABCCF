@@ -1,6 +1,6 @@
 // Hub UI spliced into the CloudCLI bundle: sidebar Claude usage, Agents (scheduled agents) and Models (custom models, OpenRouter, combos).
 // Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo).
-const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, HubClawd } = (() => {
+const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubUsageCard, HubOpenModels, HubClawd } = (() => {
   const ICONS = __ICONS__;
   const iconCache = {};
   function Icon({ name, className = "h-4 w-4" }) {
@@ -205,7 +205,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
     return (
       <button type="button" role="switch" aria-checked={checked} aria-label={label} title={label} disabled={disabled} onClick={onChange}
         className={`relative inline-flex h-5 w-9 flex-shrink-0 items-center rounded-full transition-colors disabled:opacity-50 ${checked ? "bg-primary" : "bg-muted"}`}>
-        <span className="inline-block h-4 w-4 rounded-full bg-background shadow transition-transform" style={{ transform: `translateX(${checked ? 18 : 2}px)` }} />
+        <span className="inline-block h-4 w-4 rounded-full bg-white shadow transition-transform" style={{ transform: `translateX(${checked ? 18 : 2}px)` }} />
       </button>
     );
   }
@@ -1490,14 +1490,14 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
     }
     return (
       <>
-        <div className="hidden px-2 pt-1 md:block">
+        <div className="hidden px-2 pb-1 md:block">
           <button onClick={onClick} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground">
             <Icon name={icon} className="h-3.5 w-3.5" />
             <span className="text-sm">{label}</span>
             {badge}
           </button>
         </div>
-        <div className="px-3 pt-2 md:hidden">
+        <div className="px-3 pt-1 md:hidden">
           <button onClick={onClick} className="flex h-10 w-full items-center gap-3 rounded-xl bg-muted/40 px-3.5 transition-all hover:bg-muted/60 active:scale-[0.98]">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-background/80">
               <Icon name={icon} className="h-4 w-4 text-muted-foreground" />
@@ -1690,5 +1690,47 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, 
     return <NavEntry variant={variant} icon="layers" label="Models" onClick={() => HubOpenModels("claude")} />;
   }
 
-  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubUsageCard, HubOpenModels, HubClawd };
+  // Which GitHub: this fork or the official project. Plain links, opened in a new tab.
+  const GITHUB_LINKS = [
+    ["This fork (YABCCF)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"],
+    ["Official CloudCLI", "The project this UI is built on", "https://github.com/siteboon/claudecodeui"],
+  ];
+
+  function GithubDialog({ onClose }) {
+    f.useEffect(() => {
+      const onKey = (e) => e.key === "Escape" && onClose();
+      window.addEventListener("keydown", onKey);
+      return () => window.removeEventListener("keydown", onKey);
+    }, [onClose]);
+    return (
+      <div className="modal-backdrop fixed inset-0 z-[9999] flex items-center justify-center bg-background/80 p-4 backdrop-blur-sm"
+        onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div role="dialog" aria-modal="true" aria-label="GitHub" className="w-full max-w-sm overflow-hidden rounded-xl border border-border bg-background shadow-2xl">
+          <div className="flex items-center gap-2 border-b border-border px-4 py-3">
+            <h2 className="text-base font-semibold text-foreground">Which GitHub?</h2>
+            <div className="ml-auto"><IconBtn icon="x" label="Close" onClick={onClose} /></div>
+          </div>
+          <div className="flex flex-col gap-2 p-4">
+            {GITHUB_LINKS.map(([name, text, href]) => (
+              <a key={href} href={href} target="_blank" rel="noopener noreferrer" onClick={onClose}
+                className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5 transition-colors hover:bg-accent">
+                <Icon name="git-branch" className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+                <div className="min-w-0">
+                  <div className="text-sm font-medium text-foreground">{name}</div>
+                  <div className="text-xs text-muted-foreground">{text}</div>
+                </div>
+                <Icon name="external-link" className="ml-auto h-3.5 w-3.5 flex-shrink-0 text-muted-foreground" />
+              </a>
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function HubGithubNav({ variant = "footer" }) {
+    return <NavEntry variant={variant} icon="git-branch" label="GitHub" onClick={() => showHost(<GithubDialog onClose={closeHost} />)} />;
+  }
+
+  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubUsageCard, HubOpenModels, HubClawd };
 })();
