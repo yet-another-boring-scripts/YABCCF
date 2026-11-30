@@ -1106,8 +1106,12 @@ router.get('/telegram', asyncHandler(async (_req, res) => {
 }));
 
 router.put('/telegram', asyncHandler(async (req, res) => {
-    const config = telegramService.updateConfig(req.body || {});
+    const config = await telegramService.updateConfig(req.body || {});
     res.json(createApiSuccessResponse({ config }));
+}));
+
+router.post('/telegram/pair', asyncHandler(async (_req, res) => {
+    res.json(createApiSuccessResponse(await telegramService.createPairing()));
 }));
 
 router.post('/telegram/test', asyncHandler(async (_req, res) => {

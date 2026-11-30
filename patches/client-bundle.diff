@@ -270,7 +270,26 @@
          })]
        })]
      });
-@@ -77058,446 +77131,15 @@
+@@ -76588,7 +76661,8 @@
+     selectedProject: i,
+     provider: l,
+     onEditMessage: c,
+-    onForkFromMessage: d
++    onForkFromMessage: d,
++    replyMs: hubReplyMs
+   }) => {
+     const {
+         t: u
+@@ -76948,6 +77022,8 @@
+               content: y
+             }), s.jsx(JD, {
+               model: e.model
++            }), j && hubReplyMs != null && s.jsx(HubReplyTime, {
++              ms: hubReplyMs
+             }), !p && s.jsx("span", {
+               children: w
+             })]
+@@ -77058,446 +77134,15 @@
    id: "opencode",
    label: "OpenCode"
  }];
@@ -721,7 +740,7 @@
  }
  const gA = [{
      id: "claude",
-@@ -77570,7 +77212,11 @@
+@@ -77570,7 +77215,11 @@
        r(T), gw(T), i(T, H), j(!1), setTimeout(() => a.current?.focus(), 100);
      }, [r, i, j, a]),
      E = () => {
@@ -734,7 +753,7 @@
      },
      z = () => {
        x(!1), j(!0);
-@@ -77581,7 +77227,10 @@
+@@ -77581,7 +77230,10 @@
        className: "w-full max-w-[34.25rem]",
        children: [s.jsxs("div", {
          className: "mb-8 text-center",
@@ -746,7 +765,7 @@
            className: "text-lg font-semibold tracking-tight text-foreground sm:text-xl",
            children: g("providerSelection.title")
          }), s.jsx("p", {
-@@ -79596,7 +79245,7 @@
+@@ -79596,7 +79248,7 @@
    },
    m4e = {
      modeProjects: "Projects",
@@ -755,7 +774,44 @@
      modeMore: "More",
      conversationsPlaceholder: "Search in conversations...",
      searching: "Searching...",
-@@ -113241,7 +112890,8 @@
+@@ -112717,6 +112369,26 @@
+         }), (() => {
+           let te = null;
+           const re = ze.length;
++          // Reply time per answer: the text that ended a turn (nothing but the next user message after it).
++          const hubReply = new Map();
++          {
++            let hubUser = null,
++              hubText = null;
++            const hubClose = () => {
++              if (hubUser && hubText) {
++                const ms = Date.parse(hubText.timestamp) - Date.parse(hubUser.timestamp);
++                if (ms > 0 && ms < 864e5) hubReply.set(hubText, ms);
++              }
++              hubText = null;
++            };
++            for (const W of ze) {
++              if (Ik(W) || W.sideQuestion) hubText = null;else if (W.type === "user") {
++                hubClose();
++                hubUser = W;
++              } else if (W.type === "assistant" && !W.isToolUse && !W.isThinking && !W.isStreaming && String(W.content || "").trim()) hubText = W;else hubText = null;
++            }
++            hubClose();
++          }
+           return ze.map((W, G) => {
+             const ee = G >= re - uQe;
+             if (Ik(W)) {
+@@ -112758,7 +112430,8 @@
+                 selectedProject: me,
+                 provider: d,
+                 onEditMessage: V,
+-                onForkFromMessage: $
++                onForkFromMessage: $,
++                replyMs: hubReply.get(W)
+               })
+             }, R(W));
+           });
+@@ -113241,7 +112914,8 @@
  function EQe({
    activity: e,
    onAbort: t,
@@ -765,7 +821,7 @@
  }) {
    const {
        t: r
-@@ -113291,7 +112941,10 @@
+@@ -113291,7 +112965,10 @@
        className: "flex items-end justify-between gap-2",
        children: [s.jsxs("div", {
          className: `${x} min-w-0 max-w-full gap-2`,
@@ -777,7 +833,7 @@
            className: `h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${p ? "bg-purple-500 dark:bg-purple-400" : "bg-primary"}`,
            "aria-hidden": !0
          }), s.jsx(fc, {
-@@ -115191,11 +114844,18 @@
+@@ -115191,11 +114868,18 @@
              })
            }), a.map(A => s.jsx(Do, {
              label: A.label || A.value,
@@ -797,7 +853,7 @@
          })]
        })]
      }), document.body)]
-@@ -115444,7 +115104,8 @@
+@@ -115444,7 +115128,8 @@
      }) : c("sendMenu.queue.descriptionBackground", {
        defaultValue: "Send when the background work ends"
      }),
@@ -807,7 +863,7 @@
      C = e === "responding" ? "esc" : null;
    return s.jsxs(s.Fragment, {
      children: [s.jsx(Fe, {
-@@ -115489,6 +115150,9 @@
+@@ -115489,6 +115174,9 @@
          description: c("sendMenu.steer.description", {
            defaultValue: "Send into this turn; read at the next tool call"
          }),
@@ -817,7 +873,7 @@
          onSelect: () => y("steer")
        }), r && s.jsx(Do, {
          disabled: !n,
-@@ -115520,6 +115184,882 @@
+@@ -115520,6 +115208,755 @@
    });
  }
  const yet = [];
@@ -1312,134 +1368,7 @@
 +  });
 +}
 +function TelegramSettingsPanel() {
-+  const [e, t] = f.useState(null);
-+  const [n, r] = f.useState("");
-+  const [a, o] = f.useState("");
-+  const [i, l] = f.useState(!1);
-+  const [c, d] = f.useState("");
-+  const u = f.useCallback(async () => {
-+    try {
-+      const p = await Qd("/api/providers/telegram");
-+      if (p.ok) {
-+        const m = await p.json();
-+        const cfg = (m?.data || m)?.config || m;
-+        t(cfg);
-+        o(cfg.chatId || "");
-+      }
-+    } catch {}
-+  }, []);
-+  f.useEffect(() => {
-+    u();
-+  }, [u]);
-+  const p = async patch => {
-+    l(!0);
-+    d("");
-+    try {
-+      const m = await Qd("/api/providers/telegram", {
-+        method: "PUT",
-+        body: JSON.stringify(patch)
-+      });
-+      const h = await m.json();
-+      if (!m.ok || h.success === !1) throw new Error(h.error || "Failed");
-+      const cfg = (h?.data || h)?.config || h;
-+      t(cfg);
-+      d("Saved");
-+    } catch (m) {
-+      d(String(m?.message || m));
-+    } finally {
-+      l(!1);
-+    }
-+  };
-+  const m = async () => {
-+    l(!0);
-+    d("");
-+    try {
-+      const h = await Qd("/api/providers/telegram/test", {
-+        method: "POST"
-+      });
-+      const g = await h.json();
-+      const res = g?.data || g;
-+      d(res.ok ? "Test message sent to Telegram!" : res.error || "Failed");
-+    } catch (h) {
-+      d(String(h?.message || h));
-+    } finally {
-+      l(!1);
-+    }
-+  };
-+  if (!e) return null;
-+  const h = [["notifyOnComplete", "Task Completed"], ["notifyOnError", "Errors & Failures"], ["notifyOnRouterSwitch", "Model Router Switch / Return"], ["notifyOnPermission", "Permission Requests"], ["notifyOnPcStatus", "PC Online/Offline"], ["notifyOnAgentRun", "Autonomous Agent Runs"]];
-+  return s.jsxs("div", {
-+    className: "mt-4 space-y-3 rounded-lg border border-border bg-card p-4",
-+    children: [s.jsxs("div", {
-+      className: "flex items-center justify-between",
-+      children: [s.jsxs("div", {
-+        children: [s.jsx("h4", {
-+          className: "text-sm font-semibold text-foreground",
-+          children: "Telegram Bot & Remote Control"
-+        }), s.jsx("p", {
-+          className: "text-xs text-muted-foreground",
-+          children: e.botUsername ? `Connected as @${e.botUsername}` : "Configure Telegram notifications and remote chat control"
-+        })]
-+      }), s.jsxs("label", {
-+        className: "flex items-center gap-1.5 text-xs font-medium",
-+        children: [s.jsx("input", {
-+          type: "checkbox",
-+          checked: !!e.enabled,
-+          onChange: g => p({
-+            enabled: g.target.checked
-+          })
-+        }), "Enabled"]
-+      })]
-+    }), c && s.jsx("div", {
-+      className: "rounded border border-border bg-muted/40 px-2.5 py-1.5 text-xs",
-+      children: c
-+    }), s.jsxs("div", {
-+      className: "grid grid-cols-1 gap-2 sm:grid-cols-2",
-+      children: [s.jsx("input", {
-+        value: n,
-+        onChange: g => r(g.target.value),
-+        placeholder: e.botTokenMasked ? `Bot token (${e.botTokenMasked})` : "Bot token",
-+        className: "rounded border border-border bg-background px-2.5 py-1.5 text-xs"
-+      }), s.jsx("input", {
-+        value: a,
-+        onChange: g => o(g.target.value),
-+        placeholder: "Chat ID (or send /start to bot)",
-+        className: "rounded border border-border bg-background px-2.5 py-1.5 text-xs"
-+      })]
-+    }), s.jsx("div", {
-+      className: "grid grid-cols-1 gap-1.5 sm:grid-cols-2",
-+      children: h.map(([k, lbl]) => s.jsxs("label", {
-+        className: "flex items-center gap-2 text-xs text-muted-foreground",
-+        children: [s.jsx("input", {
-+          type: "checkbox",
-+          checked: !!e[k],
-+          onChange: g => p({
-+            [k]: g.target.checked
-+          })
-+        }), lbl]
-+      }, k))
-+    }), s.jsxs("div", {
-+      className: "flex flex-wrap gap-2",
-+      children: [s.jsx("button", {
-+        type: "button",
-+        disabled: i,
-+        onClick: () => p({
-+          ...(n.trim() ? {
-+            botToken: n.trim()
-+          } : {}),
-+          chatId: a.trim()
-+        }),
-+        className: "rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50",
-+        children: "Save Telegram Config"
-+      }), s.jsx("button", {
-+        type: "button",
-+        disabled: i,
-+        onClick: m,
-+        className: "rounded border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50",
-+        children: "Send Test Message"
-+      })]
-+    })]
-+  });
++  return s.jsx(HubTelegramPanel, {});
 +}
 +function MarketplacePanel() {
 +  const [e, t] = f.useState(null);
@@ -1700,7 +1629,7 @@
  function ket({
    pendingPermissionRequests: e,
    handlePermissionDecision: t,
-@@ -115647,7 +116187,7 @@
+@@ -115647,7 +116084,7 @@
      Ce = !!_,
      De = !!(ge.trim() || J.length > 0),
      Be = a && De,
@@ -1709,7 +1638,7 @@
        defaultValue: "Enter to add to the queued message"
      }) : He("input.hintText.queue", {
        defaultValue: "Enter to queue your next message"
-@@ -115662,7 +116202,8 @@
+@@ -115662,7 +116099,8 @@
          children: s.jsx(EQe, {
            activity: r,
            onAbort: o,
@@ -1719,7 +1648,7 @@
          })
        })
      }), e.length > 0 && s.jsx("div", {
-@@ -115824,7 +116365,7 @@
+@@ -115824,7 +116262,7 @@
              }), s.jsx(AA, {
                usage: x,
                onClick: S
@@ -1728,7 +1657,7 @@
                tooltip: {
                  content: He("misc.clearContext")
                },
-@@ -115838,10 +116379,7 @@
+@@ -115838,10 +116276,7 @@
                },
                onClick: w,
                className: "relative",
@@ -1740,7 +1669,7 @@
              }), C && s.jsx(Hl, {
                tooltip: {
                  content: He("input.clearInput", {
-@@ -116154,7 +116692,11 @@
+@@ -116154,7 +116589,11 @@
          type: "button",
          variant: "outline",
          size: "sm",
@@ -1753,7 +1682,7 @@
          className: "h-9 shrink-0 rounded-xl bg-background px-3 text-xs",
          children: [s.jsx(Bn, {
            className: "h-3.5 w-3.5"
-@@ -116569,7 +117111,7 @@
+@@ -116569,7 +117008,7 @@
        allMessagesLoaded: re,
        isLoadingAllMessages: W,
        loadAllJustFinished: G,
@@ -1762,7 +1691,7 @@
        createDiff: ue,
        scrollContainerRef: le,
        scrollToBottom: he,
-@@ -116809,7 +117351,22 @@
+@@ -116809,7 +117248,22 @@
    }, [Ce, De]);
    Rw({
      insertComposerText: pg
@@ -1786,7 +1715,7 @@
      canAbortSession: q,
      onAbortSession: Pe,
      composerRef: De
-@@ -116920,7 +117477,7 @@
+@@ -116920,7 +117374,7 @@
              allMessagesLoaded: re,
              isLoadingAllMessages: W,
              loadAllJustFinished: G,
@@ -1795,7 +1724,7 @@
              createDiff: ue,
              onFileOpen: o,
              onShowSettings: c,
-@@ -118532,7 +119089,7 @@
+@@ -118532,7 +118986,7 @@
              className: "text-xs leading-relaxed text-muted-foreground",
              children: r
            })
@@ -1804,7 +1733,7 @@
            className: "mt-4 flex items-center justify-center gap-1.5",
            children: [s.jsx("svg", {
              className: "h-3.5 w-3.5 text-muted-foreground/50",
-@@ -130986,7 +131543,7 @@
+@@ -130986,7 +131440,7 @@
      onClick: r,
      onMouseDown: a,
      onTouchStart: o,
@@ -1813,7 +1742,7 @@
      style: {
        ...n,
        touchAction: "none",
-@@ -132168,6 +132725,14 @@
+@@ -132168,6 +132622,16 @@
        })
      }), s.jsx("div", {
        className: "nav-divider my-1 w-6"
@@ -1823,12 +1752,14 @@
 +      variant: "rail"
 +    }), s.jsx(HubPluginsNav, {
 +      variant: "rail"
++    }), s.jsx(HubTelegramNav, {
++      variant: "rail"
 +    }), s.jsx(HubGithubNav, {
 +      variant: "rail"
      }), s.jsx("button", {
        onClick: t,
        className: "group flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80",
-@@ -132176,26 +132741,6 @@
+@@ -132176,26 +132640,6 @@
        children: s.jsx(mn, {
          className: "h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground"
        })
@@ -1855,7 +1786,7 @@
      }), r && s.jsxs("div", {
        className: "relative flex h-8 w-8 items-center justify-center rounded-lg",
        "aria-label": o("version.restartRequired"),
-@@ -132316,36 +132861,8 @@
+@@ -132316,36 +132760,8 @@
        })]
      }), s.jsx("div", {
        className: "nav-divider"
@@ -1889,12 +1820,12 @@
 -      })
 -    }), s.jsx("div", {
 -      className: "hidden px-2 py-1.5 md:block",
-+    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
++    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubTelegramNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
 +      className: "hidden px-2 pb-1.5 md:block",
        children: s.jsxs("button", {
          className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
          onClick: i,
-@@ -132357,48 +132874,8 @@
+@@ -132357,48 +132773,8 @@
          })]
        })
      }), !fn && s.jsx("div", {
@@ -1945,7 +1876,7 @@
      }), s.jsx("div", {
        className: "px-3 pb-3 pt-2 md:hidden",
        children: s.jsxs("button", {
-@@ -132487,40 +132964,7 @@
+@@ -132487,40 +132863,7 @@
    });
  }
  function Zat() {
@@ -1987,7 +1918,7 @@
  }
  const P6 = .5;
  function Jat({
-@@ -136577,7 +137021,7 @@
+@@ -136577,7 +136920,7 @@
          className: "text-sm text-muted-foreground",
          children: n("mcpServers.help.description")
        })]
@@ -1996,7 +1927,7 @@
        provider: e,
        editingServer: d.editingServer,
        currentProjects: t,
-@@ -136597,7 +137041,7 @@
+@@ -136597,7 +136940,7 @@
        supportedTransports: s_,
        onClose: h,
        onSubmit: C => g(C)
@@ -2005,7 +1936,7 @@
    });
  }
  const est = 5 * 6e4,
-@@ -137743,9 +138187,9 @@
+@@ -137743,9 +138086,9 @@
                children: r("agents.connectionStatus")
              }), s.jsx("div", {
                className: `text-sm ${a.subtextClass}`,
@@ -2018,7 +1949,7 @@
              })]
            }), s.jsx("div", {
              children: t.loading ? s.jsx(Fn, {
-@@ -138498,10 +138942,13 @@
+@@ -138498,10 +138841,13 @@
  }) {
    return s.jsxs("div", {
      className: "min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4",
@@ -2036,7 +1967,7 @@
      }), t === "permissions" && e === "claude" && s.jsx(yx, {
        agent: "claude",
        skipPermissions: r.skipPermissions,
-@@ -138644,28 +139091,46 @@
+@@ -138644,28 +138990,46 @@
    onCodexPermissionModeChange: l,
    projects: c
  }) {
@@ -2104,7 +2035,7 @@
    return f.useEffect(() => {
      m.includes(p) || h(m[0] ?? "account");
    }, [p, m]), s.jsxs("div", {
-@@ -140397,7 +140862,7 @@
+@@ -140397,7 +140761,7 @@
            }), p("notifications.events.error")]
          })]
        })]
@@ -2113,7 +2044,7 @@
    });
  }
  function ait() {
-@@ -140603,8 +141068,7 @@
+@@ -140603,8 +140967,7 @@
        latestVersion: n,
        currentVersion: r,
        releaseInfo: a
@@ -2123,7 +2054,7 @@
    return s.jsxs("div", {
      className: "space-y-6",
      children: [s.jsxs("div", {
-@@ -140623,110 +141087,20 @@
+@@ -140623,110 +140986,20 @@
                fontFamily: ow
              },
              children: "CloudCLI"
@@ -2241,7 +2172,7 @@
      }), s.jsx("div", {
        className: "border-t border-border/50 pt-4",
        children: s.jsx("p", {
-@@ -140782,6 +141156,7 @@
+@@ -140782,6 +141055,7 @@
        }
      };
    };
@@ -2249,7 +2180,7 @@
  function fit({
    isOpen: e,
    initialTab: t
-@@ -140831,6 +141206,7 @@
+@@ -140831,6 +141105,7 @@
          } catch {
            x(Ll());
          }
@@ -2257,7 +2188,7 @@
        } catch (q) {
          console.error("Error loading settings:", q), g(eP()), v(tP()), x(Ll()), S("default"), u("name");
        }
-@@ -140863,7 +141239,7 @@
+@@ -140863,7 +141138,7 @@
              permissionMode: k
            }
          }), !(await ye.settings.saveNotificationPreferences(y)).ok) throw new Error("Failed to save notification preferences");

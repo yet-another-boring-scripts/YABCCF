@@ -1,6 +1,6 @@
 // Hub UI spliced into the CloudCLI bundle: sidebar Claude usage, Agents (scheduled agents) and Models (custom models, OpenRouter, combos).
 // Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo).
-const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubUsageCard, HubOpenModels, HubClawd } = (() => {
+const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd } = (() => {
   const ICONS = __ICONS__;
   const iconCache = {};
   function Icon({ name, className = "h-4 w-4" }) {
@@ -1732,5 +1732,171 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubUsageCard, H
     return <NavEntry variant={variant} icon="git-branch" label="GitHub" onClick={() => showHost(<GithubDialog onClose={closeHost} />)} />;
   }
 
-  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubUsageCard, HubOpenModels, HubClawd };
+
+  /* ---------- Telegram bot ---------- */
+
+  const TG_NOTIFY = [
+    ["notifyOnComplete", "Чат ответил"],
+    ["notifyPreview", "Показывать начало ответа в уведомлении"],
+    ["notifyOnError", "Ошибки"],
+    ["notifyOnPermission", "Запросы разрешений (кнопки «Разрешить» и «Отклонить»)"],
+    ["notifyOnRouterSwitch", "Переключения роутера моделей"],
+    ["notifyOnPcStatus", "ПК онлайн или офлайн"],
+    ["notifyOnAgentRun", "Запуски автономных агентов"],
+  ];
+  const TG_COMMANDS = [
+    ["/chats", "список чатов, выбрать нужный"],
+    ["/chat", "текущий чат"],
+    ["/history", "история чата по страницам"],
+    ["/new", "новый чат в выбранном проекте"],
+    ["/stop", "остановить ответ"],
+    ["/status", "лимиты, ПК, комбо, агенты"],
+  ];
+
+  // Estonian time, the zone the owner reads times in.
+  const tallinn = (iso, withDate) => new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Tallinn", ...(withDate ? { day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit" });
+
+  function TelegramBody() {
+    const [cfg, setCfg] = f.useState(null);
+    const [token, setToken] = f.useState("");
+    const [pair, setPair] = f.useState(null);
+    const [busy, setBusy] = f.useState(null);
+    const [error, setError] = f.useState("");
+    const [note, setNote] = f.useState("");
+    const load = f.useCallback(async () => {
+      try { setCfg((await api("/telegram")).config); } catch (e) { setError(e.message); }
+    }, []);
+    usePoll(load, pair ? 3000 : 15000);
+    f.useEffect(() => { if (pair && cfg?.chatId) setPair(null); }, [pair, cfg?.chatId]);
+    const run = async (key, fn, done) => {
+      setBusy(key);
+      setError("");
+      setNote("");
+      try { await fn(); if (done) setNote(done); return true; } catch (e) { setError(e.message); return false; } finally { setBusy(null); }
+    };
+    const save = (patch, done) => run("save", async () => { setCfg((await api("/telegram", "PUT", patch)).config); }, done);
+    if (!cfg) return <p className="py-6 text-center text-xs text-muted-foreground">{error || "Загрузка…"}</p>;
+    const bound = !!cfg.chatId;
+    const who = [cfg.firstName, cfg.username ? `@${cfg.username}` : ""].filter(Boolean).join(" ");
+    return (
+      <div className="space-y-4">
+        {error && <Alert>{error}</Alert>}
+        {!error && cfg.lastError && <Alert>Последняя ошибка бота: {cfg.lastError}</Alert>}
+        {note && <p role="status" className="text-xs text-emerald-500">{note}</p>}
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-sm font-medium text-foreground">Бот {cfg.botUsername ? <span className="font-mono text-xs font-normal text-muted-foreground">@{cfg.botUsername}</span> : null}</div>
+            <div className="text-xs text-muted-foreground">Пишет, когда чат ответил, и управляет чатами прямо из Telegram: список, история, отправка, стоп.</div>
+          </div>
+          <Switch checked={cfg.enabled} disabled={busy === "save"} label={cfg.enabled ? "Выключить бота" : "Включить бота"} onChange={() => save({ enabled: !cfg.enabled })} />
+        </div>
+
+        <Field label="Токен бота" hint={cfg.hasBotToken ? `Сейчас: ${cfg.botTokenMasked}. Токен хранится на сервере и сюда не возвращается. Новый токен берётся у @BotFather.` : "Создайте бота у @BotFather и вставьте токен."}>
+          <div className="flex gap-2">
+            <input type="password" autoComplete="off" value={token} onChange={(e) => setToken(e.target.value)} placeholder="123456:ABC…" className={inputCls} />
+            <button type="button" className={btnSecondary} disabled={busy === "save" || !token.trim()} onClick={() => save({ botToken: token.trim() }, "Токен принят").then((ok) => ok && setToken(""))}>Сохранить</button>
+          </div>
+        </Field>
+
+        <div className="rounded-lg border border-border bg-card p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-foreground">{bound ? "Чат привязан" : "Чат не привязан"}</div>
+              <div className="text-xs text-muted-foreground">
+                {bound ? `${who || "Telegram"} · ID ${cfg.chatId}${cfg.lastBoundAt ? ` · ${tallinn(cfg.lastBoundAt, true)}` : ""}` : "Бот отвечает только привязанному личному чату. Привязка одноразовым кодом: посторонний бота не захватит."}
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {bound && <button type="button" className={btnSecondary} disabled={!!busy} onClick={() => run("test", () => api("/telegram/test", "POST", {}), "Сообщение отправлено, проверьте Telegram")}><Icon name="send" className="h-3.5 w-3.5" />Проверка</button>}
+              {bound
+                ? <button type="button" className={btnSecondary} disabled={!!busy} onClick={() => save({ chatId: null }, "Чат отвязан")}>Отвязать</button>
+                : <button type="button" className={btnPrimary} disabled={!!busy || !cfg.hasBotToken} onClick={() => run("pair", async () => setPair(await api("/telegram/pair", "POST", {})))}>Привязать чат</button>}
+            </div>
+          </div>
+          {pair && !bound && (
+            <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+              {pair.link && <p>Откройте ссылку в Telegram и нажмите Start: <a href={pair.link} target="_blank" rel="noopener noreferrer" className="break-all text-primary underline">{pair.link}</a></p>}
+              <p>Или отправьте боту: <code className="select-all rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">/start {pair.code}</code></p>
+              <p>Код одноразовый, действует до {tallinn(pair.expiresAt)}.</p>
+            </div>
+          )}
+        </div>
+
+        {bound && (
+          <p className="text-xs text-muted-foreground">
+            Текущий чат в Telegram: <span className="text-foreground">{cfg.activeSessionTitle ? `«${cfg.activeSessionTitle}»` : "не выбран (первое сообщение создаст новый)"}</span>
+          </p>
+        )}
+
+        <div>
+          <SectionHead title="Уведомления" />
+          <div className="space-y-2">
+            {TG_NOTIFY.map(([key, label]) => (
+              <div key={key} className="flex items-center gap-3">
+                <span className="min-w-0 flex-1 text-sm text-foreground">{label}</span>
+                <Switch checked={cfg[key]} disabled={busy === "save"} label={label} onChange={() => save({ [key]: !cfg[key] })} />
+              </div>
+            ))}
+          </div>
+          <p className="mt-2 text-xs text-muted-foreground">Ответ на сообщение, отправленное из Telegram, приходит всегда и целиком, независимо от этих переключателей.</p>
+        </div>
+
+        <div>
+          <SectionHead title="Команды бота" />
+          <dl className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
+            {TG_COMMANDS.map(([cmd, text]) => (
+              <div key={cmd} className="flex gap-2 text-xs">
+                <dt className="font-mono text-foreground">{cmd}</dt>
+                <dd className="text-muted-foreground">{text}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-xs text-muted-foreground">Обычное сообщение уходит в текущий чат. Если чат занят, оно дополнит работу или встанет в очередь.</p>
+        </div>
+      </div>
+    );
+  }
+
+  function TelegramDialog({ onClose }) {
+    return (
+      <DialogFrame title="Telegram-бот" subtitle="Уведомления и управление чатами из Telegram." onClose={onClose}>
+        <TelegramBody />
+      </DialogFrame>
+    );
+  }
+
+  // The same panel inside Settings (replaces the old English "Telegram Bot & Remote Control" block).
+  function HubTelegramPanel() {
+    return (
+      <div className="mt-4 rounded-lg border border-border bg-card p-4">
+        <h4 className="mb-3 text-sm font-semibold text-foreground">Telegram-бот</h4>
+        <TelegramBody />
+      </div>
+    );
+  }
+
+  function HubTelegramNav({ variant = "footer" }) {
+    return <NavEntry variant={variant} icon="send" label="Telegram" onClick={() => showHost(<TelegramDialog onClose={closeHost} />)} />;
+  }
+
+  // Reply time under an answer: from the question to the answer that ended the turn.
+  const replyDur = (ms) => {
+    if (ms < 10000) return `${(ms / 1000).toFixed(1)}s`;
+    const s = Math.round(ms / 1000);
+    if (s < 60) return `${s}s`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return s % 60 ? `${m}m ${s % 60}s` : `${m}m`;
+    const h = Math.floor(m / 60);
+    return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
+  };
+  function HubReplyTime({ ms }) {
+    return (
+      <span className="inline-flex items-center gap-1 tabular-nums" title={`Reply time: ${replyDur(ms)}`}>
+        <Icon name="timer" className="h-3 w-3" />{replyDur(ms)}
+      </span>
+    );
+  }
+
+  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd };
 })();

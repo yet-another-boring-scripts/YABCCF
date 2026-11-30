@@ -76661,7 +76661,8 @@ const O2 = f.memo(({
     selectedProject: i,
     provider: l,
     onEditMessage: c,
-    onForkFromMessage: d
+    onForkFromMessage: d,
+    replyMs: hubReplyMs
   }) => {
     const {
         t: u
@@ -77021,6 +77022,8 @@ const O2 = f.memo(({
               content: y
             }), s.jsx(JD, {
               model: e.model
+            }), j && hubReplyMs != null && s.jsx(HubReplyTime, {
+              ms: hubReplyMs
             }), !p && s.jsx("span", {
               children: w
             })]
@@ -112366,6 +112369,26 @@ function mQe({
         }), (() => {
           let te = null;
           const re = ze.length;
+          // Reply time per answer: the text that ended a turn (nothing but the next user message after it).
+          const hubReply = new Map();
+          {
+            let hubUser = null,
+              hubText = null;
+            const hubClose = () => {
+              if (hubUser && hubText) {
+                const ms = Date.parse(hubText.timestamp) - Date.parse(hubUser.timestamp);
+                if (ms > 0 && ms < 864e5) hubReply.set(hubText, ms);
+              }
+              hubText = null;
+            };
+            for (const W of ze) {
+              if (Ik(W) || W.sideQuestion) hubText = null;else if (W.type === "user") {
+                hubClose();
+                hubUser = W;
+              } else if (W.type === "assistant" && !W.isToolUse && !W.isThinking && !W.isStreaming && String(W.content || "").trim()) hubText = W;else hubText = null;
+            }
+            hubClose();
+          }
           return ze.map((W, G) => {
             const ee = G >= re - uQe;
             if (Ik(W)) {
@@ -112407,7 +112430,8 @@ function mQe({
                 selectedProject: me,
                 provider: d,
                 onEditMessage: V,
-                onForkFromMessage: $
+                onForkFromMessage: $,
+                replyMs: hubReply.get(W)
               })
             }, R(W));
           });
@@ -115675,134 +115699,7 @@ function ClaudeAccountsPanel() {
   });
 }
 function TelegramSettingsPanel() {
-  const [e, t] = f.useState(null);
-  const [n, r] = f.useState("");
-  const [a, o] = f.useState("");
-  const [i, l] = f.useState(!1);
-  const [c, d] = f.useState("");
-  const u = f.useCallback(async () => {
-    try {
-      const p = await Qd("/api/providers/telegram");
-      if (p.ok) {
-        const m = await p.json();
-        const cfg = (m?.data || m)?.config || m;
-        t(cfg);
-        o(cfg.chatId || "");
-      }
-    } catch {}
-  }, []);
-  f.useEffect(() => {
-    u();
-  }, [u]);
-  const p = async patch => {
-    l(!0);
-    d("");
-    try {
-      const m = await Qd("/api/providers/telegram", {
-        method: "PUT",
-        body: JSON.stringify(patch)
-      });
-      const h = await m.json();
-      if (!m.ok || h.success === !1) throw new Error(h.error || "Failed");
-      const cfg = (h?.data || h)?.config || h;
-      t(cfg);
-      d("Saved");
-    } catch (m) {
-      d(String(m?.message || m));
-    } finally {
-      l(!1);
-    }
-  };
-  const m = async () => {
-    l(!0);
-    d("");
-    try {
-      const h = await Qd("/api/providers/telegram/test", {
-        method: "POST"
-      });
-      const g = await h.json();
-      const res = g?.data || g;
-      d(res.ok ? "Test message sent to Telegram!" : res.error || "Failed");
-    } catch (h) {
-      d(String(h?.message || h));
-    } finally {
-      l(!1);
-    }
-  };
-  if (!e) return null;
-  const h = [["notifyOnComplete", "Task Completed"], ["notifyOnError", "Errors & Failures"], ["notifyOnRouterSwitch", "Model Router Switch / Return"], ["notifyOnPermission", "Permission Requests"], ["notifyOnPcStatus", "PC Online/Offline"], ["notifyOnAgentRun", "Autonomous Agent Runs"]];
-  return s.jsxs("div", {
-    className: "mt-4 space-y-3 rounded-lg border border-border bg-card p-4",
-    children: [s.jsxs("div", {
-      className: "flex items-center justify-between",
-      children: [s.jsxs("div", {
-        children: [s.jsx("h4", {
-          className: "text-sm font-semibold text-foreground",
-          children: "Telegram Bot & Remote Control"
-        }), s.jsx("p", {
-          className: "text-xs text-muted-foreground",
-          children: e.botUsername ? `Connected as @${e.botUsername}` : "Configure Telegram notifications and remote chat control"
-        })]
-      }), s.jsxs("label", {
-        className: "flex items-center gap-1.5 text-xs font-medium",
-        children: [s.jsx("input", {
-          type: "checkbox",
-          checked: !!e.enabled,
-          onChange: g => p({
-            enabled: g.target.checked
-          })
-        }), "Enabled"]
-      })]
-    }), c && s.jsx("div", {
-      className: "rounded border border-border bg-muted/40 px-2.5 py-1.5 text-xs",
-      children: c
-    }), s.jsxs("div", {
-      className: "grid grid-cols-1 gap-2 sm:grid-cols-2",
-      children: [s.jsx("input", {
-        value: n,
-        onChange: g => r(g.target.value),
-        placeholder: e.botTokenMasked ? `Bot token (${e.botTokenMasked})` : "Bot token",
-        className: "rounded border border-border bg-background px-2.5 py-1.5 text-xs"
-      }), s.jsx("input", {
-        value: a,
-        onChange: g => o(g.target.value),
-        placeholder: "Chat ID (or send /start to bot)",
-        className: "rounded border border-border bg-background px-2.5 py-1.5 text-xs"
-      })]
-    }), s.jsx("div", {
-      className: "grid grid-cols-1 gap-1.5 sm:grid-cols-2",
-      children: h.map(([k, lbl]) => s.jsxs("label", {
-        className: "flex items-center gap-2 text-xs text-muted-foreground",
-        children: [s.jsx("input", {
-          type: "checkbox",
-          checked: !!e[k],
-          onChange: g => p({
-            [k]: g.target.checked
-          })
-        }), lbl]
-      }, k))
-    }), s.jsxs("div", {
-      className: "flex flex-wrap gap-2",
-      children: [s.jsx("button", {
-        type: "button",
-        disabled: i,
-        onClick: () => p({
-          ...(n.trim() ? {
-            botToken: n.trim()
-          } : {}),
-          chatId: a.trim()
-        }),
-        className: "rounded bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50",
-        children: "Save Telegram Config"
-      }), s.jsx("button", {
-        type: "button",
-        disabled: i,
-        onClick: m,
-        className: "rounded border border-border px-3 py-1.5 text-xs hover:bg-accent disabled:opacity-50",
-        children: "Send Test Message"
-      })]
-    })]
-  });
+  return s.jsx(HubTelegramPanel, {});
 }
 function MarketplacePanel() {
   const [e, t] = f.useState(null);
@@ -132731,6 +132628,8 @@ function Hat({
       variant: "rail"
     }), s.jsx(HubPluginsNav, {
       variant: "rail"
+    }), s.jsx(HubTelegramNav, {
+      variant: "rail"
     }), s.jsx(HubGithubNav, {
       variant: "rail"
     }), s.jsx("button", {
@@ -132861,7 +132760,7 @@ function Gat({
       })]
     }), s.jsx("div", {
       className: "nav-divider"
-    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
+    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubTelegramNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
       className: "hidden px-2 pb-1.5 md:block",
       children: s.jsxs("button", {
         className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",

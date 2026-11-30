@@ -87,6 +87,8 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
   goes into that process (nothing is stopped), and a queued message goes at once instead of waiting for all the
   background work. A steer is still read only at the next tool call, so a long foreground tool or subagent delays it.
 - **GitHub** row in the sidebar: asks whether to open this fork or the official CloudCLI repository.
+- Reply time under every answer (question to the answer that ended the turn), next to the model name.
+- Telegram panel (sidebar row and Settings): bot token, one-time pairing link, notification switches. Russian UI.
 - Long command output is folded to its head and tail with a "+N lines" expander, like the Claude Code CLI.
 - Clawd keeps you company while Claude works.
 - Fixes: chat crash (TDZ), Hub panels that never loaded (wrong fetch helper), "Logged in as Authenticated",
@@ -94,7 +96,13 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 
 **Server**
 - Services: autonomous agents, Claude accounts and limits, model router (combos), marketplace, PC bridge
-  (Windows PCs over an SSH reverse tunnel), Telegram notifications.
+  (Windows PCs over an SSH reverse tunnel), a Telegram bot (below).
+- Telegram bot (Russian): control CloudCLI chats from the phone. `/chats` lists chats (⏳ marks running ones), tap one to
+  open it, `/history` pages through the conversation with the reply time of each answer, `/new` starts a chat in a
+  project, `/stop` aborts the turn, plain text goes into the current chat (a busy chat is steered, or the message is
+  queued), `/status` shows limits, PCs, combos and agents. A reply to a message sent from Telegram arrives in full with
+  its reply time; other chats send a short notice. Only the bound private chat is obeyed, and binding needs the one-time
+  code from the panel. The token is stored on the server and never sent back to the browser.
 - `POST /api/providers/:provider/models/discover`, per-endpoint key reuse, a refusal to save a custom endpoint
   without a key (the CLI would otherwise send your account token to it).
 
@@ -106,8 +114,8 @@ git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd YABCCF
 ./install.sh            # or ./install.sh /path/to/@cloudcli-ai/cloudcli
 ```
 
-The script backs up what it replaces. Then restart CloudCLI (the plugin host and its routes are server code). Optional environment: `TELEGRAM_BOT_TOKEN`
-(default bot for notifications) and `CLOUDCLI_VPS_HOST` (used in the PC bridge setup guide).
+The script backs up what it replaces. Then restart CloudCLI (the plugin host and its routes are server code). Optional environment: `CLOUDCLI_VPS_HOST` (used in the PC bridge setup guide). The Telegram bot token is entered in the
+Telegram panel, not in the environment.
 
 ## Layout
 
@@ -128,7 +136,7 @@ Tests (against an installed copy; set `CLOUDCLI_APP` if it is not the global npm
 node --test tests/agent-plugins.test.mjs     # plugin host: hooks, deny, output rewrite, steer, toggle (offline)
 # steer/queue tests ship in the overlay (they replace the stock ones that expect the old behaviour):
 M=$CLOUDCLI_APP/dist-server/server/modules
-node --test $M/providers/tests/claude-steer.test.js $M/websocket/tests/chat-steer.test.js $M/websocket/tests/chat-run-registry.test.js $M/scheduled-messages/tests/scheduled-messages.test.js
+node --test $M/providers/tests/claude-steer.test.js $M/websocket/tests/chat-steer.test.js $M/websocket/tests/chat-run-registry.test.js $M/scheduled-messages/tests/scheduled-messages.test.js $M/providers/tests/telegram-bot.test.js
 node tools/server-test.mjs                   # provider routes incl. /agent-plugins
 node tools/agent-plugins-e2e.mjs             # the same host against a real model (a few Haiku calls)
 ```
