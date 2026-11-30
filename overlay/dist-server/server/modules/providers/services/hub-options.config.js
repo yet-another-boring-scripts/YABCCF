@@ -17,7 +17,9 @@ export const THINK_ENGLISH_PROMPT = [
     'Code, commands, file paths and identifiers stay unchanged.',
 ].join(' ');
 
-export const defaultHubOptions = () => ({ limitResume: false, resumeMessage: DEFAULT_MESSAGE, thinkEnglish: false });
+export const SUBAGENT_MODELS = ['', 'sonnet', 'haiku'];
+
+export const defaultHubOptions = () => ({ limitResume: false, resumeMessage: DEFAULT_MESSAGE, thinkEnglish: false, subagentModel: '' });
 
 export const readHubOptions = () => {
     try {
@@ -32,3 +34,15 @@ export const writeHubOptions = (options) => appConfigDb.set(KEY, JSON.stringify(
 
 /** Appended to the Claude system prompt for a new run, or '' when the switch is off. */
 export const systemPromptAppend = () => (readHubOptions().thinkEnglish ? THINK_ENGLISH_PROMPT : '');
+
+const rank = (model) => (/haiku/i.test(model) ? 1 : /opus|fable/i.test(model) ? 3 : 2);
+
+/**
+ * CLAUDE_CODE_SUBAGENT_MODEL for a new run: the chosen model for every agent the chat starts (it beats the model an agent
+ * asks for, so a Sonnet chat can no longer start Opus agents that run for hours). Skipped when it would make agents
+ * dearer than the chat itself (a Haiku chat with "sonnet").
+ */
+export const subagentEnv = (chatModel) => {
+    const model = readHubOptions().subagentModel;
+    return model && rank(model) <= rank(chatModel || '') ? { CLAUDE_CODE_SUBAGENT_MODEL: model } : {};
+};

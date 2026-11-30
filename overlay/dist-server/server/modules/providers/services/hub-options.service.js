@@ -1,5 +1,5 @@
 import { getConnection, sessionsDb } from '../../../modules/database/index.js';
-import { DEFAULT_MESSAGE, THINK_ENGLISH_PROMPT, readHubOptions as read, systemPromptAppend, writeHubOptions } from '../../../modules/providers/services/hub-options.config.js';
+import { DEFAULT_MESSAGE, SUBAGENT_MODELS, THINK_ENGLISH_PROMPT, readHubOptions as read, systemPromptAppend, writeHubOptions } from '../../../modules/providers/services/hub-options.config.js';
 import { scheduledMessagesService } from '../../../modules/scheduled-messages/services/scheduled-messages.service.js';
 import { sessionsService } from '../../../modules/providers/services/sessions.service.js';
 import { fmtTime, telegramService, titleOf } from '../../../modules/providers/services/telegram.service.js';
@@ -12,6 +12,7 @@ import { AppError } from '../../../shared/utils.js';
  *    machinery (so it survives restarts and shows as a banner in the chat that can be cancelled);
  *  - thinkEnglish: an instruction appended to Claude's system prompt: reason in English, answer in the
  *    user's language. A soft instruction, it saves thinking tokens only when the model follows it.
+ *  - subagentModel: '' (as the agents ask) | 'sonnet' | 'haiku', forced on every agent a new chat run starts.
  */
 
 const MAX_MESSAGE = 500;
@@ -125,6 +126,11 @@ export const hubOptionsService = {
                     throw new AppError(`${key} must be true or false.`, { code: 'INVALID_OPTION', statusCode: 400 });
                 next[key] = patch[key];
             }
+        }
+        if (patch.subagentModel !== undefined) {
+            if (!SUBAGENT_MODELS.includes(patch.subagentModel))
+                throw new AppError(`subagentModel must be one of: ${SUBAGENT_MODELS.map((m) => m || '""').join(', ')}.`, { code: 'INVALID_OPTION', statusCode: 400 });
+            next.subagentModel = patch.subagentModel;
         }
         if (patch.resumeMessage !== undefined) {
             const text = String(patch.resumeMessage).trim();

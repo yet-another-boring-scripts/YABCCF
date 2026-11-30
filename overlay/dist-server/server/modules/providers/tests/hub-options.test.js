@@ -4,6 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { closeConnection, initializeDatabase, scheduledMessagesDb, sessionsDb, userDb } from '../../../modules/database/index.js';
+import { buildClaudeSdkEnv } from '../../../modules/providers/list/claude/claude-runtime.provider.js';
+import { subagentEnv } from '../../../modules/providers/services/hub-options.config.js';
 import { hubOptionsService, parseResetAt } from '../../../modules/providers/services/hub-options.service.js';
 import { providerRuntimeService } from '../../../modules/providers/services/provider-runtime.service.js';
 import { sessionsService } from '../../../modules/providers/services/sessions.service.js';
@@ -121,5 +123,18 @@ test('a due "Try again" does not abort a run the user started meanwhile; a norma
             providerRuntimeService.abort = originalAbort;
             providerRuntimeService.run = originalRun;
         }
+    });
+});
+
+test('subagentModel is validated and forced on agents only when it is not dearer than the chat', async () => {
+    await withDb(async () => {
+        assert.deepEqual(subagentEnv('claude-opus-5-5'), {}); // off by default
+        assert.equal(hubOptionsService.set({ subagentModel: 'sonnet' }).subagentModel, 'sonnet');
+        assert.deepEqual(subagentEnv('claude-opus-5-5'), { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet' });
+        assert.deepEqual(subagentEnv('claude-sonnet-5-5'), { CLAUDE_CODE_SUBAGENT_MODEL: 'sonnet' }); // a Sonnet chat can no longer start Opus agents
+        assert.deepEqual(subagentEnv('claude-haiku-5-5'), {}); // would be dearer than the chat itself
+        assert.throws(() => hubOptionsService.set({ subagentModel: 'opus' }), /subagentModel must be one of/);
+        assert.equal(buildClaudeSdkEnv({}, null, 'claude-opus-5-5').CLAUDE_CODE_SUBAGENT_MODEL, 'sonnet');
+        assert.equal(buildClaudeSdkEnv({ CLAUDE_CODE_SUBAGENT_MODEL: 'opus' }, null, 'claude-opus-5-5').CLAUDE_CODE_SUBAGENT_MODEL, 'opus'); // a host env var still wins
     });
 });

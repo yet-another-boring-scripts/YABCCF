@@ -44,6 +44,7 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 ## What's different
 
 **Sidebar**
+- **Options -> Subagent model** (off by default): forces `CLAUDE_CODE_SUBAGENT_MODEL` (Sonnet or Haiku) on every agent a new chat run starts, because long-running Opus agents were the biggest limit burner in our logs. It also overrides agents with a fixed model, and is skipped when it would be dearer than the chat.
 - **Claude usage**: 5-hour and weekly limits with reset times, for every connected Claude account, and under the week bar
   "≈ N five-hour sessions left": the server learns how many weekly points one full 5-hour window costs from its own readings
   (`~/.cloudcli/limit-sessions.json`, an estimate that needs about 30 points of 5-hour use first, whole percents only).

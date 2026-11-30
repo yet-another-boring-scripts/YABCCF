@@ -22,7 +22,7 @@ import { resolveClaudeCodeExecutablePath } from '../../../../shared/claude-cli-p
 import { askClaudeSideQuestion } from '../../../../modules/providers/list/claude/claude-side-question.provider.js';
 import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '../../../../modules/notifications/index.js';
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
-import { systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
+import { subagentEnv, systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
 import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
@@ -239,7 +239,7 @@ function matchesToolPermission(entry, toolName, input) {
  * @param {NodeJS.ProcessEnv} [hostEnv] - Environment to forward, `process.env` by default
  * @returns {NodeJS.ProcessEnv} Environment for the spawned CLI
  */
-export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null) {
+export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null, chatModel = '') {
     const merged = {
         CLAUDE_CODE_ARTIFACT: '1',
         CLAUDE_CODE_ENTRYPOINT: 'claudecodeui',
@@ -248,6 +248,7 @@ export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null) 
         DISABLE_TELEMETRY: '1',
         DO_NOT_TRACK: '1',
         ...agentPluginsService.claudeEnv(),
+        ...subagentEnv(chatModel),
         ...hostEnv,
         CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS),
     };
@@ -265,7 +266,7 @@ export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null) 
 export function mapCliOptionsToSDK(options = {}) {
     const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode, } = options;
     const sdkOptions = {};
-    sdkOptions.env = buildClaudeSdkEnv(process.env, options.customModelEnv || null);
+    sdkOptions.env = buildClaudeSdkEnv(process.env, options.customModelEnv || null, options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT);
     // Resolve the executable eagerly on Windows because the SDK uses raw child_process.spawn,
     // which does not reliably follow npm's shell wrappers like cross-spawn does.
     // When nothing resolves the option stays unset on purpose: the SDK then falls back to the

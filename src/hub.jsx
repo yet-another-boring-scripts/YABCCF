@@ -1945,6 +1945,17 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
         <div className="rounded-lg border border-border bg-card p-3">
           <div className="flex flex-wrap items-center gap-3">
             <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-foreground">Модель субагентов</div>
+              <div className="text-xs text-muted-foreground">Агенты сами выбирают модель (часто Opus) и работают часами с огромным контекстом: это самая быстрая трата лимита. Здесь можно заставить их работать на Sonnet или Haiku. Перекрывает и агентов с заданной моделью, например scout и runner на Haiku. Действует на новые запуски чата.</div>
+            </div>
+            <Segmented label="Модель субагентов" value={cfg.subagentModel || ""} onChange={(v) => save({ subagentModel: v })}
+              options={[["", "Как задано"], ["sonnet", "Sonnet"], ["haiku", "Haiku"]]} />
+          </div>
+        </div>
+
+        <div className="rounded-lg border border-border bg-card p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1">
               <div className="text-sm font-medium text-foreground">Продолжать после сброса лимита</div>
               <div className="text-xs text-muted-foreground">Если ответ оборвался на «You've hit your 5-hour limit · resets …», в момент сброса сам отправит в этот чат сообщение ниже. Выключено по умолчанию.</div>
             </div>
