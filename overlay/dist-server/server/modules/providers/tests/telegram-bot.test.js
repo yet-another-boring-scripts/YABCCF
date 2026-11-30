@@ -174,3 +174,34 @@ test('the token never leaves the server in the public config', async () => {
         await assert.rejects(telegramService.updateConfig({ botToken: 'not a token' }), /выглядит неверно/);
     });
 });
+
+test('the button keyboard: sent on /start, announced once, and a button acts as its command', async () => {
+    await withBot(async ({ sent }) => {
+        appConfigDb.set('telegram_config:v1', JSON.stringify({ enabled: true, botToken: TOKEN, chatId: null }));
+        const pairing = await telegramService.createPairing();
+        await say(`/start ${pairing.code}`);
+        const greeting = sent.at(-1).payload;
+        assert.equal(greeting.reply_markup.is_persistent, true);
+        assert.equal(greeting.reply_markup.keyboard.flat().length, 9);
+        assert.equal(JSON.parse(appConfigDb.get('telegram_config:v1')).menuVersion, 1);
+        // Bound after the keyboard existed: nothing to announce.
+        const before = sent.length;
+        await telegramService.announceMenu();
+        assert.equal(sent.length, before);
+        // A chat bound by an older version gets it exactly once.
+        appConfigDb.set('telegram_config:v1', JSON.stringify({ enabled: true, botToken: TOKEN, chatId: CHAT, menuVersion: 0 }));
+        await telegramService.announceMenu();
+        await telegramService.announceMenu();
+        assert.equal(sent.length, before + 1);
+        assert.match(sent.at(-1).payload.text, /Бот обновлён/);
+        assert.ok(sent.at(-1).payload.reply_markup.keyboard);
+        // A button is the same as typing its command, and does not go to the chat as text.
+        await say('💬 Чаты');
+        assert.match(sent.at(-1).payload.text, /Чаты 1–1 из 1/);
+        await say('📌 Текущий');
+        assert.match(sent.at(-1).payload.text, /Чаты|чат/);
+        assert.equal(sessionDraftsDb.listQueuedMessages(SESSION).length, 0);
+        await say('/menu');
+        assert.ok(sent.at(-1).payload.reply_markup.keyboard);
+    });
+});

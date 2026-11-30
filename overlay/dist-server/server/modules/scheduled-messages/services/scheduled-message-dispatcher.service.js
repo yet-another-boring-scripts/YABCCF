@@ -138,15 +138,18 @@ function recordFailure(row, reason) {
 }
 async function sendClaimedMessage(row, runtime) {
     try {
+        // "Try again" after a limit reset (hub-options) is a courtesy, not a promise: when
+        // the user already went on in that chat, it must not abort their run.
+        const { resumeAfterLimit, ...options } = readOptions(row.options);
         const result = await runDetachedChatTurn({
             sessionId: row.session_id,
             userId: row.user_id,
             content: row.content,
-            options: readOptions(row.options),
+            options,
             // The user picked this time on purpose; a run that happens to be going
             // is aborted so the scheduled message lands when it was due, instead
             // of being recorded as "not sent — session was busy".
-            interruptActiveRun: true,
+            interruptActiveRun: !resumeAfterLimit,
         }, { runtime });
         // Recorded rather than retried, and recorded whether the run never started
         // (deleted session, unavailable provider) or started and then failed.

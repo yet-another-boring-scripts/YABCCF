@@ -40,6 +40,29 @@ const BOT_COMMANDS = [
     ['help', 'Справка'],
 ];
 
+/** Bump to show the persistent button keyboard again to an already bound chat (sent once by initBot). */
+const MENU_VERSION = 1;
+
+/** The always-visible keyboard: label -> command it stands for (exact text match, no arguments). */
+const MENU_BUTTONS = {
+    '💬 Чаты': 'chats',
+    '📌 Текущий': 'chat',
+    '📜 История': 'history',
+    '➕ Новый': 'new',
+    '⏹ Стоп': 'stop',
+    '📊 Статус': 'status',
+    '🖥 ПК': 'pc',
+    '⚡ Комбо': 'combos',
+    '🤖 Агенты': 'agents',
+};
+
+const replyKeyboard = () => ({
+    keyboard: [['💬 Чаты', '📌 Текущий', '📜 История'], ['➕ Новый', '⏹ Стоп', '📊 Статус'], ['🖥 ПК', '⚡ Комбо', '🤖 Агенты']].map((row) => row.map((text) => ({ text }))),
+    resize_keyboard: true,
+    is_persistent: true,
+    input_field_placeholder: 'Сообщение в текущий чат…',
+});
+
 const HELP_TEXT = [
     'Я управляю чатами CloudCLI.',
     '',
@@ -55,7 +78,7 @@ const HELP_TEXT = [
     '/pc — состояние ПК и скриншот',
     '/combos — переключить комбо моделей',
     '/agents — запустить автономного агента',
-    '/menu — кнопки',
+    '/menu — кнопки внизу (они уже на месте, если видите панель под полем ввода)',
 ].join('\n');
 
 const safeJsonParse = (raw, fallback) => {
@@ -88,6 +111,7 @@ const defaultConfig = () => ({
     notifyPreview: true,
     lastBoundAt: null,
     lastError: null,
+    menuVersion: 0,
 });
 
 const readConfig = () => {
@@ -138,7 +162,7 @@ export const fmtDur = (ms) => {
 };
 
 /** Estonian time, the zone the owner reads times in. */
-const fmtTime = (iso) => {
+export const fmtTime = (iso) => {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime()))
         return '';
@@ -266,7 +290,7 @@ function getDefaultProjectPath(cfg) {
     return '/workspaces';
 }
 
-const titleOf = (sessionId) => {
+export const titleOf = (sessionId) => {
     const row = sessionId ? sessionsDb.getSessionById(sessionId) : null;
     return row?.custom_name?.trim() || `Чат ${String(sessionId || '').slice(0, 8) || '—'}`;
 };
@@ -768,7 +792,8 @@ async function handleStart(cfg, msg, code) {
         }
         cfg = patchConfig({ chatId, username: msg.from?.username || null, firstName: msg.from?.first_name || null, lastBoundAt: new Date().toISOString(), lastError: null, pairCode: null, pairExpires: 0 });
     }
-    await sendText(cfg, chatId, `✅ CloudCLI подключён. Chat ID: ${chatId}\n\n${HELP_TEXT}`, { reply_markup: menuView().markup });
+    await sendText(cfg, chatId, `✅ CloudCLI подключён. Chat ID: ${chatId}\n\n${HELP_TEXT}`, { reply_markup: replyKeyboard() });
+    patchConfig({ menuVersion: MENU_VERSION });
 }
 
 async function handleIncomingUpdate(upd) {
@@ -796,16 +821,19 @@ async function handleIncomingUpdate(upd) {
         await sendText(cfg, chatId, 'Пока понимаю только текст.');
         return;
     }
-    if (!command) {
+    const button = MENU_BUTTONS[text];
+    if (!command && !button) {
         await sendToActive(cfg, chatId, text);
         return;
     }
-    const name = command[1].toLowerCase();
-    const args = (command[2] || '').trim();
+    const name = button || command[1].toLowerCase();
+    const args = button ? '' : (command[2] || '').trim();
     if (name === 'help')
-        await sendText(cfg, chatId, HELP_TEXT, { reply_markup: menuView().markup });
-    else if (name === 'menu')
-        await showView(cfg, chatId, menuView());
+        await sendText(cfg, chatId, HELP_TEXT, { reply_markup: replyKeyboard() });
+    else if (name === 'menu') {
+        await sendText(cfg, chatId, '🏠 Кнопки — внизу. Напишите сообщение, и оно уйдёт в текущий чат.', { reply_markup: replyKeyboard() });
+        patchConfig({ menuVersion: MENU_VERSION });
+    }
     else if (name === 'status')
         await sendText(cfg, chatId, await buildStatusMessage());
     else if (name === 'pc')
@@ -846,6 +874,15 @@ async function initBot(cfg) {
     botInfo = { username: me.username || null, name: me.first_name || null };
     await tgApi(cfg.botToken, 'setMyCommands', { commands: BOT_COMMANDS.map(([c, d]) => ({ command: c, description: d })) }).catch(() => { });
     botReadyFor = cfg.botToken;
+    await announceMenu(cfg).catch(() => { });
+}
+
+/** A chat bound before the button keyboard existed gets it once, without having to type /menu. */
+async function announceMenu(cfg) {
+    if (!cfg.chatId || cfg.menuVersion >= MENU_VERSION)
+        return;
+    await sendText(cfg, cfg.chatId, '🔘 Бот обновлён: теперь внизу кнопки меню (чаты, история, новый чат, стоп, статус, ПК, комбо, агенты). Пишите как раньше — сообщение уйдёт в текущий чат.', { reply_markup: replyKeyboard() });
+    patchConfig({ menuVersion: MENU_VERSION });
 }
 
 async function pollLoop() {
@@ -1084,6 +1121,9 @@ export const telegramService = {
         const status = record.status === 'completed' ? 'готово' : record.status === 'failed' ? 'ошибка' : record.status;
         await this.sendMessage(`${icon} Агент «${record.agentName}»: ${status} за ${fmtDur(record.durationMs || 0)}, вызовов инструментов: ${record.toolCalls}\n\n${String(record.summary || '').slice(0, 2800)}`);
     },
+
+    /** Exposed for tests: sends the button keyboard once to a chat bound before it existed. */
+    announceMenu: () => announceMenu(readConfig()),
 
     start() {
         if (pollingActive)

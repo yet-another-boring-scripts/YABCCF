@@ -9,6 +9,7 @@ import { getAllClaudeLimitsSnapshots, getClaudeLimitsSnapshot } from '../../modu
 import { claudeAccountsService } from '../../modules/providers/services/claude-accounts.service.js';
 import { pcBridgeService } from '../../modules/providers/services/pc-bridge.service.js';
 import { telegramService } from '../../modules/providers/services/telegram.service.js';
+import { hubOptionsService } from '../../modules/providers/services/hub-options.service.js';
 import { marketplaceService } from '../../modules/providers/services/marketplace.service.js';
 import { autonomousAgentService } from '../../modules/providers/services/autonomous-agent.service.js';
 import { promptVaultService } from '../../modules/providers/services/prompt-vault.service.js';
@@ -1112,6 +1113,14 @@ router.put('/telegram', asyncHandler(async (req, res) => {
 
 router.post('/telegram/pair', asyncHandler(async (_req, res) => {
     res.json(createApiSuccessResponse(await telegramService.createPairing()));
+}));
+
+router.get('/hub-options', asyncHandler(async (_req, res) => {
+    res.json(createApiSuccessResponse(hubOptionsService.get()));
+}));
+
+router.put('/hub-options', asyncHandler(async (req, res) => {
+    res.json(createApiSuccessResponse(hubOptionsService.set(req.body || {})));
 }));
 
 router.post('/telegram/test', asyncHandler(async (_req, res) => {

@@ -1,6 +1,6 @@
 // Hub UI spliced into the CloudCLI bundle: sidebar Claude usage, Agents (scheduled agents) and Models (custom models, OpenRouter, combos).
 // Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo).
-const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd } = (() => {
+const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd } = (() => {
   const ICONS = __ICONS__;
   const iconCache = {};
   function Icon({ name, className = "h-4 w-4" }) {
@@ -1880,6 +1880,80 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     return <NavEntry variant={variant} icon="send" label="Telegram" onClick={() => showHost(<TelegramDialog onClose={closeHost} />)} />;
   }
 
+
+  /* ---------- Options: resume after a limit reset, English reasoning ---------- */
+
+  function OptionsBody() {
+    const [cfg, setCfg] = f.useState(null);
+    const [text, setText] = f.useState(null);
+    const [busy, setBusy] = f.useState(false);
+    const [error, setError] = f.useState("");
+    const load = f.useCallback(async () => {
+      try { setCfg(await api("/hub-options")); } catch (e) { setError(e.message); }
+    }, []);
+    usePoll(load, 15000);
+    const save = async (patch) => {
+      setBusy(true);
+      setError("");
+      try { setCfg(await api("/hub-options", "PUT", patch)); return true; } catch (e) { setError(e.message); return false; } finally { setBusy(false); }
+    };
+    if (!cfg) return <p className="py-6 text-center text-xs text-muted-foreground">{error || "Загрузка…"}</p>;
+    const draft = text ?? cfg.resumeMessage;
+    return (
+      <div className="space-y-4">
+        {error && <Alert>{error}</Alert>}
+
+        <div className="rounded-lg border border-border bg-card p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-foreground">Продолжать после сброса лимита</div>
+              <div className="text-xs text-muted-foreground">Если ответ оборвался на «You've hit your 5-hour limit · resets …», в момент сброса сам отправит в этот чат сообщение ниже. Выключено по умолчанию.</div>
+            </div>
+            <Switch checked={cfg.limitResume} disabled={busy} label="Продолжать после сброса лимита" onChange={() => save({ limitResume: !cfg.limitResume })} />
+          </div>
+          <div className="mt-3">
+            <Field label="Что отправить" hint="Уйдёт в чат как обычное сообщение. Если вы к тому времени уже пишете в этом чате, оно не прервёт вашу работу, а будет отмечено как неотправленное.">
+              <div className="flex gap-2">
+                <input type="text" value={draft} onChange={(e) => setText(e.target.value)} maxLength={500} className={inputCls} />
+                <button type="button" className={btnSecondary} disabled={busy || !draft.trim() || draft.trim() === cfg.resumeMessage} onClick={() => save({ resumeMessage: draft.trim() }).then((ok) => ok && setText(null))}>Сохранить</button>
+              </div>
+            </Field>
+          </div>
+          {cfg.pending.length > 0 && (
+            <div className="mt-3 space-y-1 border-t border-border pt-3 text-xs text-muted-foreground">
+              <div className="text-foreground">Запланировано:</div>
+              {cfg.pending.map((p) => <div key={p.id}>«{p.title}» · {tallinn(p.at, true)} (Таллин)</div>)}
+              <div>Отменить можно в самом чате, под полем ввода.</div>
+            </div>
+          )}
+          <p className="mt-3 text-xs text-muted-foreground">До 8 попыток подряд на один чат: недельный лимит сбрасывается через дни, и сообщение будет уходить на каждом ближайшем «resets …», пока не пройдёт.</p>
+        </div>
+
+        <div className="rounded-lg border border-border bg-card p-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium text-foreground">Думать по-английски, отвечать по-русски</div>
+              <div className="text-xs text-muted-foreground">Добавляет Claude правило: рассуждать по-английски, а всё, что вы читаете, писать на вашем языке. Замер на Claude Haiku 5.5 (3 задачи, по 2 прогона): без правила модель и так думает почти по-английски, принудительный английский почти не изменил размышления (+9%, в пределах шума), а принудительный русский добавил 48% токенов размышлений. Так что для Claude выигрыша обычно нет; правило нужно моделям, которые думают на языке вопроса. Мягкая инструкция, действует на новые запуски Claude. Выключено по умолчанию.</div>
+            </div>
+            <Switch checked={cfg.thinkEnglish} disabled={busy} label="Думать по-английски" onChange={() => save({ thinkEnglish: !cfg.thinkEnglish })} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  function OptionsDialog({ onClose }) {
+    return (
+      <DialogFrame title="Опции" subtitle="Автопродолжение после лимитов и язык размышлений." onClose={onClose}>
+        <OptionsBody />
+      </DialogFrame>
+    );
+  }
+
+  function HubOptionsNav({ variant = "footer" }) {
+    return <NavEntry variant={variant} icon="sliders-horizontal" label="Опции" onClick={() => showHost(<OptionsDialog onClose={closeHost} />)} />;
+  }
+
   // Reply time under an answer: from the question to the answer that ended the turn.
   const replyDur = (ms) => {
     if (ms < 10000) return `${(ms / 1000).toFixed(1)}s`;
@@ -1898,5 +1972,5 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     );
   }
 
-  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd };
+  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd };
 })();

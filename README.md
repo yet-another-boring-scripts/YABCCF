@@ -89,6 +89,10 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 - **GitHub** row in the sidebar: asks whether to open this fork or the official CloudCLI repository.
 - Reply time under every answer (question to the answer that ended the turn), next to the model name.
 - Telegram panel (sidebar row and Settings): bot token, one-time pairing link, notification switches. Russian UI.
+- **Options** row in the sidebar, two switches, both off by default: resume a chat after a limit reset (when a turn ends on
+  "You've hit your 5-hour limit · resets 11:10pm (Europe/Tallinn)", the text you choose, "Try again" by default, is scheduled
+  for that chat at the reset time; it never aborts a run you started meanwhile, and gives up after 8 tries in a row), and
+  "think in English, answer in Russian" (see Server).
 - Long command output is folded to its head and tail with a "+N lines" expander, like the Claude Code CLI.
 - Clawd keeps you company while Claude works.
 - Fixes: chat crash (TDZ), Hub panels that never loaded (wrong fetch helper), "Logged in as Authenticated",
@@ -102,7 +106,16 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
   project, `/stop` aborts the turn, plain text goes into the current chat (a busy chat is steered, or the message is
   queued), `/status` shows limits, PCs, combos and agents. A reply to a message sent from Telegram arrives in full with
   its reply time; other chats send a short notice. Only the bound private chat is obeyed, and binding needs the one-time
-  code from the panel. The token is stored on the server and never sent back to the browser.
+  code from the panel. The token is stored on the server and never sent back to the browser. A persistent button keyboard
+  (chats, current chat, history, new, stop, status, PC, combos, agents) sits under the input field; a chat bound before it
+  existed gets it once, on the first start.
+- Options service (`hub-options.service.js`, `hub-options.config.js`, `GET/PUT /api/providers/hub-options`): the limit-resume
+  scheduler rides on the scheduled-messages dispatcher (survives restarts, shows as a banner in the chat, can be cancelled)
+  and reads the reset time printed in the limit message; "think in English" appends one rule to the Claude system prompt
+  of new runs. It is a soft instruction, and on Claude it saves nothing: thinking tokens for 3 Russian tasks x 2 runs on
+  Haiku 5.5 (medium effort, from `usage.output_tokens_details.thinking_tokens`) were 6070 by default, 6598 with "reason in
+  English" (+9%, within noise) and 9004 with "reason in Russian" (+48%). The model already reasons mostly in English, so the
+  switch only matters for models that think in the language of the question. Off by default.
 - `POST /api/providers/:provider/models/discover`, per-endpoint key reuse, a refusal to save a custom endpoint
   without a key (the CLI would otherwise send your account token to it).
 

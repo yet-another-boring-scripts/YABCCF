@@ -22,6 +22,7 @@ import { resolveClaudeCodeExecutablePath } from '../../../../shared/claude-cli-p
 import { askClaudeSideQuestion } from '../../../../modules/providers/list/claude/claude-side-question.provider.js';
 import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '../../../../modules/notifications/index.js';
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
+import { systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
 import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
@@ -309,7 +310,8 @@ export function mapCliOptionsToSDK(options = {}) {
     applyClaudeEffort(sdkOptions, resolveClaudeEffort(sdkOptions.model, effort, options.effortModels || CLAUDE_PREDEFINED_MODELS));
     sdkOptions.systemPrompt = {
         type: 'preset',
-        preset: 'claude_code'
+        preset: 'claude_code',
+        ...(systemPromptAppend() ? { append: systemPromptAppend() } : {}),
     };
     sdkOptions.settingSources = ['project', 'user', 'local'];
     // The SDK resumes with the provider-native session id, never the app id.
