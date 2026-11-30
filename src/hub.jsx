@@ -223,6 +223,25 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     );
   }
 
+  // Free cap value in thousands of tokens; the server accepts 60K..1000K (0 = off).
+  function CapField({ value, busy, onApply }) {
+    const shown = value > 0 ? String(Math.round(value / 1000)) : "";
+    const [text, setText] = f.useState(shown);
+    f.useEffect(() => { setText(shown); }, [shown]);
+    const n = Number(text);
+    const valid = /^\d+$/.test(text) && n >= 60 && n <= 1000;
+    const apply = () => { if (valid && text !== shown) onApply(n * 1000); };
+    return (
+      <div className="flex items-center gap-1.5">
+        <input type="number" inputMode="numeric" min={60} max={1000} step={10} aria-label="Custom cap, thousands of tokens" aria-invalid={text !== "" && !valid}
+          className={`${inputBase} w-20 py-1 text-xs`} value={text} placeholder="custom" onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => { if (e.key === "Enter") apply(); }} />
+        <span className="text-xs text-muted-foreground">K</span>
+        <button type="button" className={btnSecondary} disabled={busy || !valid || text === shown} onClick={apply}>Set</button>
+      </div>
+    );
+  }
+
   function Field({ label, hint, group, children }) {
     const Tag = group ? "div" : "label";
     return (
@@ -1608,6 +1627,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
         <Icon name="refresh-cw" className={`h-3.5 w-3.5 ${busy === "reload" ? "animate-spin" : ""}`} />Reload
       </button>
     );
+    const setCap = (tokens) => run("cap", async () => { setPack(await api("/agent-plugins/pack/cap", "PUT", { tokens: Number(tokens) })); return info; });
     const plugins = info?.plugins || [];
     return (
       <DialogFrame title="Agent plugins" onClose={onClose} actions={reload}
@@ -1636,10 +1656,13 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
               <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-foreground">Compact long chats at</div>
-                  <div className="text-xs text-muted-foreground">Claude re-reads the whole chat on every step, so a 400K chat costs far more than a 150K one. It compacts about 33K tokens before this size. Applies to new chats.</div>
+                  <div className="text-xs text-muted-foreground">Claude re-reads the whole chat on every step, so a 400K chat costs far more than a 150K one. It compacts about 33K tokens before this size. Pick a size or type your own (60 to 1000 K). Applies to new chats.</div>
                 </div>
-                <Segmented label="Compact long chats at" value={String(pack.contextCap ?? 0)} onChange={(tokens) => run("cap", async () => { setPack(await api("/agent-plugins/pack/cap", "PUT", { tokens: Number(tokens) })); return info; })}
-                  options={[["0", "Off"], ["150000", "150K"], ["200000", "200K"], ["300000", "300K"]]} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <Segmented label="Compact long chats at" value={String(pack.contextCap ?? 0)} onChange={setCap}
+                    options={[["0", "Off"], ["100000", "100K"], ["150000", "150K"], ["200000", "200K"], ["300000", "300K"]]} />
+                  <CapField value={pack.contextCap ?? 0} busy={busy === "cap"} onApply={setCap} />
+                </div>
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
                 {pack.preset === "off" ? "Plugins and the compaction cap are off for new chats: this is the no-plugin baseline." : pack.preset === "save-tokens" ? "Prunes old tool results continuously and keeps replies terse." : pack.preset === "save-money" ? "Keeps the prompt cache warm: prunes old tool results in batches." : "Custom settings, changed in the yabtsp panel."}

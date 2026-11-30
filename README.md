@@ -27,7 +27,7 @@ the rest. Claude Code only lets hooks shorten the output of commands that succee
 shortened here; the yabtsp README lists this and the other limits.
 
 The bigger lever is chat length: Claude re-reads the whole chat on every step, so the plugin dialog also has
-**Compact long chats at** (on at 200K by default, new chats only; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set on the
+**Compact long chats at** (on at 200K by default, any size from 60K to 1000K or off, new chats only; a `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set on the
 server wins). Measured and estimated numbers, with their limits, are in the yabtsp README; the short version is that the
 cap cuts tokens but, in an 11-step chat that read ten big files, cost 4-16% more money and took 1.5-2 times as long,
 because a compaction rewrites the prompt cache, so it is a bet on long chats. The benchmark behind them is
