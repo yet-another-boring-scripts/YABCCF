@@ -15,6 +15,27 @@ import { appendFilesInputTag, buildCodexInputItems, normalizeImageDescriptors, c
 import { notifyRunFailed, notifyRunStopped } from '../../../../modules/notifications/index.js';
 import { codexAppServer } from './codex-app-server.client.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
+/**
+ * Codex ignores OPENAI_BASE_URL and OPENAI_API_KEY for its built-in OpenAI provider (0.166), so a custom
+ * endpoint is declared as its own provider: base URL, the key read from a variable, and the Responses wire API.
+ */
+export const CODEX_CUSTOM_PROVIDER_KEY_ENV = 'CLOUDCLI_CUSTOM_API_KEY';
+export function codexCustomProviderOptions(customEnv) {
+    const baseUrl = customEnv?.OPENAI_BASE_URL;
+    if (!baseUrl)
+        return { env: customEnv, config: undefined };
+    const { OPENAI_API_KEY: apiKey, ...rest } = customEnv;
+    return {
+        env: { ...rest, [CODEX_CUSTOM_PROVIDER_KEY_ENV]: apiKey || '' },
+        config: {
+            model_provider: 'cloudcli_custom',
+            model_providers: {
+                cloudcli_custom: { name: 'CloudCLI custom', base_url: baseUrl, env_key: CODEX_CUSTOM_PROVIDER_KEY_ENV, wire_api: 'responses' },
+            },
+        },
+    };
+}
+
 const activeCodexSessions = new Map();
 // Codex CLI requires non-whitespace stdin even when --image arguments are
 // present, so attachment-only turns need a small text instruction.
@@ -262,9 +283,10 @@ async function queryCodex(command, options = {}, ws, context) {
         // over with the PATH helpers the SDK would otherwise add for the bundle.
         const cli = resolveCodexCli();
         const customEnv = options.customModelEnv && typeof options.customModelEnv === 'object' ? options.customModelEnv : null;
+        const custom = codexCustomProviderOptions(customEnv);
         codex = cli?.source === 'user'
-            ? new Codex({ codexPathOverride: cli.executablePath, env: { ...createCodexProcessEnv(cli), ...(customEnv || {}) } })
-            : (customEnv ? new Codex({ env: { ...process.env, ...customEnv } }) : new Codex());
+            ? new Codex({ codexPathOverride: cli.executablePath, env: { ...createCodexProcessEnv(cli), ...(custom.env || {}) }, config: custom.config })
+            : (customEnv ? new Codex({ env: { ...process.env, ...custom.env }, config: custom.config }) : new Codex());
         const threadOptions = {
             workingDirectory,
             skipGitRepoCheck: true,
