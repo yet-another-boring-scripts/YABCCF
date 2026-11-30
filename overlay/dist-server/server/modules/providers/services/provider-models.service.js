@@ -282,6 +282,17 @@ export const createProviderModelsService = (dependencies = {}) => {
             }
             normalized.config = { ...normalized.config, apiKey: saved.apiKey, authType: normalized.config.authType || saved.authType };
         }
+        // The same model under another endpoint (e.g. a Codex login and an API key): the picker needs a unique value,
+        // so the copy gets `id#n` and the id the gateway knows is kept in config.upstreamId.
+        if (normalized.config?.baseUrl && (predefined.OPTIONS.some((option) => option.value === normalized.id) || catalog.findCustomProviderModelByModelId(provider, normalized.id))) {
+            const upstreamId = normalized.id;
+            const taken = (id) => catalog.findCustomProviderModelByModelId(provider, id) || predefined.OPTIONS.some((option) => option.value === id);
+            let n = 2;
+            while (taken(`${upstreamId}#${n}`))
+                n++;
+            normalized.id = `${upstreamId}#${n}`;
+            normalized.config = { ...normalized.config, upstreamId };
+        }
         assertModelIdAvailable(provider, predefined, normalized.id);
         assertEffortLevelsSupported(provider, normalized);
         try {
@@ -315,6 +326,9 @@ export const createProviderModelsService = (dependencies = {}) => {
                     apiKey: rawNormalized.config.apiKey === undefined ? existing.config?.apiKey : rawNormalized.config.apiKey,
                 });
         const normalized = { ...rawNormalized, config: mergedConfig };
+        // A renamed copy is a plain model now: the gateway must get the new id, not the old upstream one.
+        if (normalized.config?.upstreamId && normalized.id !== existing.modelId)
+            normalized.config = Object.fromEntries(Object.entries(normalized.config).filter(([key]) => key !== 'upstreamId'));
         assertModelIdAvailable(provider, predefined, normalized.id, recordId);
         assertEffortLevelsSupported(provider, normalized);
         try {
@@ -491,6 +505,16 @@ export const createProviderModelsService = (dependencies = {}) => {
             return null;
         }
     };
+    /** The model id the gateway receives: the real one for an `id#n` copy, otherwise the id itself. */
+    const getUpstreamModelId = (provider, modelId) => {
+        if (!modelId || isComboModelId(modelId)) return modelId;
+        try {
+            return catalog.findCustomProviderModelByModelId(provider, modelId)?.config?.upstreamId || modelId;
+        }
+        catch {
+            return modelId;
+        }
+    };
     const testCustomModel = async (provider, payload = {}) => {
         const rawRecordId = payload.recordId;
         let stored = null;
@@ -636,6 +660,7 @@ export const createProviderModelsService = (dependencies = {}) => {
     return {
         getProviderModels,
         getCustomModelRuntimeEnv,
+        getUpstreamModelId,
         testCustomModel,
         discoverEndpointModels,
         setCustomModelsOnly,

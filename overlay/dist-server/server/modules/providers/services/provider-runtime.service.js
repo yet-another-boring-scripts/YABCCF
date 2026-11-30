@@ -17,6 +17,7 @@ const defaultDependencies = {
     resolveResumeModel: (provider, sessionId, requestedModel) => providerModelsService.resolveResumeModel(provider, sessionId, requestedModel),
     getProviderModels: (provider) => providerModelsService.getProviderModels(provider),
     getCustomModelRuntimeEnv: (provider, modelId) => providerModelsService.getCustomModelRuntimeEnv(provider, modelId),
+    getUpstreamModelId: (provider, modelId) => providerModelsService.getUpstreamModelId(provider, modelId),
 };
 
 const mergeRuntimeEnvs = async (provider, modelId, accountId) => {
@@ -114,7 +115,7 @@ export function createProviderRuntimeService(dependencyOverrides = {}) {
 
             const stepOptions = {
                 ...options,
-                model: step.modelId,
+                model: dependencies.getUpstreamModelId(step.provider, step.modelId),
                 resolvedComboModel: step.modelId,
                 customModelEnv,
                 ...(sameProvider ? {} : { providerSessionId: undefined, resumeFromScratch: true }),
@@ -315,7 +316,10 @@ export function createProviderRuntimeService(dependencyOverrides = {}) {
             ? await claudeAccountsService.getAccountRuntimeEnv(options.accountId).catch(() => null)
             : null;
         const customModelEnv = (modelEnv || accountEnv) ? { ...(accountEnv || {}), ...(modelEnv || {}) } : null;
-        const nextOptions = customModelEnv ? { ...options, customModelEnv } : options;
+        const upstreamModel = selectedModel ? dependencies.getUpstreamModelId(providerName, selectedModel) : selectedModel;
+        const nextOptions = customModelEnv || upstreamModel !== selectedModel
+            ? { ...options, ...(customModelEnv ? { customModelEnv } : {}), model: upstreamModel ?? options.model }
+            : options;
 
         let lastErr = null;
         const wrappedWriter = runtimeNotificationHook ? {
