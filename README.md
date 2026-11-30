@@ -48,6 +48,7 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 - **Claude usage**: 5-hour and weekly limits with reset times, for every connected Claude account, and under the week bar
   "≈ N five-hour sessions left": the server learns how many weekly points one full 5-hour window costs from its own readings
   (`~/.cloudcli/limit-sessions.json`, an estimate that needs about 30 points of 5-hour use first, whole percents only).
+  The card body scrolls when there are many accounts.
 - **Agents**: scheduled agents. Run a prompt in a project manually, every N minutes, daily or by cron, with its own
   model, permissions, timeout and Telegram report; run history with output.
 - **Models**: one place for model sources, with tabs per agent:
@@ -90,7 +91,8 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
   goes into that process (nothing is stopped), and a queued message goes at once instead of waiting for all the
   background work. A steer is still read only at the next tool call, so a long foreground tool or subagent delays it.
 - **GitHub** row in the sidebar: asks whether to open this fork or the official CloudCLI repository.
-- Reply time under every answer (question to the answer that ended the turn), next to the model name.
+- Reply time under every answer (question to the answer that ended the turn), next to the model name, followed by the clock time the answer finished; the tooltip gives when a 5-minute and a 1-hour prompt cache run out.
+- **Model menu** in the chat composer: the newest Fable, Opus, Sonnet and Haiku on top, a folded **Кастомы** block with your custom models, and **Другие** with one folded group per family for older versions plus the aliases (Default, Best available, Opus Plan...). Long lists of other agents (OpenCode) fold by provider prefix. Custom models exist only for the agent they were added to: a chat is bound to its agent, and the Codex CLI needs the Responses API, which many Anthropic/chat-completions gateways do not serve.
 - Telegram panel (sidebar row and Settings): bot token, one-time pairing link, notification switches. Russian UI.
 - **Options** row in the sidebar, two switches, both off by default: resume a chat after a limit reset (when a turn ends on
   "You've hit your 5-hour limit · resets 11:10pm (Europe/Tallinn)", the text you choose, "Try again" by default, is scheduled

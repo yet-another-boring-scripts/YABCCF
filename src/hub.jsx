@@ -1,6 +1,6 @@
 // Hub UI spliced into the CloudCLI bundle: sidebar Claude usage, Agents (scheduled agents) and Models (custom models, OpenRouter, combos).
 // Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo).
-const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd } = (() => {
+const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubModelMenu, HubUsageCard, HubOpenModels, HubClawd } = (() => {
   const ICONS = __ICONS__;
   const iconCache = {};
   function Icon({ name, className = "h-4 w-4" }) {
@@ -182,7 +182,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
             </button>
           </div>
           {open && (
-            <div className="mt-2 space-y-3">
+            <div className="scrollbar-thin mt-2 max-h-60 space-y-3 overflow-y-auto overscroll-contain pr-1">
               {items.map((it, i) => <AccountUsage key={it.accountInfo?.id || i} item={it} showName={items.length > 1} />)}
               {replyTime && (
                 <div className="flex items-baseline justify-between gap-2 text-[11px]" title="Time from sending a message to the end of Claude's answer">
@@ -2014,13 +2014,95 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     const h = Math.floor(m / 60);
     return m % 60 ? `${h}h ${m % 60}m` : `${h}h`;
   };
-  function HubReplyTime({ ms }) {
+  // `at` = when the model finished answering; the tooltip gives the moments the prompt cache (5 min / 1 h TTL) runs out.
+  function HubReplyTime({ ms, at }) {
+    const t = at ? Date.parse(at) : NaN;
+    const clock = (d) => new Date(d).toLocaleTimeString();
     return (
-      <span className="inline-flex items-center gap-1 tabular-nums" title={`Reply time: ${replyDur(ms)}`}>
+      <span className="inline-flex items-center gap-1 tabular-nums"
+        title={`Reply time: ${replyDur(ms)}` + (t ? `\nAnswer finished: ${clock(t)}\nCache 5 min until ${clock(t + 3e5)}\nCache 1 h until ${clock(t + 36e5)}` : '')}>
         <Icon name="timer" className="h-3 w-3" />{replyDur(ms)}
+        {t ? <span className="text-gray-400 dark:text-gray-500">· {clock(t)}</span> : null}
       </span>
     );
   }
 
-  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubUsageCard, HubOpenModels, HubClawd };
+  /* ---------- Composer model menu: newest per family, customs, everything else folded ---------- */
+
+  const FAMILIES = ["Fable", "Opus", "Sonnet", "Haiku"];
+  const isCustomModel = (o) => !!(o.isCustom || o.isCombo || o.hasApiConfig);
+  // Newest version first.
+  const verDesc = (a, b) => {
+    for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (b[i] || 0) - (a[i] || 0); if (d) return d; }
+    return 0;
+  };
+
+  // Claude: the newest of each family on top, older versions under "Другие" per family, the unversioned aliases last.
+  // Other agents keep a flat list, except long ones (OpenCode) that are folded by the prefix before "/".
+  function groupModels(options) {
+    const customs = [], fam = {}, rest = [];
+    for (const o of options) {
+      if (isCustomModel(o)) { customs.push(o); continue; }
+      const m = /^(Fable|Opus|Sonnet|Haiku) (\d+(?:\.\d+)*)$/.exec(o.label || "");
+      if (m) (fam[m[1]] ||= []).push({ o, v: m[2].split(".").map(Number) });
+      else rest.push(o);
+    }
+    const latest = [], others = [];
+    for (const name of FAMILIES) {
+      const list = (fam[name] || []).sort((a, b) => verDesc(a.v, b.v));
+      if (!list.length) continue;
+      latest.push(list[0].o);
+      if (list.length > 1) others.push({ key: name, label: name, items: list.slice(1).map((x) => x.o) });
+    }
+    if (latest.length) {
+      if (rest.length) others.push({ key: "aliases", label: "Алиасы", items: rest });
+      return { latest, customs, others, flat: [] };
+    }
+    if (rest.length > 12 && rest.some((o) => o.value.includes("/"))) {
+      const byPrefix = new Map();
+      for (const o of rest) { const k = o.value.includes("/") ? o.value.split("/")[0] : "other"; if (!byPrefix.has(k)) byPrefix.set(k, []); byPrefix.get(k).push(o); }
+      return { latest, customs, others: [...byPrefix].map(([key, items]) => ({ key, label: key, items })), flat: [] };
+    }
+    return { latest, customs, others, flat: rest };
+  }
+
+  // Item/Label/Down/Right are the bundle's own menu pieces, passed in by the composer.
+  function HubModelMenu({ options, value, onPick, Item, Label, Down, Right }) {
+    const g = f.useMemo(() => groupModels(options), [options]);
+    const [open, setOpen] = f.useState(() => {
+      const s = new Set();
+      if (g.customs.some((o) => o.value === value)) s.add("custom");
+      for (const x of g.others) if (x.items.some((o) => o.value === value)) { s.add("others"); s.add(x.key); }
+      return s;
+    });
+    const flip = (k) => setOpen((p) => { const n = new Set(p); if (n.has(k)) n.delete(k); else n.add(k); return n; });
+    const row = (o, cls) => (
+      <Item key={o.value} label={o.label || o.value} description={isCustomModel(o) ? o.description || o.baseUrl : undefined}
+        isSelected={o.value === value} onSelect={() => onPick(o.value)} className={cls} />
+    );
+    const head = (k, text, n, cls) => (
+      <Item key={`h-${k}`} role="menuitem" label={`${text} (${n})`} isSelected={false} onSelect={() => flip(k)}
+        trailing={open.has(k) ? <Down className="h-3.5 w-3.5 text-muted-foreground" /> : <Right className="h-3.5 w-3.5 text-muted-foreground" />}
+        className={`text-muted-foreground ${cls || ""}`} />
+    );
+    const otherCount = g.others.reduce((n, x) => n + x.items.length, 0);
+    return (
+      <>
+        {g.latest.length > 0 && <Label>Последние</Label>}
+        {g.latest.map((o) => row(o))}
+        {g.flat.map((o) => row(o))}
+        {g.customs.length > 0 && head("custom", "Кастомы", g.customs.length)}
+        {open.has("custom") && g.customs.map((o) => row(o, "pl-8"))}
+        {g.others.length > 0 && head("others", "Другие", otherCount)}
+        {open.has("others") && g.others.map((x) => (
+          <f.Fragment key={x.key}>
+            {head(x.key, x.label, x.items.length, "pl-5")}
+            {open.has(x.key) && x.items.map((o) => row(o, "pl-10"))}
+          </f.Fragment>
+        ))}
+      </>
+    );
+  }
+
+  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubModelMenu, HubUsageCard, HubOpenModels, HubClawd };
 })();

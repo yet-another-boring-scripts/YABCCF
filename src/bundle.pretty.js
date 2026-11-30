@@ -77023,8 +77023,9 @@ const O2 = f.memo(({
             }), s.jsx(JD, {
               model: e.model
             }), j && hubReplyMs != null && s.jsx(HubReplyTime, {
-              ms: hubReplyMs
-            }), !p && s.jsx("span", {
+              ms: hubReplyMs,
+              at: e.timestamp
+            }), !p && !(j && hubReplyMs != null) && s.jsx("span", {
               children: w
             })]
           })]
@@ -114866,14 +114867,17 @@ function cet({
             children: l("composer.loadingModels", {
               defaultValue: "Loading models…"
             })
-          }), a.map(A => s.jsx(Do, {
-            label: A.label || A.value,
-            description: A.isCombo || A.hasApiConfig ? A.description || A.baseUrl : void 0,
-            isSelected: A.value === r,
-            onSelect: () => {
-              o(A.value), d(!1);
-            }
-          }, A.value)), s.jsx(B2, {}), s.jsx(Do, {
+          }), a.length > 0 && s.jsx(HubModelMenu, {
+            options: a,
+            value: r,
+            onPick: A => {
+              o(A), d(!1);
+            },
+            Item: Do,
+            Label: Du,
+            Down: _r,
+            Right: On
+          }), s.jsx(B2, {}), s.jsx(Do, {
             label: "Manage models & combos…",
             isSelected: !1,
             onSelect: () => {
