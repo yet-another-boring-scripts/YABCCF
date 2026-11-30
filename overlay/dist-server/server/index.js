@@ -16,6 +16,7 @@ import { pcBridgeService, setPcStatusHook } from './modules/providers/services/p
 import { autonomousAgentService, setAutonomousAgentNotifyHook } from './modules/providers/services/autonomous-agent.service.js';
 import { telegramService } from './modules/providers/services/telegram.service.js';
 import { hubOptionsService } from './modules/providers/services/hub-options.service.js';
+import { getClaudeLimitsSnapshot } from './modules/providers/services/claude-limits.service.js';
 import { chatRunRegistry, createWebSocketServer } from './modules/websocket/index.js';
 import { getConnectableHost } from '../shared/networkHosts.js';
 import { createGitModule } from './modules/git/index.js';
@@ -350,7 +351,8 @@ async function startServer() {
             setAutonomousAgentNotifyHook((record) => telegramService.notifyAgentRun(record));
             setRuntimeEventHook({
                 onPermissionRequest: (msg) => telegramService.notifyPermissionRequest(msg),
-                onRunComplete: (info) => Promise.allSettled([telegramService.notifyTaskComplete(info), hubOptionsService.onRunComplete(info)]),
+                // the limits call is a sample for the sessions-left estimate: a finished run is when the percentages have just moved
+                onRunComplete: (info) => Promise.allSettled([telegramService.notifyTaskComplete(info), hubOptionsService.onRunComplete(info), getClaudeLimitsSnapshot()]),
             });
             pcBridgeService.startMonitor();
             autonomousAgentService.startScheduler();

@@ -92,6 +92,17 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     );
   }
 
+  // Weekly limit expressed in full 5-hour sessions; the server learns the exchange rate from its own readings.
+  function SessionsLeft({ s }) {
+    const left = s.left == null ? null : s.left < 10 ? s.left.toFixed(1) : String(Math.round(s.left));
+    return (
+      <div className="mt-1 text-[11px] text-muted-foreground"
+        title={left == null ? "Learning how much of the week one full 5-hour session uses; it needs 30 points of 5-hour use." : `One full 5-hour session used about ${s.perSession.toFixed(1)}% of the week lately. Learned from this server's own readings, so it is an estimate.`}>
+        {left == null ? `5h sessions left: learning (${s.points}/30)` : `≈ ${left} five-hour sessions left this week`}
+      </div>
+    );
+  }
+
   function AccountUsage({ item, showName }) {
     const info = item.accountInfo || {};
     const snap = item.snapshot || {};
@@ -107,7 +118,12 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     return (
       <div className="space-y-2">
         {showName && <div className="truncate text-[11px] font-medium text-muted-foreground">{info.name || info.email || info.id}</div>}
-        {rows.map(([k, label]) => <UsageBar key={k} label={label} win={lim[k]} />)}
+        {rows.map(([k, label]) => (
+          <div key={k}>
+            <UsageBar label={label} win={lim[k]} />
+            {k === "sevenDay" && snap.sessions && <SessionsLeft s={snap.sessions} />}
+          </div>
+        ))}
         {lim?.extraUsage?.isEnabled && lim.extraUsage.utilization != null && <UsageBar label="Extra usage" win={{ utilization: lim.extraUsage.utilization }} />}
         {note && <div className="text-[11px] text-muted-foreground">{note}</div>}
       </div>

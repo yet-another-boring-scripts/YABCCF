@@ -44,7 +44,9 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 ## What's different
 
 **Sidebar**
-- **Claude usage**: 5-hour and weekly limits with reset times, for every connected Claude account.
+- **Claude usage**: 5-hour and weekly limits with reset times, for every connected Claude account, and under the week bar
+  "≈ N five-hour sessions left": the server learns how many weekly points one full 5-hour window costs from its own readings
+  (`~/.cloudcli/limit-sessions.json`, an estimate that needs about 30 points of 5-hour use first, whole percents only).
 - **Agents**: scheduled agents. Run a prompt in a project manually, every N minutes, daily or by cron, with its own
   model, permissions, timeout and Telegram report; run history with output.
 - **Models**: one place for model sources, with tabs per agent:

@@ -1,4 +1,5 @@
 import { claudeAccountsService } from '../../../modules/providers/services/claude-accounts.service.js';
+import { limitSessionsService } from './limit-sessions.service.js';
 
 const cachedByAccount = new Map();
 const cachedAtByAccount = new Map();
@@ -14,7 +15,12 @@ function mapUsageWindow(win) {
     };
 }
 
-export async function getClaudeLimitsSnapshot({ forceRefresh = false, accountId = 'default' } = {}) {
+// Every caller (card, router, run-complete sample) goes through here, so each fresh reading feeds the sessions-left ledger.
+export async function getClaudeLimitsSnapshot(opts = {}) {
+    return limitSessionsService.annotate(await fetchLimitsSnapshot(opts));
+}
+
+async function fetchLimitsSnapshot({ forceRefresh = false, accountId = 'default' } = {}) {
     const acctId = !accountId || accountId === 'default' ? 'default' : String(accountId).trim();
     const now = Date.now();
     const cached = cachedByAccount.get(acctId) || null;
