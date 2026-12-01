@@ -39,6 +39,8 @@ const readStoredConfig = (row) => {
             out.apiKey = parsed.apiKey.trim();
         if (parsed.authType === 'api_key' || parsed.authType === 'auth_token')
             out.authType = parsed.authType;
+        if (typeof parsed.upstreamId === 'string' && parsed.upstreamId.trim())
+            out.upstreamId = parsed.upstreamId.trim();
         return Object.keys(out).length > 0 ? out : null;
     }
     catch {
@@ -64,6 +66,8 @@ const toStoredConfigColumn = (config) => {
         out.apiKey = config.apiKey.trim();
     if (config.authType === 'api_key' || config.authType === 'auth_token')
         out.authType = config.authType;
+    if (typeof config.upstreamId === 'string' && config.upstreamId.trim())
+        out.upstreamId = config.upstreamId.trim();
     return Object.keys(out).length > 0 ? JSON.stringify(out) : null;
 };
 const toCustomProviderModelRecord = (row) => ({
