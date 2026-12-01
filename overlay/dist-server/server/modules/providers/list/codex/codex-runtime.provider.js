@@ -16,23 +16,20 @@ import { notifyRunFailed, notifyRunStopped } from '../../../../modules/notificat
 import { codexAppServer } from './codex-app-server.client.js';
 import { createCodexProcessEnv, resolveCodexCli } from './codex-cli.js';
 /**
- * Codex ignores OPENAI_BASE_URL and OPENAI_API_KEY for its built-in OpenAI provider (0.166), so a custom
- * endpoint is declared as its own provider: base URL, the key read from a variable, and the Responses wire API.
+ * Codex 0.166 ignores OPENAI_BASE_URL/OPENAI_API_KEY for its built-in openai provider. It takes the base URL from
+ * the openai_base_url setting and the key from CODEX_API_KEY. A separate provider id would break resuming threads
+ * that were started on openai ("This chat uses openai ... current provider is ..."), so the id stays openai.
  */
-export const CODEX_CUSTOM_PROVIDER_KEY_ENV = 'CLOUDCLI_CUSTOM_API_KEY';
+export const CODEX_CUSTOM_PROVIDER_KEY_ENV = 'CODEX_API_KEY';
 export function codexCustomProviderOptions(customEnv) {
     const baseUrl = customEnv?.OPENAI_BASE_URL;
     if (!baseUrl)
         return { env: customEnv, config: undefined };
     const { OPENAI_API_KEY: apiKey, ...rest } = customEnv;
+    const openaiBaseUrl = /\/v1\/?$/.test(baseUrl) ? baseUrl : `${baseUrl.replace(/\/+$/, '')}/v1`;
     return {
         env: { ...rest, [CODEX_CUSTOM_PROVIDER_KEY_ENV]: apiKey || '' },
-        config: {
-            model_provider: 'cloudcli_custom',
-            model_providers: {
-                cloudcli_custom: { name: 'CloudCLI custom', base_url: baseUrl, env_key: CODEX_CUSTOM_PROVIDER_KEY_ENV, wire_api: 'responses' },
-            },
-        },
+        config: { openai_base_url: openaiBaseUrl },
     };
 }
 
