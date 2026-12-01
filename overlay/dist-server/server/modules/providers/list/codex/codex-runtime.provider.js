@@ -289,7 +289,7 @@ async function queryCodex(command, options = {}, ws, context) {
             skipGitRepoCheck: true,
             sandboxMode,
             approvalPolicy,
-            model: resolvedModel,
+            model: context.getUpstreamModelId(resolvedModel),
             modelReasoningEffort: resolvedEffort,
         };
         if (providerSessionId) {

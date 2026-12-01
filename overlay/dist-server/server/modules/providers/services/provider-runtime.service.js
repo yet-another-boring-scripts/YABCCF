@@ -41,6 +41,7 @@ export function createProviderRuntimeService(dependencyOverrides = {}) {
     const createRuntimeContext = (provider) => ({
         resolveProviderSessionId: dependencies.resolveProviderSessionId,
         resolveResumeModel: (sessionId, requestedModel) => dependencies.resolveResumeModel(provider.id, sessionId, requestedModel),
+        getUpstreamModelId: (modelId) => dependencies.getUpstreamModelId(provider.id, modelId),
         getProviderModels: async () => dependencies.getProviderModels(provider.id),
         normalizeMessage: (raw, sessionId) => provider.sessions.normalizeMessage(raw, sessionId),
         async isProviderInstalled() {
