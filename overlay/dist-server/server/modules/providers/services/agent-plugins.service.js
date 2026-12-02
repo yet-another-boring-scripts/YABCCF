@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appConfigDb } from '../../../modules/database/index.js';
 import { AppError } from '../../../shared/utils.js';
+import { COMPACTION_MODELS } from './compaction.service.js';
 
 const DISABLED_KEY = 'agent_plugins:disabled:v1';
 const OFF_KEY = 'agent_plugins:off:v1'; // '1' = every chat runs without plugins (the "no plugin" baseline of the savings table)
@@ -278,6 +279,7 @@ async function packStatus() {
         version: r.json.version,
         preset: isOff() ? 'off' : r.json.settings?.optimizationPreset ?? 'custom',
         contextCap: r.json.settings?.contextCap ?? 0,
+        compactionModel: r.json.settings?.compactionModel ?? 'auto',
         tokensSavedEst: r.json.tokensSavedEst ?? 0,
         metrics: { charsSaved: m.charsSaved ?? 0, outputsShortened: (m.rtkCompressed ?? 0) + (m.prunedOutputs ?? 0), outlines: m.smartOutlines ?? 0, duplicateReads: m.dedupReads ?? 0, blocked: m.destructiveBlocked ?? 0 },
     };
@@ -299,6 +301,19 @@ function claudeEnv() {
     }
 }
 
+// Cap and compaction model for the chat runtime: cap 0 means no compaction. Same gate as claudeEnv.
+function compactionConfig() {
+    if (isOff() || !listFiles().includes('pack-dashboard.ts')) return { cap: 0, model: 'auto' };
+    try {
+        const s = JSON.parse(fs.readFileSync(packSettings(), 'utf8'));
+        const cap = Number(s.contextCap ?? DEFAULT_CONTEXT_CAP);
+        return { cap: cap >= 60000 ? Math.round(cap) : 0, model: s.compactionModel ?? 'auto' };
+    }
+    catch {
+        return { cap: DEFAULT_CONTEXT_CAP, model: 'auto' };
+    }
+}
+
 // The mode a new chat runs under, as the savings table groups it: off | plugins (no yabtsp pack) | save-money | save-tokens | custom.
 function bucket() {
     const files = listFiles();
@@ -316,7 +331,20 @@ function bucket() {
 export const agentPluginsService = {
     packStatus,
     claudeEnv,
+    compactionConfig,
     bucket,
+    async setCompactionModel(model) {
+        if (!COMPACTION_MODELS.includes(model)) {
+            throw new AppError(`model must be one of: ${COMPACTION_MODELS.join(', ')}.`, { code: 'INVALID_COMPACTION_MODEL', statusCode: 400 });
+        }
+        const cur = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
+        if (!cur.ok || !cur.available || cur.status !== 200 || !cur.json?.settings) {
+            throw new AppError('The yabtsp plugin is not available.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        }
+        const r = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/settings', body: { ...cur.json.settings, compactionModel: model } }, TIMEOUT.status);
+        if (!r.ok || r.status !== 200) throw new AppError('The yabtsp plugin did not accept the setting.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        return packStatus();
+    },
     async setCap(tokens) {
         const n = Number(tokens);
         if (!Number.isFinite(n) || (n !== 0 && (n < 60000 || n > 1000000))) {

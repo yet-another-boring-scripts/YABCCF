@@ -27,6 +27,8 @@ import { agentPluginsService } from '../../../../modules/providers/services/agen
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '../../../../shared/utils.js';
+import { contextTokensFromTranscript, readTranscriptTail, resolveCompactionModel, summarizeTranscript, withCompactedContext } from '../../../../modules/providers/services/compaction.service.js';
+import { sessionsDb } from '../../../../modules/database/index.js';
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`)
 // infer as the only accepted types; this states the shape callers really pass.
 const notificationEvent = createNotificationEvent;
@@ -949,6 +951,33 @@ async function loadMcpConfig(cwd) {
     }
 }
 /**
+ * Over the compaction cap, the chat's history is summarized by a separate run of the lightest model and the
+ * chat continues in a fresh provider session started from that summary. A failed summary keeps the chat as it
+ * is: Claude Code's own compaction then runs in the chat.
+ * @returns {Promise<{summary: string, model: string} | null>}
+ */
+async function compactChatIfOverCap({ sessionId, cwd, customModelEnv }) {
+    const { cap, model: setting } = agentPluginsService.compactionConfig();
+    if (!cap) return null;
+    const model = resolveCompactionModel(setting);
+    try {
+        const jsonlPath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+        if (!jsonlPath || contextTokensFromTranscript(readTranscriptTail(jsonlPath)) < cap) return null;
+        const jsonl = await fs.readFile(jsonlPath, 'utf8');
+        const summary = await summarizeTranscript({ jsonl, model, cwd, env: buildClaudeSdkEnv(process.env, customModelEnv || null, model) });
+        // The jsonl path is already on the row (checked above), so no re-index is needed before the context is detached.
+        const cleared = sessionsDb.clearProviderSessionContext(sessionId);
+        if (!cleared) return null;
+        sessionHistoryCache.invalidate(sessionId);
+        return { summary, model };
+    }
+    catch (error) {
+        console.error(`[compaction] session ${sessionId} keeps its context:`, error?.message || error);
+        return null;
+    }
+}
+
+/**
  * Executes a Claude query using the SDK
  * @param {string} command - User prompt/command
  * @param {Object} options - Query options
@@ -960,7 +989,12 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     const { sessionId, sessionSummary } = options;
     // Callers pass the stable app session id; the SDK only understands the
     // provider-native id recorded on the session row.
-    const providerSessionId = options.resumeFromScratch ? undefined : context.resolveProviderSessionId(sessionId);
+    let providerSessionId = options.resumeFromScratch ? undefined : context.resolveProviderSessionId(sessionId);
+    const compacted = providerSessionId && sessionId ? await compactChatIfOverCap({ sessionId, cwd: options.cwd, customModelEnv: options.customModelEnv }) : null;
+    if (compacted) {
+        providerSessionId = undefined;
+        command = withCompactedContext(compacted.summary, compacted.model, command);
+    }
     // Provider-native id as the SDK reports it (starts as the resume id, or is
     // captured from the stream for brand-new sessions).
     let capturedSessionId = providerSessionId;

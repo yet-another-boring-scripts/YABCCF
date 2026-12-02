@@ -158,7 +158,7 @@ test('the yabtsp panel state and preset are reachable through the host', async (
   assert.equal(none.available, false, 'no panel registered yet');
   await writeFile(path.join(pluginsDir, 'zz-pack.mjs'), PACK_FIXTURE); await agentPluginsService.reload();
   const st = await agentPluginsService.packStatus();
-  assert.deepEqual(st, { available: true, version: '9.9.9', preset: 'save-money', contextCap: 0, tokensSavedEst: 1234, metrics: { charsSaved: 4936, outputsShortened: 5, outlines: 1, duplicateReads: 4, blocked: 1 } });
+  assert.deepEqual(st, { available: true, version: '9.9.9', preset: 'save-money', contextCap: 0, compactionModel: 'auto', tokensSavedEst: 1234, metrics: { charsSaved: 4936, outputsShortened: 5, outlines: 1, duplicateReads: 4, blocked: 1 } });
   assert.equal((await agentPluginsService.setPreset('save-tokens')).preset, 'save-tokens');
   await assert.rejects(() => agentPluginsService.setPreset('free-lunch'), /preset must be one of/);
   await rm(path.join(pluginsDir, 'zz-pack.mjs')); await agentPluginsService.reload();
