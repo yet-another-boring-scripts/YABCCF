@@ -133040,26 +133040,59 @@ function cm({
 }) {
   return s.jsxs("div", {
     className: "flex min-w-0 items-center gap-2.5",
-    children: [s.jsx("div", {
-      className: "flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-primary/90 shadow-sm",
-      children: s.jsx("svg", {
-        className: "h-3.5 w-3.5 text-primary-foreground",
-        viewBox: "0 0 24 24",
+    children: [s.jsx("svg", {
+      className: "h-7 w-7 flex-shrink-0 rounded-lg",
+      viewBox: "0 0 512 512",
+      "aria-hidden": !0,
+      children: [s.jsx("rect", {
+        width: 512,
+        height: 512,
+        rx: 112,
+        fill: "#2563eb"
+      }), s.jsx("circle", {
+        cx: 176,
+        cy: 290,
+        r: 64,
+        fill: "#ffffff"
+      }), s.jsx("circle", {
+        cx: 256,
+        cy: 236,
+        r: 92,
+        fill: "#ffffff"
+      }), s.jsx("circle", {
+        cx: 336,
+        cy: 292,
+        r: 60,
+        fill: "#ffffff"
+      }), s.jsx("rect", {
+        x: 112,
+        y: 290,
+        width: 288,
+        height: 60,
+        rx: 30,
+        fill: "#ffffff"
+      }), s.jsx("polyline", {
+        points: "206,254 238,278 206,302",
         fill: "none",
-        stroke: "currentColor",
-        strokeWidth: 2.2,
+        stroke: "#2563eb",
+        strokeWidth: 24,
         strokeLinecap: "round",
-        strokeLinejoin: "round",
-        children: s.jsx("path", {
-          d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
-        })
-      })
+        strokeLinejoin: "round"
+      }), s.jsx("line", {
+        x1: 258,
+        y1: 306,
+        x2: 318,
+        y2: 306,
+        stroke: "#2563eb",
+        strokeWidth: 24,
+        strokeLinecap: "round"
+      })]
     }), s.jsx("h1", {
       className: "truncate text-sm font-bold tracking-tight text-foreground",
       style: {
         fontFamily: ow
       },
-      children: e("app.title")
+      children: "YABCCF"
     })]
   });
 }
