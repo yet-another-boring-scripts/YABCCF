@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>YABCCF</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f6f5; color: #1d1d1b; }
+    @media (prefers-color-scheme: dark) { body { background: #1b1b19; color: #ededeb; } }
+    main { width: min(420px, 90vw); padding: 24px; }
+    h1 { font-size: 1.25rem; margin: 0 0 16px; font-weight: 600; }
+    label { display: block; font-size: 0.9rem; margin-bottom: 6px; }
+    input { width: 100%; box-sizing: border-box; padding: 10px 12px; font: inherit; border: 1px solid #8a8a85; border-radius: 6px; background: transparent; color: inherit; }
+    button { margin-top: 12px; width: 100%; padding: 10px 12px; font: inherit; border: 0; border-radius: 6px; background: #3a6ea5; color: #fff; cursor: pointer; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    p { min-height: 1.2em; margin: 12px 0 0; font-size: 0.9rem; }
+    .error { color: #b3261e; }
+    .hint { color: #6b6b66; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>YABCCF</h1>
+    <form id="connect">
+      <label for="url">Адрес сервера</label>
+      <input id="url" name="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://your-server.example" required>
+      <button id="go" type="submit">Подключиться</button>
+    </form>
+    <p id="status" class="hint" role="status"></p>
+    <p id="error" class="error" role="alert"></p>
+  </main>
+  <script>
+    const KEY = 'yabccf.serverUrl';
+    const invoke = window.__TAURI__.core.invoke;
+    const form = document.getElementById('connect');
+    const input = document.getElementById('url');
+    const go = document.getElementById('go');
+    const status = document.getElementById('status');
+    const error = document.getElementById('error');
+
+    async function connect(url) {
+      error.textContent = '';
+      go.disabled = true;
+      status.textContent = 'Открываю ' + url + '…';
+      try {
+        localStorage.setItem(KEY, url);
+        await invoke('open_server', { url });
+      } catch (e) {
+        go.disabled = false;
+        status.textContent = '';
+        error.textContent = String(e);
+      }
+    }
+
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      connect(input.value.trim());
+    });
+
+    const saved = localStorage.getItem(KEY);
+    if (saved) {
+      input.value = saved;
+      connect(saved);
+    }
+  </script>
+</body>
+</html>
