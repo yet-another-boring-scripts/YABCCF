@@ -1,6 +1,6 @@
 // Hub UI spliced into the CloudCLI bundle: sidebar Claude usage, Agents (scheduled agents) and Models (custom models, OpenRouter, combos).
-// Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo).
-const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubModelMenu, HubUsageCard, HubOpenModels, HubClawd } = (() => {
+// Free names resolved from the bundle scope: f (React), _a (ReactDOM), nF (react-dom/client), Qd (auth fetch), Ne (lucide factory), Yr (provider logo), Ae (useTranslation).
+const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubModelMenu, HubUsageCard, HubOpenModels, HubClawd, HubSettingsPanel, HubSettingsIcons, hubLabel } = (() => {
   const ICONS = __ICONS__;
   const iconCache = {};
   function Icon({ name, className = "h-4 w-4" }) {
@@ -520,15 +520,31 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
   /* ---------- Dialog frame and host ---------- */
 
   // Full-screen on mobile, centered card on desktop. Escape goes back one level (onBack) before closing.
-  function DialogFrame({ title, subtitle, onClose, onBack, actions, tabs, children }) {
+  // Inside Settings the dialogs render as plain panels: no modal, no Escape handling.
+  const HubEmbedded = f.createContext(false);
+  function DialogFrame({ title: titleSource, subtitle: subtitleSource, onClose, onBack, actions, tabs, children }) {
+    const T = useHubT();
+    const title = T(titleSource);
+    const subtitle = subtitleSource && T(subtitleSource);
+    const embedded = f.useContext(HubEmbedded);
     f.useEffect(() => {
+      if (embedded) return undefined;
       const onKey = (e) => {
         if (e.key !== "Escape" || e.defaultPrevented) return;
         onBack ? onBack() : onClose();
       };
       window.addEventListener("keydown", onKey);
       return () => window.removeEventListener("keydown", onKey);
-    }, [onBack, onClose]);
+    }, [embedded, onBack, onClose]);
+    if (embedded) {
+      return (
+        <div className="space-y-4">
+          {actions && <div className="flex flex-wrap items-center justify-end gap-2">{actions}</div>}
+          {tabs}
+          {children}
+        </div>
+      );
+    }
     return (
       <div className="modal-backdrop fixed inset-0 z-[9999] flex items-center justify-center bg-background/80 backdrop-blur-sm md:p-4"
         onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -1514,7 +1530,8 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
   /* ---------- Sidebar entries ---------- */
 
   // variant "footer" renders the desktop row and the mobile button; "rail" is the collapsed sidebar icon.
-  function NavEntry({ variant, icon, label, onClick, badge, dot }) {
+  function NavEntry({ variant, icon, label: labelSource, onClick, badge, dot }) {
+    const label = useHubT()(labelSource);
     if (variant === "rail") {
       return (
         <button onClick={onClick} className="group relative flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80" aria-label={label} title={label}>
@@ -1644,6 +1661,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
       </button>
     );
     const setCap = (tokens) => run("cap", async () => { setPack(await api("/agent-plugins/pack/cap", "PUT", { tokens: Number(tokens) })); return info; });
+    const setCompactionModel = (model) => run("compaction", async () => { setPack(await api("/agent-plugins/pack/compaction-model", "PUT", { model })); return info; });
     const plugins = info?.plugins || [];
     return (
       <DialogFrame title="Agent plugins" onClose={onClose} actions={reload}
@@ -1672,13 +1690,21 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
               <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
                 <div className="min-w-0 flex-1">
                   <div className="text-sm font-medium text-foreground">Compact long chats at</div>
-                  <div className="text-xs text-muted-foreground">Claude re-reads the whole chat on every step, so a 400K chat costs far more than a 150K one. It compacts about 33K tokens before this size. Pick a size or type your own (60 to 1000 K). Applies to new chats.</div>
+                  <div className="text-xs text-muted-foreground">Claude re-reads the whole chat on every step, so a 400K chat costs far more than a 150K one. When a chat reaches this size, the whole chat is summarized in a separate chat and the work continues in a fresh session that starts from the summary. Pick a size or type your own (60 to 1000 K). Applies to new chats.</div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Segmented label="Compact long chats at" value={String(pack.contextCap ?? 0)} onChange={setCap}
                     options={[["0", "Off"], ["100000", "100K"], ["150000", "150K"], ["200000", "200K"], ["300000", "300K"]]} />
                   <CapField value={pack.contextCap ?? 0} busy={busy === "cap"} onApply={setCap} />
                 </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-foreground">Model that writes the summary</div>
+                  <div className="text-xs text-muted-foreground">The summary is written in its own chat, so the chat's own model does not compact it. Auto uses the lightest Claude 5 model, Haiku 5.5.</div>
+                </div>
+                <Segmented label="Model that writes the summary" value={pack.compactionModel ?? "auto"} onChange={setCompactionModel}
+                  options={[["auto", "Auto (Haiku 5.5)"], ["claude-haiku-5-5", "Haiku 5.5"], ["claude-sonnet-5-5", "Sonnet 5.5"], ["claude-opus-5-5", "Opus 5.5"]]} />
               </div>
               <p className="mt-2 text-xs text-muted-foreground">
                 {pack.preset === "off" ? "Plugins and the compaction cap are off for new chats: this is the no-plugin baseline." : pack.preset === "save-tokens" ? "Prunes old tool results continuously and keeps replies terse." : pack.preset === "save-money" ? "Keeps the prompt cache warm: prunes old tool results in batches." : "Custom settings, changed in the yabtsp panel."}
@@ -1899,7 +1925,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
 
   function TelegramDialog({ onClose }) {
     return (
-      <DialogFrame title="Telegram-бот" subtitle="Уведомления и управление чатами из Telegram." onClose={onClose}>
+      <DialogFrame title="Telegram bot" subtitle="Notifications and chat control from Telegram." onClose={onClose}>
         <TelegramBody />
       </DialogFrame>
     );
@@ -1994,7 +2020,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
 
   function OptionsDialog({ onClose }) {
     return (
-      <DialogFrame title="Опции" subtitle="Автопродолжение после лимитов и язык размышлений." onClose={onClose}>
+      <DialogFrame title="Options" subtitle="Auto-continue after limits and thinking language." onClose={onClose}>
         <OptionsBody />
       </DialogFrame>
     );
@@ -2104,5 +2130,58 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     );
   }
 
-  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubModelMenu, HubUsageCard, HubOpenModels, HubClawd };
+  // Hub chrome in Russian when the app language is Russian; anything not listed stays English.
+  const HUB_RU = {
+    "Agents": "Агенты",
+    "Scheduled agents": "Запланированные агенты",
+    "Models": "Модели",
+    "Agent plugins": "Плагины агентов",
+    "Telegram": "Telegram",
+    "GitHub": "GitHub",
+    "Options": "Опции",
+    "Telegram bot": "Telegram-бот",
+    "Notifications and chat control from Telegram.": "Уведомления и управление чатами из Telegram.",
+    "Auto-continue after limits and thinking language.": "Автопродолжение после лимитов и язык размышлений.",
+    "Custom API": "Свой API",
+    "Combos": "Комбо",
+    "Close": "Закрыть",
+    "Back": "Назад",
+    "Refresh": "Обновить",
+    "Edit": "Изменить",
+    "Delete": "Удалить",
+    "Run now": "Запустить",
+    "Stop": "Остановить",
+    "Name": "Название",
+    "Task": "Задача",
+    "Project": "Проект",
+    "Model": "Модель",
+    "Schedule": "Расписание",
+    "Permissions": "Права",
+    "Timeout, minutes": "Таймаут, минут",
+  };
+  const hubLabel = (text, language) => (String(language || "").startsWith("ru") && HUB_RU[text]) || text;
+  function useHubT() {
+    const { i18n } = Ae("settings") || {};
+    return (text) => hubLabel(text, i18n?.language);
+  }
+  // Settings → Models, Scheduled agents, Agent plugins, Options: the sidebar dialogs rendered as panels.
+  function HubSettingsPanel({ panel }) {
+    const noop = () => {};
+    return (
+      <HubEmbedded.Provider value={true}>
+        {panel === "models" && <ModelsDialog initialTab="claude" onClose={noop} />}
+        {panel === "agents" && <AgentsDialog onClose={noop} onChanged={noop} />}
+        {panel === "plugins" && <PluginsDialog onClose={noop} />}
+        {panel === "options" && <OptionsDialog onClose={noop} />}
+      </HubEmbedded.Provider>
+    );
+  }
+  const HubSettingsIcons = {
+    models: (p) => <Icon name="layers" {...p} />,
+    agents: (p) => <Icon name="bot" {...p} />,
+    plugins: (p) => <Icon name="puzzle" {...p} />,
+    options: (p) => <Icon name="sliders-horizontal" {...p} />,
+  };
+
+  return { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav, HubOptionsNav, HubTelegramPanel, HubReplyTime, HubModelMenu, HubUsageCard, HubOpenModels, HubClawd, HubSettingsPanel, HubSettingsIcons, hubLabel };
 })();

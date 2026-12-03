@@ -1220,6 +1220,10 @@ router.put('/agent-plugins/pack/cap', asyncHandler(async (req, res) => {
     res.json(createApiSuccessResponse(await agentPluginsService.setCap(req.body?.tokens)));
 }));
 
+router.put('/agent-plugins/pack/compaction-model', asyncHandler(async (req, res) => {
+    res.json(createApiSuccessResponse(await agentPluginsService.setCompactionModel(req.body?.model)));
+}));
+
 router.get('/agent-plugins/usage', asyncHandler(async (_req, res) => {
     res.json(createApiSuccessResponse(usageSummary()));
 }));

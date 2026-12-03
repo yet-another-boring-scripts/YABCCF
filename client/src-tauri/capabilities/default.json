@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The local connect page only; a server page opened in the window gets no commands",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}
