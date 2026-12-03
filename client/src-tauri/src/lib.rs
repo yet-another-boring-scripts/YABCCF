@@ -21,6 +21,7 @@ fn open_server(window: WebviewWindow, url: String) -> Result<(), String> {
     window.navigate(parsed).map_err(|e| e.to_string())
 }
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![open_server])
