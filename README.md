@@ -8,6 +8,12 @@ Part of *yet another boring scripts*. A personal fork of [CloudCLI UI](https://g
 the web UI for Claude Code, Codex, Cursor CLI and OpenCode. It is shipped as an overlay on top of the
 npm package rather than as a rebuilt source tree.
 
+## Desktop and Android client
+
+Download the client from the [release page](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.1.2):
+Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) and Android (`.apk`).
+The builds are not signed; the release notes say what that means on each platform.
+
 ## Cheaper Claude Code
 
 The fork runs [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening
