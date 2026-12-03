@@ -8,6 +8,12 @@
 (`@cloudcli-ai/cloudcli` **1.37.11**), веб-интерфейса для Claude Code, Codex, Cursor CLI и OpenCode. Он поставляется как
 оверлей поверх npm-пакета, а не как пересобранное дерево исходников.
 
+## Десктоп и Android клиент
+
+Скачать можно на [странице релиза](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.1.2):
+Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) и Android (`.apk`).
+Сборки не подписаны, что это значит для каждой платформы, написано в описании релиза.
+
 ## Claude Code дешевле
 
 Форк запускает [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening
