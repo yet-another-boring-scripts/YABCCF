@@ -20,7 +20,7 @@
 
 ## Десктоп и Android клиент
 
-Скачать можно на [странице релиза](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.1.2):
+Скачать можно на [странице релиза](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.2.0):
 Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) и Android (`.apk`).
 Сборки не подписаны, что это значит для каждой платформы, написано в описании релиза.
 
