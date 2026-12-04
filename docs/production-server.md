@@ -35,23 +35,28 @@ for `/v1` (`POST /api/admin/users/:id/api-keys`).
 
 ## Limits of a group
 
-A group can carry three limits (empty = unlimited), set in the panel or with `limits` on `POST`/`PATCH /api/admin/groups`:
+A group can carry limits (empty = unlimited), set in the panel or with `limits` on `POST`/`PATCH /api/admin/groups`; a limit that
+is not mentioned in a `PATCH` keeps its value:
 
 | Limit | Counts | Resets |
 | --- | --- | --- |
 | `dailyTokens` | tokens (input + output) per user | 00:00 UTC |
 | `poolTokens` | tokens of the whole group | 00:00 UTC |
 | `perMinute` | requests per user (in memory) | sliding minute |
+| `concurrent` | requests per user running at the same moment (a stream counts until it ends), plus the user's `extraConcurrent` | when they finish |
+| `useBalance` | every answer is paid from the user's token balance; an empty balance stops the key | never (the balance is filled by hand or by the bot) |
 
-Over a limit `/v1` answers 429 `rate_limit_error` with `retry-after`. Tokens are counted when an answer ends, from the
-`usage` of the upstream reply (JSON or stream; estimated as bytes/4 when the upstream sends none), so one request can
-overshoot a cap and parallel requests overshoot more (shortcut: no reservation). Admins are never limited or counted.
-`GET /api/admin/users/:id/usage` returns today's tokens and requests of a user, the group limits and the pool total.
+Over a limit `/v1` answers 429: `rate_limit_error` with `retry-after`, or `insufficient_quota` for an empty balance. Tokens are
+counted when an answer ends, from the `usage` of the upstream reply (JSON or stream; estimated as bytes/4 when the upstream
+sends none), so one request can overshoot a cap and parallel requests overshoot more (shortcut: no reservation). Admins are
+never limited or counted. `GET /api/admin/users/:id/usage` returns today's tokens and requests, the group limits, the balance,
+`extraConcurrent` and the pool total. `POST /api/admin/users/:id/balance` takes `{add: n}` (negative takes away) or `{set: n}`;
+`PATCH /api/admin/users/:id` takes `extraConcurrent` (0 to 100).
 
-## Free keys bot
+## Keys bot
 
-[`bot/free-keys-bot.mjs`](../bot/README.md) is a Telegram bot that gives every person one `api` account and one key for a
-model group, with the limits above. It talks only to `/api/admin` and `/v1`.
+[`bot/keys-bot.mjs`](../bot/README.md) is a Telegram bot with five tiers (a trial, two free tiers earned by time and check-ins,
+one by an application with a selfie, and a paid one). It talks only to `/api/admin`, `/v1` and Telegram.
 
 ## Rules
 

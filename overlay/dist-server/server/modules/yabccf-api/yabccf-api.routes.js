@@ -1,6 +1,6 @@
 import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
-import { addUsage, allowanceFor, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, usageToday } from '../production/production.db.js';
+import { addUsage, allowanceFor, balanceOf, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
@@ -81,13 +81,31 @@ const tooMany = (userId, perMinute) => {
 };
 const secondsToUtcMidnight = () => 86400 - Math.floor((Date.now() / 1000) % 86400); // epoch days are UTC days
 
-/** [seconds to wait, message] when the key is over a limit, else null. */
+// Requests of one user that are running right now (a stream counts until its last byte). A group's `concurrent` plus the
+// user's own extraConcurrent is how many may run at once: one for a plain agent, more when it starts sub-agents.
+const running = new Map();
+const allowedAtOnce = (limits) => (limits.concurrent ? limits.concurrent + limits.extraConcurrent : Infinity);
+function hold(userId) {
+    running.set(userId, (running.get(userId) ?? 0) + 1);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const left = running.get(userId) - 1;
+        if (left > 0) running.set(userId, left);
+        else running.delete(userId);
+    };
+}
+
+/** [seconds to wait or null, message, error type] when the key is over a limit, else null. */
 function refusalFor(req) {
     const limits = req.limited;
     if (!limits) return null;
-    if (limits.dailyTokens && usageToday(req.userId).tokens >= limits.dailyTokens) return [secondsToUtcMidnight(), 'Daily token limit reached. It resets at 00:00 UTC.'];
-    if (limits.poolTokens && poolUsageToday(limits.groupId) >= limits.poolTokens) return [secondsToUtcMidnight(), 'The shared daily pool of this group is used up. It resets at 00:00 UTC.'];
-    if (limits.perMinute && tooMany(req.userId, limits.perMinute)) return [60, `Too many requests: at most ${limits.perMinute} per minute.`];
+    if (limits.useBalance && balanceOf(req.userId) <= 0) return [null, 'The token balance is empty. Top it up or upgrade the plan.', 'insufficient_quota'];
+    if ((running.get(req.userId) ?? 0) >= allowedAtOnce(limits)) return [5, `Too many requests at once: this plan runs ${allowedAtOnce(limits)} at a time. Wait for one to finish.`, 'rate_limit_error'];
+    if (limits.dailyTokens && usageToday(req.userId).tokens >= limits.dailyTokens) return [secondsToUtcMidnight(), 'Daily token limit reached. It resets at 00:00 UTC.', 'rate_limit_error'];
+    if (limits.poolTokens && poolUsageToday(limits.groupId) >= limits.poolTokens) return [secondsToUtcMidnight(), 'The shared daily pool of this group is used up. It resets at 00:00 UTC.', 'rate_limit_error'];
+    if (limits.perMinute && tooMany(req.userId, limits.perMinute)) return [60, `Too many requests: at most ${limits.perMinute} per minute.`, 'rate_limit_error'];
     return null;
 }
 
@@ -144,13 +162,20 @@ const relay = async (req, res, url, headers, body) => {
     const type = upstream.headers.get('content-type') || 'application/json';
     res.setHeader('content-type', type);
     const meter = req.userId !== undefined && upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
-    for await (const chunk of upstream.body ?? []) {
-        if (controller.signal.aborted) break;
-        meter?.feed(chunk);
-        res.write(chunk);
+    try {
+        for await (const chunk of upstream.body ?? []) {
+            if (controller.signal.aborted) break;
+            meter?.feed(chunk);
+            res.write(chunk);
+        }
     }
+    catch { /* the client left or the upstream cut the stream: what arrived is still billed below */ }
     res.end();
-    if (meter) addUsage(req.userId, meter.tokens()); // also when the client left early: the upstream still ran
+    if (meter) {
+        const tokens = meter.tokens(); // also when the client left early: the upstream still ran
+        addUsage(req.userId, tokens);
+        if (req.limited?.useBalance) spendBalance(req.userId, tokens);
+    }
 };
 
 const handle = (protocol) => (req, res) => {
@@ -161,13 +186,14 @@ const handle = (protocol) => (req, res) => {
     }
     const refusal = refusalFor(req);
     if (refusal) {
-        res.setHeader('retry-after', String(refusal[0]));
-        return apiError(res, 429, 'rate_limit_error', refusal[1]);
+        if (refusal[0] !== null) res.setHeader('retry-after', String(refusal[0]));
+        return apiError(res, 429, refusal[2], refusal[1]);
     }
     const body = { ...req.body, model: record.config.upstreamId || record.modelId };
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
-    if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens)) body.stream_options = { ...body.stream_options, include_usage: true };
-    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), protocol.headers(record.config, req), body);
+    if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance)) body.stream_options = { ...body.stream_options, include_usage: true };
+    const release = req.limited ? hold(req.userId) : () => {};
+    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), protocol.headers(record.config, req), body).finally(release);
 };
 
 router.get('/models', (req, res) => {

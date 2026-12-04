@@ -184,6 +184,8 @@ const upstream = http.createServer((req, res) => {
         try { body = JSON.parse(raw); } catch { /* no body */ }
         upstreamSeen.push(body);
         const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0);
+        const delay = Number(/^slow:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0); // "slow:300" answers after 300 ms
+        if (delay) return setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); }, delay);
         if (body.stream) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
             res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
@@ -258,11 +260,11 @@ test('group limits are validated and returned; usage starts at zero', async () =
     assert.equal((await admin('POST', '/groups', { name: 'Bad', limits: { perMinute: 1.5 } })).status, 400);
     assert.equal((await admin('POST', '/groups', { name: 'Bad', limits: [] })).status, 400);
     const made = await admin('POST', '/groups', { name: 'Metered', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { dailyTokens: 250, poolTokens: 400, perMinute: 50 } });
-    assert.deepEqual(made.json.group.limits, { dailyTokens: 250, poolTokens: 400, perMinute: 50 });
+    assert.deepEqual(made.json.group.limits, { dailyTokens: 250, poolTokens: 400, perMinute: 50, concurrent: null, useBalance: false });
     const open = await admin('POST', '/groups', { name: 'Unmetered' });
-    assert.deepEqual(open.json.group.limits, { dailyTokens: null, poolTokens: null, perMinute: null });
+    assert.deepEqual(open.json.group.limits, { dailyTokens: null, poolTokens: null, perMinute: null, concurrent: null, useBalance: false });
     const patched = await admin('PATCH', `/groups/${open.json.group.id}`, { limits: { perMinute: 7 } });
-    assert.deepEqual(patched.json.group.limits, { dailyTokens: null, poolTokens: null, perMinute: 7 });
+    assert.deepEqual(patched.json.group.limits, { dailyTokens: null, poolTokens: null, perMinute: 7, concurrent: null, useBalance: false });
     assert.equal((await admin('PATCH', `/groups/${open.json.group.id}`, { name: 'Unmetered 2' })).json.group.limits.perMinute, 7); // limits stay when only the name changes
 });
 
@@ -283,7 +285,7 @@ test('/v1 counts tokens per key, and stops a user at the daily cap and the group
     assert.ok(Number(stopped.headers.get('retry-after')) > 0);
     const usage = (await admin('GET', `/users/${lea.id}/usage`)).json;
     assert.deepEqual([usage.tokens, usage.requests, usage.poolTokens], [300, 3, 300]);
-    assert.deepEqual(usage.limits, { dailyTokens: 250, poolTokens: 400, perMinute: 50 });
+    assert.deepEqual(usage.limits, { dailyTokens: 250, poolTokens: 400, perMinute: 50, concurrent: null, useBalance: false });
     assert.equal((await ask(moe, 'tokens:100')).status, 200); // the pool is at 400 now
     const pool = await ask(moe, 'tokens:100');
     assert.equal(pool.status, 429);
@@ -551,64 +553,391 @@ test('the real server: /admin and /chat, first account becomes admin, a created 
     }
 });
 
-// ---- free keys bot (bot/free-keys-bot.mjs) against the real admin API, login and /v1 ---------------------------------------
-test('the free-keys bot: one api account and key per Telegram user, rotation, usage, closed sign-ups, blocked accounts', async () => {
-    const { createBot, configFromEnv } = await import(pathToFileURL(path.join(here, '..', 'bot', 'free-keys-bot.mjs')).href);
-    db.providerModelsDb.createCustomProviderModel('codex', { id: 'sol-test#2', model: 'sol-test', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-SOL', upstreamId: 'sol-test' } });
+// ---- token balance and simultaneous requests ------------------------------------------------------------------------------
+test('a group with useBalance spends the balance and stops at zero; the balance endpoint validates', async () => {
+    const group = (await admin('POST', '/groups', { name: 'Balance', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { useBalance: true } })).json.group;
+    assert.equal(group.limits.useBalance, true);
+    const cy = (await admin('POST', '/users', { username: 'cy-balance', password: 'cy-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(cy.id, 'v1').apiKey;
+    const ask = (content = 'hi', extra = {}) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'gpt-a', messages: [{ role: 'user', content }], ...extra } });
+    const balance = async () => (await admin('GET', `/users/${cy.id}/usage`)).json.balance;
+
+    const empty = await ask();
+    assert.equal(empty.status, 429); // nothing credited yet
+    assert.equal(empty.json.error.type, 'insufficient_quota');
+    assert.equal(empty.headers.get('retry-after'), null);
+
+    assert.equal((await admin('POST', `/users/${cy.id}/balance`, { add: 150 })).json.balance, 150);
+    assert.equal((await ask('tokens:100')).status, 200);
+    assert.equal(await balance(), 50);
+    assert.equal((await ask('tokens:100')).status, 200); // checked before the call, so the last answer may overdraw: it floors at zero
+    assert.equal(await balance(), 0);
+    assert.equal((await ask('tokens:100')).status, 429);
+
+    upstreamSeen.length = 0;
+    await admin('POST', `/users/${cy.id}/balance`, { set: 1000 });
+    assert.equal((await ask('tokens:77', { stream: true })).status, 200);
+    assert.deepEqual(upstreamSeen[0].stream_options, { include_usage: true }); // a balance needs the stream's usage too
+    assert.equal(await balance(), 923);
+
+    assert.equal((await admin('POST', `/users/${cy.id}/balance`, { add: -5000 })).json.balance, 0);
+    assert.equal((await admin('POST', `/users/${cy.id}/balance`, { set: 5 })).json.balance, 5);
+    for (const bad of [{}, { add: 1.5 }, { set: -1 }, { add: 1, set: 1 }, { add: '5' }, { add: 1e15 }]) {
+        assert.equal((await admin('POST', `/users/${cy.id}/balance`, bad)).status, 400, JSON.stringify(bad));
+    }
+    assert.equal((await admin('POST', '/users/99999/balance', { add: 1 })).status, 404);
+    assert.equal((await admin('GET', '/users')).json.users.find((user) => user.id === cy.id).balance, 5);
+
+    // a group that does not spend the balance ignores it
+    await admin('PATCH', `/groups/${group.id}`, { limits: { useBalance: false } });
+    assert.equal((await ask('tokens:100')).status, 200);
+    assert.equal(await balance(), 5);
+    assert.equal((await admin('PATCH', `/groups/${group.id}`, { limits: { useBalance: 'yes' } })).status, 400);
+});
+
+test('a group runs a limited number of requests at once; extraConcurrent adds more; a left client frees its slot', async () => {
+    const group = (await admin('POST', '/groups', { name: 'Solo', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { concurrent: 1 } })).json.group;
+    const dee = (await admin('POST', '/users', { username: 'dee-solo', password: 'dee-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(dee.id, 'v1').apiKey;
+    const slow = (ms = 300) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'gpt-a', messages: [{ role: 'user', content: `slow:${ms}` }] } });
+    const statuses = async (count) => (await Promise.all(Array.from({ length: count }, () => slow()))).map((res) => res.status).sort();
+
+    assert.deepEqual(await statuses(2), [200, 429]);
+    const refused = (await Promise.all([slow(), slow()])).find((res) => res.status === 429);
+    assert.match(refused.json.error.message, /1 at a time/);
+    assert.equal(refused.headers.get('retry-after'), '5');
+    assert.equal((await slow(10)).status, 200); // the slot is free again
+
+    assert.equal((await admin('PATCH', `/users/${dee.id}`, { extraConcurrent: 1 })).json.user.extraConcurrent, 1);
+    assert.deepEqual(await statuses(3), [200, 200, 429]);
+    for (const bad of [-1, 101, 1.5, '2']) assert.equal((await admin('PATCH', `/users/${dee.id}`, { extraConcurrent: bad })).status, 400, String(bad));
+    await admin('PATCH', `/users/${dee.id}`, { extraConcurrent: 0 });
+
+    const controller = new AbortController();
+    const left = fetch(`${base}/v1/chat/completions`, { method: 'POST', signal: controller.signal, headers: { 'x-api-key': key, 'content-type': 'application/json' }, body: JSON.stringify({ model: 'gpt-a', messages: [{ role: 'user', content: 'slow:2000' }] }) }).catch(() => null);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal((await slow(10)).status, 429); // still running
+    controller.abort();
+    await left;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert.equal((await slow(10)).status, 200); // gone: the slot is back
+
+    // a limit that is not mentioned keeps its value
+    assert.equal((await admin('PATCH', `/groups/${group.id}`, { limits: { perMinute: 9 } })).json.group.limits.concurrent, 1);
+    assert.equal((await admin('PATCH', `/groups/${group.id}`, { limits: { concurrent: null } })).json.group.limits.concurrent, null);
+});
+
+
+// ---- the keys bot (bot/keys-bot.mjs) against the real admin API, login and /v1 -------------------------------------------
+const { createBot, configFromEnv, TIERS } = await import(pathToFileURL(path.join(here, '..', 'bot', 'keys-bot.mjs')).href);
+let solReady = false; // created on first use: earlier tests list the models of codex and must not see it
+const channelMembers = new Set();
+const cryptoState = { status: 'active', invoices: 0 };
+const quiet = { info() {}, warn() {}, error() {} };
+
+/** One bot with its own memory, a Telegram that records everything, and a clock the test moves. */
+function world(extraEnv = {}, { failBalance = false } = {}) {
+    if (!solReady) {
+        db.providerModelsDb.createCustomProviderModel('codex', { id: 'sol-test#2', model: 'sol-test', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-SOL', upstreamId: 'sol-test' } });
+        solReady = true;
+    }
+    const calls = [];
+    const state = { clock: Date.now(), failBalance, uid: 0 };
     const config = {
-        ...configFromEnv({ TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/', FREE_MODEL_ID: 'sol-test#2', FREE_GROUP: 'Bot free', FREE_DAILY_TOKENS: '150', FREE_POOL_TOKENS: '1000', FREE_PER_MINUTE: '30', MAX_USERS: '2' }),
-        cooldownMs: 0,
+        ...configFromEnv({
+            TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
+            MODEL_ID: 'sol-test#2', REQUIRED_CHANNELS: '@news', OWNER_CLAIM_CODE: 'letmein', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
+        }),
+        stateDb: ':memory:', cooldownMs: 0,
     };
-    const sent = [];
-    const quiet = { info() {}, warn() {}, error() {} };
-    const bot = createBot(config, { send: async (chat, text, extra) => { sent.push({ chat, text, extra }); }, log: quiet });
-    const say = async (from, text, type = 'private') => { sent.length = 0; await bot.handle({ update_id: 1, message: { text, from: { id: from }, chat: { id: from, type } } }); return sent[0]; };
-    const v1 = (key, content, model = 'sol-test') => call('POST', '/v1/chat/completions', { headers: { authorization: `Bearer ${key}` }, body: { model, messages: [{ role: 'user', content }] } });
+    const tg = async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'getChatMember') {
+            if (params.chat_id === '@broken') throw new Error('chat not found');
+            return { status: channelMembers.has(params.user_id) ? 'member' : 'left' };
+        }
+        return {};
+    };
+    const fetchImpl = async (url, init) => {
+        if (String(url).startsWith('https://pay.example.test')) {
+            const method = String(url).split('/').pop();
+            if (method === 'createInvoice') return Response.json({ ok: true, result: { invoice_id: ++cryptoState.invoices, bot_invoice_url: `https://t.me/CryptoBot?start=IV${cryptoState.invoices}`, status: 'active' } });
+            const ids = JSON.parse(init.body).invoice_ids.split(',');
+            return Response.json({ ok: true, result: { items: ids.map((id) => ({ invoice_id: Number(id), status: cryptoState.status })) } });
+        }
+        if (state.failBalance && String(url).endsWith('/balance')) return Response.json({ error: 'down' }, { status: 503 });
+        return fetch(url, init);
+    };
+    const bot = createBot(config, { tg, fetchImpl, now: () => state.clock, log: quiet });
+    const user = (id) => ({ id, username: `u${id}`, first_name: `N${id}` });
+    const texts = (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).map((c) => c.params.text);
+    return {
+        bot, calls, state, config,
+        say: async (from, text, extra = {}) => { state.uid += 1; await bot.handle({ update_id: state.uid, message: { message_id: state.uid, text, from: user(from), chat: { id: from, type: 'private' }, ...extra } }); return texts(from).at(-1); },
+        press: async (from, data) => { state.uid += 1; await bot.handle({ update_id: state.uid, callback_query: { id: `cb${state.uid}`, from: user(from), data } }); return texts(from).at(-1); },
+        raw: (update) => bot.handle({ update_id: ++state.uid, ...update }),
+        texts, last: (chat) => texts(chat).at(-1),
+        buttons: (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).at(-1)?.params.reply_markup?.inline_keyboard.flat().map((b) => b.callback_data ?? b.url) ?? [],
+        account: async (tgId) => (await admin('GET', '/users')).json.users.find((u) => u.username === `tg${tgId}`),
+        usage: async (tgId) => (await admin('GET', `/users/${(await admin('GET', '/users')).json.users.find((u) => u.username === `tg${tgId}`).id}/usage`)).json,
+        keyOf: (text) => /<code>(ck_[0-9a-f]{64})<\/code>/.exec(text ?? '')?.[1],
+    };
+}
+const ask = (key, content = 'hi', model = 'sol-test') => call('POST', '/v1/chat/completions', { headers: { authorization: `Bearer ${key}` }, body: { model, messages: [{ role: 'user', content }] } });
 
-    const group = await bot.prepare();
-    assert.deepEqual(group.limits, { dailyTokens: 150, poolTokens: 1000, perMinute: 30 });
-    assert.deepEqual(group.items, [{ provider: 'codex', modelId: 'sol-test#2' }]);
+test('bot: one group per tier, a trial key with 10M tokens, rotation, one request at a time', async () => {
+    const w = world();
+    await w.bot.prepare();
+    const groups = (await admin('GET', '/groups')).json.groups.filter((g) => g.name.startsWith('Tier '));
+    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false]]);
+    assert.ok(groups.every((g) => g.items.length === 1 && g.items[0].modelId === 'sol-test#2'));
 
-    const help = await say(111, '/start');
-    assert.match(help.text, /https:\/\/api\.example\.test\/v1\b/);
-    assert.match(help.text, /sol-test/);
-    assert.doesNotMatch(help.text, /#2/); // the public name has no suffix
+    const help = await w.say(111, '/start');
+    assert.match(help, /10 млн/);
+    assert.match(help, /gpt-6\.1-sol|sol-test/);
+    assert.doesNotMatch(help, /#2/); // the public name has no suffix
+    assert.equal((await w.account(111)), undefined); // /start alone creates nothing on the server
 
-    const first = await say(111, '/key');
-    assert.equal(first.extra.parse_mode, 'HTML');
-    const key = /<code>(ck_[0-9a-f]{64})<\/code>/.exec(first.text)[1];
-    const account = (await admin('GET', '/users')).json.users.find((user) => user.username === 'tg111');
-    assert.deepEqual([account.role, account.groupName, account.instance], ['api', 'Bot free', 'none']);
-    assert.equal((await v1(key, 'tokens:100')).status, 200);
-    assert.equal((await v1(key, 'tokens:10', 'sol-test#2')).status, 200); // the exact id works too
+    const first = await w.say(111, '/key');
+    const key = w.keyOf(first);
+    assert.ok(key, first);
+    assert.match(first, /https:\/\/api\.example\.test\/v1\b/);
+    const account = await w.account(111);
+    assert.deepEqual([account.role, account.groupName, account.instance], ['api', 'Tier 1 Trial', 'none']);
+    assert.equal((await w.usage(111)).balance, TIERS[1].grant);
+    assert.equal((await ask(key, 'tokens:1000')).status, 200);
+    assert.equal((await w.usage(111)).balance, TIERS[1].grant - 1000);
 
-    const again = await say(111, '/key');
-    assert.doesNotMatch(again.text, /ck_[0-9a-f]{64}/);
-    assert.match(again.text, /уже выдан/);
-
-    const rotated = await say(111, '/newkey');
-    const key2 = /<code>(ck_[0-9a-f]{64})<\/code>/.exec(rotated.text)[1];
+    assert.match(await w.say(111, '/key'), /уже выдан/);
+    const key2 = w.keyOf(await w.say(111, '/newkey'));
     assert.notEqual(key2, key);
-    assert.equal((await v1(key, 'hi')).status, 401); // the old key is gone
-    assert.equal((await v1(key2, 'tokens:50')).status, 200);
+    assert.equal((await ask(key, 'hi')).status, 401);
+    assert.equal((await w.usage(111)).balance, TIERS[1].grant - 1000); // a new key does not pay the trial twice
 
-    const me = await say(111, '/me');
-    assert.match(me.text, /использовано 160 токенов/); // 100 + 10 + 50
-    assert.match(me.text, /осталось 0/);
-    assert.equal((await v1(key2, 'hi')).status, 429);
-    assert.match((await v1(key2, 'hi')).json.error.message, /Daily token limit/);
+    const slow = () => ask(key2, 'slow:300');
+    assert.deepEqual((await Promise.all([slow(), slow()])).map((res) => res.status).sort(), [200, 429]); // tiers 1-3 run one request at a time
+    assert.equal((await call('GET', '/api/whoami', { headers: { 'x-api-key': key2 } })).status, 403); // a key never opens a workspace
 
-    assert.equal((await call('GET', '/api/whoami', { headers: { 'x-api-key': key2 } })).status, 403); // a free key never opens a workspace
+    const me = await w.say(111, '/me');
+    assert.match(me, /Тир 1 · Проба/);
+    assert.match(me, /Запросов одновременно: 1/);
+    assert.equal(await w.say(555, '/me'), 'Ключа ещё нет. Набери /key.');
+});
 
-    await say(222, '/key');
-    assert.match((await say(333, '/key')).text, /закончились/); // MAX_USERS 2
-    assert.equal((await admin('GET', '/users')).json.users.some((user) => user.username === 'tg333'), false);
+test('bot: tier 2 after 3 days and the channels, then a daily check-in', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(121, '/key');
+    assert.match(await w.say(121, '/checkin'), /Чекин открывается с тира 2/);
+    let text = await w.press(121, 'up:2');
+    assert.match(text, /осталось 3/);
+    assert.match(text, /@news/);
 
-    const blocked = (await admin('GET', '/users')).json.users.find((user) => user.username === 'tg222');
-    await admin('PATCH', `/users/${blocked.id}`, { active: false });
-    assert.match((await say(222, '/newkey')).text, /отключён/);
+    w.state.clock += 3 * 86_400_000;
+    text = await w.press(121, 'up:2');
+    assert.doesNotMatch(text, /осталось/); // the 3 days are done, only the channel is missing
+    assert.match(text, /@news/);
+    channelMembers.add(121);
+    text = await w.press(121, 'up:2');
+    assert.match(text, /Тир 2 · Участник: \+100 млн/);
+    assert.deepEqual([(await w.account(121)).groupName, (await w.usage(121)).balance], ['Tier 2 Member', TIERS[1].grant + TIERS[2].grant]);
+    assert.match(await w.press(121, 'up:2'), /уже тир/);
 
-    assert.equal(await say(444, '/key', 'group'), undefined); // groups are ignored
-    assert.equal(await say(111, 'hello'), undefined); // so is plain text
-    assert.equal((await say(555, '/me')).text, 'Ключа ещё нет. Набери /key.');
+    assert.match(await w.say(121, '/checkin'), /\+5 млн/);
+    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[2].grant + TIERS[2].checkin);
+    assert.match(await w.say(121, '/checkin'), /уже был/);
+    w.state.clock += 86_400_000;
+    assert.match(await w.say(121, '/checkin'), /\+5 млн/); // the next UTC day
+    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[2].grant + 2 * TIERS[2].checkin);
+
+    // a channel the bot cannot read is reported, never skipped
+    const strict = world({ REQUIRED_CHANNELS: '@broken' });
+    await strict.bot.prepare();
+    await strict.say(122, '/key');
+    strict.state.clock += 4 * 86_400_000;
+    assert.match(await strict.press(122, 'up:2'), /не удалось проверить/);
+    assert.equal((await strict.account(122)).groupName, 'Tier 1 Trial');
+});
+
+test('bot: tier 3 and 4 applications are decided only by the owner; tier 4 refills every week', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(131, '/key');
+    assert.match(await w.say(131, '/apply'), /не настроен/); // nobody receives applications yet
+    assert.equal(await w.say(900, '/owner wrong'), undefined);
+    assert.match(await w.say(900, '/owner letmein'), /владелец/);
+    assert.equal(await w.say(901, '/owner letmein'), undefined); // the code works once
+
+    assert.match(await w.say(131, '/apply'), /Для чего/);
+    assert.match(await w.say(131, 'x'.repeat(1001)), /до 1000/);
+    await w.say(131, 'Пишу бота-переводчика');
+    const request = w.last(900);
+    assert.match(request, /Заявка №1 на тир <b>3 · Одобренный<\/b>/);
+    assert.match(request, /id 131/);
+    assert.match(request, /Пишу бота-переводчика/);
+    assert.deepEqual(w.buttons(900), ['app:ok:1', 'app:no:1']);
+    assert.match(await w.say(131, '/apply'), /на рассмотрении/);
+
+    await w.press(131, 'app:ok:1'); // a stranger changes nothing
+    assert.equal((await w.account(131)).groupName, 'Tier 1 Trial');
+    await w.press(900, 'app:ok:1');
+    assert.deepEqual([(await w.account(131)).groupName, (await w.usage(131)).balance], ['Tier 3 Approved', TIERS[1].grant + TIERS[3].grant]);
+    assert.match(w.last(131), /одобрена/);
+    await w.press(900, 'app:ok:1'); // a second press does not pay again
+    assert.equal((await w.usage(131)).balance, TIERS[1].grant + TIERS[3].grant);
+    assert.match(await w.say(131, '/checkin'), /\+50 млн/);
+
+    // a rejection waits a day, and /cancel drops a half-filled form
+    await w.say(132, '/key');
+    await w.say(132, '/apply');
+    await w.say(132, 'нужно');
+    await w.press(900, 'app:no:2');
+    assert.match(w.last(132), /отклонили/);
+    assert.match(await w.say(132, '/apply'), /недавно/);
+    w.state.clock += 86_400_000 + 1;
+    assert.match(await w.say(132, '/apply'), /Для чего/);
+    assert.equal(await w.say(132, '/cancel'), 'Отменено.');
+    assert.equal(await w.say(132, 'просто текст'), 'Отменено.'); // no form is open any more: nothing happens
+
+    // tier 4: three answers and a selfie, forwarded to the owner and not kept
+    assert.match(await w.say(131, '/strict'), /Кто ты/);
+    await w.say(131, 'Разработчик');
+    await w.say(131, 'Большой агент');
+    assert.match(await w.say(131, 'https://github.com/x'), /селфи/);
+    assert.match(await w.say(131, 'вот фото'), /Пришли фото/);
+    await w.say(131, '', { photo: [{ file_id: 'small' }, { file_id: 'big' }] });
+    const photo = w.calls.find((c) => c.method === 'sendPhoto');
+    assert.deepEqual([photo.params.chat_id, photo.params.photo], [900, 'big']);
+    assert.deepEqual(w.buttons(900), ['app:ok:3', 'app:no:3']);
+    await w.press(900, 'app:ok:3');
+    assert.deepEqual([(await w.account(131)).groupName, (await w.usage(131)).balance], ['Tier 4 Verified', TIERS[4].weekly]); // set, not added
+    assert.equal((await w.usage(131)).limits.concurrent, 2);
+    assert.match(await w.say(131, '/checkin'), /раз в неделю/);
+
+    const key = w.keyOf(await w.say(131, '/newkey'));
+    await ask(key, 'tokens:5000');
+    assert.equal((await w.usage(131)).balance, TIERS[4].weekly - 5000);
+    w.state.clock += 6 * 86_400_000;
+    await w.bot.tick();
+    assert.equal((await w.usage(131)).balance, TIERS[4].weekly - 5000); // not yet
+    w.state.clock += 86_400_000;
+    await w.bot.tick();
+    assert.equal((await w.usage(131)).balance, TIERS[4].weekly);
+    assert.match(w.last(131), /Недельное пополнение/);
+    await w.bot.tick();
+    assert.equal(w.texts(131).filter((t) => /Недельное/.test(t)).length, 1); // once per week
+});
+
+test('bot: Stars pay for unlimited and extra slots, nothing is applied twice, and time ends it', async () => {
+    const w = world();
+    await w.bot.prepare();
+    const key = w.keyOf(await w.say(141, '/key'));
+    assert.deepEqual(w.buttons(141).includes('menu:buy'), true);
+    await w.say(141, '/buy');
+    assert.deepEqual(w.buttons(141), ['buy:unlimited:stars', 'buy:slot:stars']); // no crypto token: only Stars
+
+    await w.press(141, 'buy:unlimited:stars');
+    const invoice = w.calls.find((c) => c.method === 'sendInvoice').params;
+    assert.deepEqual([invoice.currency, invoice.prices[0].amount, invoice.payload], ['XTR', 500, 'pay:1']);
+    const answers = () => w.calls.filter((c) => c.method === 'answerPreCheckoutQuery').map((c) => c.params.ok);
+    await w.raw({ pre_checkout_query: { id: 'a', from: { id: 141 }, invoice_payload: 'pay:1', total_amount: 500, currency: 'XTR' } });
+    await w.raw({ pre_checkout_query: { id: 'b', from: { id: 141 }, invoice_payload: 'pay:1', total_amount: 1, currency: 'XTR' } });
+    await w.raw({ pre_checkout_query: { id: 'c', from: { id: 999 }, invoice_payload: 'pay:1', total_amount: 500, currency: 'XTR' } });
+    await w.raw({ pre_checkout_query: { id: 'd', from: { id: 141 }, invoice_payload: 'pay:99', total_amount: 500, currency: 'XTR' } });
+    assert.deepEqual(answers(), [true, false, false, false]);
+
+    const paid = { from: { id: 141 }, chat: { id: 141, type: 'private' }, successful_payment: { invoice_payload: 'pay:1', total_amount: 500, currency: 'XTR', telegram_payment_charge_id: 'ch1' } };
+    await w.raw({ message: paid });
+    const day30 = 30 * 86_400_000;
+    assert.equal((await w.account(141)).groupName, 'Tier 5 Paid');
+    assert.match(w.last(141), /Оплата получена/);
+    assert.equal(w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 141').paid_until, w.state.clock + day30);
+    await w.raw({ message: paid }); // Telegram may repeat it
+    assert.equal(w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 141').paid_until, w.state.clock + day30);
+
+    const before = (await w.usage(141)).balance;
+    assert.equal((await ask(key, 'tokens:700')).status, 200);
+    assert.equal((await w.usage(141)).balance, before); // the paid group does not spend the balance
+    const fiveAtOnce = await Promise.all(Array.from({ length: 6 }, () => ask(key, 'slow:300')));
+    assert.deepEqual(fiveAtOnce.map((r) => r.status).sort(), [200, 200, 200, 200, 200, 429]);
+
+    // a slot adds one more request at once
+    await w.press(141, 'buy:slot:stars');
+    await w.raw({ message: { from: { id: 141 }, chat: { id: 141, type: 'private' }, successful_payment: { invoice_payload: 'pay:2', total_amount: 100, currency: 'XTR', telegram_payment_charge_id: 'ch2' } } });
+    assert.equal((await w.account(141)).extraConcurrent, 1);
+    assert.equal((await Promise.all(Array.from({ length: 7 }, () => ask(key, 'slow:300')))).filter((r) => r.status === 200).length, 6);
+
+    // a second purchase extends, not restarts
+    await w.press(141, 'buy:unlimited:stars');
+    await w.raw({ message: { from: { id: 141 }, chat: { id: 141, type: 'private' }, successful_payment: { invoice_payload: 'pay:3', total_amount: 500, currency: 'XTR', telegram_payment_charge_id: 'ch3' } } });
+    assert.equal(w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 141').paid_until, w.state.clock + 2 * day30);
+
+    // time runs out: back to the trial tier, no slot
+    w.state.clock += 2 * day30 + 1000;
+    await w.bot.tick();
+    const account = await w.account(141);
+    assert.deepEqual([account.groupName, account.extraConcurrent], ['Tier 1 Trial', 0]);
+    assert.ok(w.texts(141).some((t) => /Безлимит закончился/.test(t)));
+    assert.equal((await ask(key, 'hi')).status, 200); // the old balance is still there
+});
+
+test('bot: crypto invoices are polled; an unpaid one expires', async () => {
+    const w = world({ CRYPTO_PAY_TOKEN: 'cp-token', CRYPTO_PAY_URL: 'https://pay.example.test/api', PRICE_USDT: '4.5' });
+    await w.bot.prepare();
+    await w.say(151, '/key');
+    await w.say(151, '/buy');
+    assert.deepEqual(w.buttons(151), ['buy:unlimited:stars', 'buy:unlimited:crypto', 'buy:slot:stars']);
+    cryptoState.status = 'active';
+    await w.press(151, 'buy:unlimited:crypto');
+    assert.match(w.buttons(151)[0], /^https:\/\/t\.me\/CryptoBot\?start=IV\d+$/);
+    await w.bot.tick();
+    assert.equal((await w.account(151)).groupName, 'Tier 1 Trial'); // still unpaid
+    cryptoState.status = 'paid';
+    await w.bot.tick();
+    assert.equal((await w.account(151)).groupName, 'Tier 5 Paid');
+    const until = w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 151').paid_until;
+    await w.bot.tick();
+    assert.equal(w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 151').paid_until, until); // counted once
+
+    cryptoState.status = 'active';
+    await w.press(151, 'buy:unlimited:crypto');
+    cryptoState.status = 'expired';
+    await w.bot.tick();
+    assert.equal(w.bot.store.one("SELECT COUNT(*) AS n FROM payments WHERE status = 'expired'").n, 1);
+});
+
+test('bot: tokens decided while the server is unreachable are credited later; closed sign-ups; adopted and disabled accounts', async () => {
+    const w = world({}, { failBalance: false });
+    await w.bot.prepare();
+    await w.say(161, '/key');
+    w.state.failBalance = true;
+    await w.bot.store.run("UPDATE people SET base_tier = 2 WHERE tg_id = 161");
+    const reply = await w.say(161, '/checkin');
+    assert.match(reply, /Что-то пошло не так/);
+    assert.equal(w.bot.store.one('SELECT pending_add FROM people WHERE tg_id = 161').pending_add, TIERS[2].checkin);
+    assert.equal((await w.usage(161)).balance, TIERS[1].grant);
+    w.state.failBalance = false;
+    await w.bot.tick();
+    assert.equal((await w.usage(161)).balance, TIERS[1].grant + TIERS[2].checkin);
+    assert.equal(w.bot.store.one('SELECT pending_add FROM people WHERE tg_id = 161').pending_add, 0);
+
+    // MAX_PEOPLE
+    const small = world({ MAX_PEOPLE: '1' });
+    await small.bot.prepare();
+    assert.ok(small.keyOf(await small.say(171, '/key')));
+    assert.match(await small.say(172, '/key'), /Набор закрыт/);
+    assert.equal(await small.account(172), undefined);
+
+    // the account exists on the server but this bot has no memory of it: it is adopted, not duplicated
+    const fresh = world();
+    await fresh.bot.prepare();
+    assert.ok(fresh.keyOf(await fresh.say(161, '/newkey')));
+    assert.equal((await admin('GET', '/users')).json.users.filter((u) => u.username === 'tg161').length, 1);
+
+    // an admin disabled the account
+    const account = await w.account(171);
+    await admin('PATCH', `/users/${account.id}`, { active: false });
+    assert.match(await small.say(171, '/newkey'), /отключён/);
+    // groups and channels are ignored
+    assert.equal(await w.say(181, '/key', { chat: { id: -5, type: 'group' } }), undefined);
 });
