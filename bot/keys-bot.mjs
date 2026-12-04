@@ -21,7 +21,7 @@ const DEFAULT_TIERS = {
     3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000 },
     4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000 },
     5: { name: 'Безлимит', group: 'Tier 5 Paid', concurrent: 5, unlimited: true },
-    6: { name: 'Безлимитище', group: 'Tier 6 Elite', concurrent: 10, unlimited: true }, // not for sale and not on the list of tiers: the owner hands it to a few people
+    6: { name: 'Безлимитище', group: 'Tier 6 Elite', concurrent: null, unlimited: true }, // not for sale and not on the list of tiers: the owner hands it to a few people
 };
 export const TIERS = DEFAULT_TIERS;
 
@@ -285,7 +285,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         lines.push(spec.unlimited ? `Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}` : `Баланс: <b>${fmt(usage.balance)}</b> токенов`);
         if (spec.unlimited && usage.balance > 0) lines.push(`Остаток на обычных тирах: ${fmt(usage.balance)}`);
         lines.push(`Сегодня (UTC): потрачено ${fmt(usage.tokens)} токенов, запросов ${usage.requests}`);
-        lines.push(`Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`);
+        lines.push(spec.concurrent === null ? 'Запросов одновременно: без ограничений' : `Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`);
         const base = TIERS[p.base_tier];
         if (base?.checkin) lines.push(p.last_checkin === day(now()) ? 'Чекин сегодня уже получен.' : `Чекин доступен: /checkin (+${fmt(base.checkin)})`);
         if (base?.weekly) lines.push(`Следующее недельное пополнение: ${day(p.weekly_next)}`);

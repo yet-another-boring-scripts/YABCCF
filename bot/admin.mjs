@@ -54,7 +54,7 @@ export function createAdmin(ctx) {
     field('prompt_on', { title: 'Системный промпт включён', toggle: true, read: () => config.promptOn, write: (value) => { config.promptOn = value; }, after: () => pushPrompt() });
     field('signups', { title: 'Выдача новых ключей', toggle: true, read: () => config.signups, write: (value) => { config.signups = value; } });
     for (const [tier, spec] of Object.entries(TIERS)) {
-        const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : undefined });
+        const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, optional: key === 'concurrent' && spec.concurrent === null, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : undefined });
         if (spec.grant) tierField('grant', 'награда при получении, токенов');
         if (spec.checkin) tierField('checkin', 'токенов за чекин в день');
         if (spec.weekly) tierField('weekly', 'токенов на неделю');
@@ -157,7 +157,7 @@ export function createAdmin(ctx) {
             p.paid_until > now() ? `Безлимит до ${day(p.paid_until)}` : p.paid_until ? `Безлимит закончился ${day(p.paid_until)}` : null,
             usage ? `Баланс: <b>${fmt(usage.balance)}</b> · сегодня ${fmt(usage.tokens)} токенов, запросов ${usage.requests}` : 'Баланс: —',
             p.pending_add || p.pending_set !== null ? `В очереди на зачисление: ${p.pending_set !== null ? `= ${fmt(p.pending_set)} ` : ''}${p.pending_add ? `+${fmt(p.pending_add)}` : ''}` : null,
-            `Запросов одновременно: ${TIERS[tier].concurrent + slots}${slots ? ` (докуплено ${slots})` : ''}`,
+            `Запросов одновременно: ${TIERS[tier].concurrent === null ? 'без ограничений' : TIERS[tier].concurrent + slots}${slots ? ` (докуплено ${slots})` : ''}`,
             `Ключ: ${keys.length ? `<code>${esc(keys[0].preview)}</code>` : 'не выдан'} · чекин: ${p.last_checkin ?? '—'}`,
             `В боте с ${day(p.first_seen)} · заявок ${apps} · оплат ${paid.length}`,
         ].filter(Boolean).join('\n');
@@ -225,7 +225,7 @@ export function createAdmin(ctx) {
         const lines = [];
         const rows = [];
         for (const [tier, spec] of Object.entries(TIERS)) {
-            const parts = [spec.grant ? `награда ${fmt(spec.grant)}` : null, spec.checkin ? `чекин ${fmt(spec.checkin)}/день` : null, spec.weekly ? `${fmt(spec.weekly)}/неделя` : null, spec.unlimited ? 'без лимита токенов' : null, `одновременно ${spec.concurrent}`].filter(Boolean);
+            const parts = [spec.grant ? `награда ${fmt(spec.grant)}` : null, spec.checkin ? `чекин ${fmt(spec.checkin)}/день` : null, spec.weekly ? `${fmt(spec.weekly)}/неделя` : null, spec.unlimited ? 'без лимита токенов' : null, `одновременно ${spec.concurrent ?? 'без ограничений'}`].filter(Boolean);
             lines.push(`<b>${tier} · ${esc(spec.name)}</b>: ${parts.join(', ')}`);
             const mine = Object.keys(FIELDS).filter((id) => id.startsWith(`t${tier}_`));
             rows.push(mine.map((id) => button(`Т${tier} ${id.split('_')[1] === 'grant' ? 'награда' : id.split('_')[1] === 'checkin' ? 'чекин' : id.split('_')[1] === 'weekly' ? 'неделя' : 'потоки'}`, `adm:set:${id}`)));

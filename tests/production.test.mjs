@@ -700,7 +700,7 @@ test('bot: one group per tier, a trial key with 10M tokens, rotation, one reques
     const w = world();
     await w.bot.prepare();
     const groups = (await admin('GET', '/groups')).json.groups.filter((g) => g.name.startsWith('Tier '));
-    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false], [10, false]]);
+    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false], [null, false]]);
     assert.ok(groups.every((g) => g.items.length === 1 && g.items[0].modelId === 'sol-test#2'));
 
     const help = await w.say(111, '/start');
@@ -1230,7 +1230,7 @@ test('tier 6: only the owner hands it out, it never ends or is bought, and it ne
     assert.equal(w.bot.store.one('SELECT base_tier FROM people WHERE tg_id = 8002').base_tier, 1);
     await w.press(900, 'adm:tier:8002:6');
     assert.equal((await w.account(8002)).groupId, w.bot.groupIds[6]);
-    assert.match(await w.say(8002, '/me'), /Тир 6 · Безлимитище[\s\S]*без лимита\n/);
+    assert.match(await w.say(8002, '/me'), /Тир 6 · Безлимитище\nТокены: без лимита\n[\s\S]*Запросов одновременно: без ограничений/);
     assert.doesNotMatch(await w.say(8002, '/me'), /1970/);
     // unlimited: the balance is not spent and an empty balance does not stop it
     const key = w.keyOf(await w.say(8002, '/newkey'));
@@ -1239,6 +1239,8 @@ test('tier 6: only the owner hands it out, it never ends or is bought, and it ne
     const post = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'sol-test', messages: [{ role: 'user', content: 'tokens:500' }] } });
     assert.equal((await post()).status, 200);
     assert.equal((await post()).status, 200);
+    const slow = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'sol-test', messages: [{ role: 'user', content: 'slow:300' }] } });
+    assert.deepEqual((await Promise.all([slow(), slow(), slow(), slow(), slow()])).map((res) => res.status), [200, 200, 200, 200, 200]); // no cap on parallel requests
     w.state.clock += 400 * 86_400_000; // paid time never matters here
     await w.bot.tick();
     assert.equal((await w.account(8002)).groupId, w.bot.groupIds[6]);
