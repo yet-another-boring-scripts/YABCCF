@@ -45,6 +45,11 @@ const findModel = (provider, name, allowance) => {
     return providerModelsDb.listCustomProviderModels(provider).find((record) => publicId(record.modelId) === name && reachable(record, provider, allowance));
 };
 
+// Some upstreams accept only known coding clients and look at who is asking. The client's own identity headers go through
+// unchanged (nothing is invented here); the key and the content headers are always the server's.
+const IDENTITY = /^(user-agent|originator|x-app|version|session[_-]id|openai-beta|x-client-request-id|x-claude-code-session-id|x-stainless-.+)$/i;
+const identityOf = (req) => Object.fromEntries(Object.entries(req.headers).filter(([name]) => IDENTITY.test(name)));
+
 // Accepts the base URL with or without its /v1 suffix.
 const upstreamUrl = (baseUrl, endpoint) => {
     const root = baseUrl.replace(/\/+$/, '');
@@ -196,7 +201,7 @@ const handle = (protocol) => (req, res) => {
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
     if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance)) body.stream_options = { ...body.stream_options, include_usage: true };
     const release = req.limited ? hold(req.userId) : () => {};
-    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), protocol.headers(record.config, req), body).finally(release);
+    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), { ...identityOf(req), ...protocol.headers(record.config, req) }, body).finally(release);
 };
 
 router.get('/models', (req, res) => {

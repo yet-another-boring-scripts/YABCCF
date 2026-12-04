@@ -176,6 +176,7 @@ test('API keys of a user: the full key is shown once, then only a preview', asyn
 // ---- /v1 by group ----------------------------------------------------------------------------------------------------
 // Fake model endpoint. A prompt "tokens:N" is answered with N tokens of usage (a stream only when it was asked for).
 const upstreamSeen = [];
+const upstreamHeaders = []; // headers of each request, parallel to upstreamSeen
 const upstream = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += chunk; });
@@ -183,6 +184,7 @@ const upstream = http.createServer((req, res) => {
         let body = {};
         try { body = JSON.parse(raw); } catch { /* no body */ }
         upstreamSeen.push(body);
+        upstreamHeaders.push(req.headers);
         const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? body.input ?? '')?.[1] ?? 0);
         const delay = Number(/^slow:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0); // "slow:300" answers after 300 ms
         if (req.url.endsWith('/responses')) {
@@ -960,4 +962,19 @@ test('/v1/responses is relayed to the upstream /responses and paid from the bala
     assert.equal((await admin('GET', `/users/${zed.id}/usage`)).json.balance, 900);
     assert.equal((await post(true, 'tokens:100')).status, 200);
     assert.equal((await admin('GET', `/users/${zed.id}/usage`)).json.balance, 800); // the stream's response.completed carries the usage
+});
+
+test('the client\'s identity headers reach the upstream, its key and other headers do not', async () => {
+    const key = db.apiKeysDb.createApiKey(db.userDb.getUserByUsername('zed-resp').id, 'v1').apiKey;
+    await admin('POST', `/users/${db.userDb.getUserByUsername('zed-resp').id}/balance`, { set: 1000 });
+    const sent = upstreamHeaders.length;
+    await call('POST', '/v1/responses', { headers: { 'x-api-key': key, 'user-agent': 'codex_cli_rs/9.9', originator: 'codex_cli_rs', 'x-stainless-lang': 'js', cookie: 'secret=1', 'x-forwarded-for': '1.2.3.4' }, body: { model: 'gpt-a', input: 'tokens:1' } });
+    const seen = upstreamHeaders[sent];
+    assert.equal(seen['user-agent'], 'codex_cli_rs/9.9');
+    assert.equal(seen.originator, 'codex_cli_rs');
+    assert.equal(seen['x-stainless-lang'], 'js');
+    assert.equal(seen.authorization, 'Bearer UP-G'); // the server's key, not the client's
+    assert.equal(seen['x-api-key'], undefined);
+    assert.equal(seen.cookie, undefined);
+    assert.equal(seen['x-forwarded-for'], undefined);
 });
