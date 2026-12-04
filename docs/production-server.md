@@ -26,6 +26,10 @@ Stage 2 (page customization) is planned, see the end.
 | `/admin` | admin panel page | admin login |
 | `/chat` | chat page | login |
 
+On `/v1` a custom model whose id ends in `#N` (for example `gpt-6.1-sol#2`, a second account for `gpt-6.1-sol`) is listed
+and accepted without the suffix. A request for the plain name goes to the first model of that name the key may use; the
+exact id always works too, and an exact match the key may use wins. Group items name the full id (`gpt-6.1-sol#2`).
+
 `/api/admin` is the API of the panel: everything the panel does can be done with it, including creating `ck_` keys
 for `/v1` (`POST /api/admin/users/:id/api-keys`).
 

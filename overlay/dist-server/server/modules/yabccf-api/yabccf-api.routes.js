@@ -32,6 +32,16 @@ router.use((req, res, next) => {
 
 const usable = (record) => Boolean(record?.config?.baseUrl && record.config.apiKey);
 
+// "gpt-6.1-sol#2" is a second account for the model "gpt-6.1-sol": clients see and ask for the name without "#N".
+const publicId = (modelId) => modelId.replace(/#\d+$/, '');
+const reachable = (record, provider, allowance) => usable(record) && modelAllowed(allowance, provider, record.modelId);
+// The exact id wins; otherwise the first reachable model whose public name matches.
+const findModel = (provider, name, allowance) => {
+    const exact = providerModelsDb.findCustomProviderModelByModelId(provider, name);
+    if (reachable(exact, provider, allowance)) return exact;
+    return providerModelsDb.listCustomProviderModels(provider).find((record) => publicId(record.modelId) === name && reachable(record, provider, allowance));
+};
+
 // Accepts the base URL with or without its /v1 suffix.
 const upstreamUrl = (baseUrl, endpoint) => {
     const root = baseUrl.replace(/\/+$/, '');
@@ -78,8 +88,8 @@ const relay = async (req, res, url, headers, body) => {
 
 const handle = (protocol) => (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
-    const record = providerModelsDb.findCustomProviderModelByModelId(protocol.provider, model);
-    if (!usable(record) || !modelAllowed(req.allowance, protocol.provider, model)) {
+    const record = findModel(protocol.provider, model, req.allowance);
+    if (!record) {
         return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
     const body = { ...req.body, model: record.config.upstreamId || record.modelId };
@@ -90,7 +100,9 @@ router.get('/models', (req, res) => {
     const data = [
         ...providerModelsDb.listCustomProviderModels(ANTHROPIC.provider).map((record) => ({ record, provider: ANTHROPIC.provider })),
         ...providerModelsDb.listCustomProviderModels(OPENAI.provider).map((record) => ({ record, provider: OPENAI.provider })),
-    ].filter(({ record, provider }) => usable(record) && modelAllowed(req.allowance, provider, record.modelId)).map(({ record }) => ({ type: 'model', id: record.modelId, display_name: record.model, object: 'model', created: 0, owned_by: 'yabccf' }));
+    ].filter(({ record, provider }) => reachable(record, provider, req.allowance))
+        .map(({ record }) => ({ type: 'model', id: publicId(record.modelId), display_name: record.model, object: 'model', created: 0, owned_by: 'yabccf' }))
+        .filter((model, index, all) => all.findIndex((other) => other.id === model.id) === index);
     res.json({ object: 'list', data, has_more: false, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null });
 });
 

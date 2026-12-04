@@ -174,7 +174,7 @@ test('API keys of a user: the full key is shown once, then only a preview', asyn
 });
 
 // ---- /v1 by group ----------------------------------------------------------------------------------------------------
-const upstream = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); });
+const upstream = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, auth: req.headers.authorization || '' })); });
 await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
 test.after(() => { upstream.closeAllConnections(); upstream.close(); });
 const upstreamUrl = `http://127.0.0.1:${upstream.address().port}`;
@@ -197,6 +197,24 @@ test('/v1 gives each key the models of its owner\'s group; admins see all', asyn
     const carol = (await admin('POST', '/users', { username: 'carol', password: 'carol-pass-1' })).json.user;
     assert.deepEqual(await ids(key('carol')), []);
     assert.equal(carol.groupId, null);
+});
+
+test('a group that holds only "gpt-sol#2" sees it as "gpt-sol" and never reaches the original of that name', async () => {
+    const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: 'gpt-sol', config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'gpt-sol' } });
+    make('gpt-sol', 'ORIGINAL-KEY');
+    make('gpt-sol#2', 'FREE-KEY');
+    const free = (await admin('POST', '/groups', { name: 'Free', items: [{ provider: 'codex', modelId: 'gpt-sol#2' }] })).json.group;
+    const erin = (await admin('POST', '/users', { username: 'erin', password: 'erin-pass-1', groupId: free.id })).json.user;
+    const erinKey = db.apiKeysDb.createApiKey(erin.id, 'v1').apiKey;
+    const ownerKey = db.apiKeysDb.createApiKey(db.userDb.getUserByUsername('owner').id, 'v1').apiKey;
+    const ask = (apiKey) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': apiKey }, body: { model: 'gpt-sol', messages: [] } });
+    assert.deepEqual((await call('GET', '/v1/models', { headers: { 'x-api-key': erinKey } })).json.data.map((model) => model.id), ['gpt-sol']);
+    assert.equal((await ask(erinKey)).json.auth, 'Bearer FREE-KEY');
+    assert.equal((await ask(ownerKey)).json.auth, 'Bearer ORIGINAL-KEY'); // the admin has both: the exact id wins
+    for (const id of ['gpt-sol', 'gpt-sol#2']) {
+        const record = db.providerModelsDb.findCustomProviderModelByModelId('codex', id);
+        db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, null);
+    }
 });
 
 // ---- gateway --------------------------------------------------------------------------------------------------------
