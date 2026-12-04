@@ -174,7 +174,26 @@ test('API keys of a user: the full key is shown once, then only a preview', asyn
 });
 
 // ---- /v1 by group ----------------------------------------------------------------------------------------------------
-const upstream = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ok: true, auth: req.headers.authorization || '' })); });
+// Fake model endpoint. A prompt "tokens:N" is answered with N tokens of usage (a stream only when it was asked for).
+const upstreamSeen = [];
+const upstream = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (chunk) => { raw += chunk; });
+    req.on('end', () => {
+        let body = {};
+        try { body = JSON.parse(raw); } catch { /* no body */ }
+        upstreamSeen.push(body);
+        const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0);
+        if (body.stream) {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write('data: {"choices":[{"delta":{"content":"hi"}}]}\n\n');
+            if (body.stream_options?.include_usage && tokens) res.write(`data: {"choices":[],"usage":{"prompt_tokens":${tokens - 1},"completion_tokens":1,"total_tokens":${tokens}}}\n\n`);
+            return res.end('data: [DONE]\n\n');
+        }
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, auth: req.headers.authorization || '', ...(tokens ? { usage: { total_tokens: tokens } } : {}) }));
+    });
+});
 await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
 test.after(() => { upstream.closeAllConnections(); upstream.close(); });
 const upstreamUrl = `http://127.0.0.1:${upstream.address().port}`;
@@ -215,6 +234,99 @@ test('a group that holds only "gpt-sol#2" sees it as "gpt-sol" and never reaches
         const record = db.providerModelsDb.findCustomProviderModelByModelId('codex', id);
         db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, null);
     }
+});
+
+// ---- API-only users, group limits and usage -------------------------------------------------------------------------
+test('an "api" user has no workspace: /api is refused and no instance is ever started', async () => {
+    const made = await admin('POST', '/users', { username: 'kim', password: 'kim-password-1', role: 'api' });
+    assert.equal(made.status, 201);
+    assert.equal(made.json.user.instance, 'none');
+    const kim = db.userDb.getUserByUsername('kim');
+    const before = ensured.length;
+    const refused = await call('GET', '/api/whoami', { headers: bearer(kim) });
+    assert.deepEqual([refused.status, refused.json.code], [403, 'API_ONLY']);
+    const byKey = await call('GET', '/api/whoami', { headers: { 'x-api-key': db.apiKeysDb.createApiKey(kim.id, 'k').apiKey } });
+    assert.deepEqual([byKey.status, byKey.json.code], [403, 'API_ONLY']);
+    assert.equal((await call('GET', '/api/settings/api-keys', { headers: bearer(kim) })).status, 403);
+    assert.deepEqual((await wsOpen(`/ws?token=${generateToken(kim)}`)), { ok: false, status: 403 });
+    assert.equal(ensured.length, before);
+    assert.equal((await admin('POST', '/users', { username: 'x-bad', password: 'long-enough-1', role: 'root' })).status, 400);
+});
+
+test('group limits are validated and returned; usage starts at zero', async () => {
+    assert.equal((await admin('POST', '/groups', { name: 'Bad', limits: { dailyTokens: 0 } })).status, 400);
+    assert.equal((await admin('POST', '/groups', { name: 'Bad', limits: { perMinute: 1.5 } })).status, 400);
+    assert.equal((await admin('POST', '/groups', { name: 'Bad', limits: [] })).status, 400);
+    const made = await admin('POST', '/groups', { name: 'Metered', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { dailyTokens: 250, poolTokens: 400, perMinute: 50 } });
+    assert.deepEqual(made.json.group.limits, { dailyTokens: 250, poolTokens: 400, perMinute: 50 });
+    const open = await admin('POST', '/groups', { name: 'Unmetered' });
+    assert.deepEqual(open.json.group.limits, { dailyTokens: null, poolTokens: null, perMinute: null });
+    const patched = await admin('PATCH', `/groups/${open.json.group.id}`, { limits: { perMinute: 7 } });
+    assert.deepEqual(patched.json.group.limits, { dailyTokens: null, poolTokens: null, perMinute: 7 });
+    assert.equal((await admin('PATCH', `/groups/${open.json.group.id}`, { name: 'Unmetered 2' })).json.group.limits.perMinute, 7); // limits stay when only the name changes
+});
+
+test('/v1 counts tokens per key, and stops a user at the daily cap and the group pool', async () => {
+    const group = (await admin('GET', '/groups')).json.groups.find((g) => g.name === 'Metered');
+    const user = async (name) => {
+        const created = (await admin('POST', '/users', { username: name, password: `${name}-password`, role: 'api', groupId: group.id })).json.user;
+        return { id: created.id, key: db.apiKeysDb.createApiKey(created.id, 'v1').apiKey };
+    };
+    const ask = (who, content) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': who.key }, body: { model: 'gpt-a', messages: [{ role: 'user', content }] } });
+    const lea = await user('lea');
+    const moe = await user('moe');
+    for (let i = 0; i < 3; i++) assert.equal((await ask(lea, 'tokens:100')).status, 200); // 300 used: the check happens before the call, so the cap can be passed once
+    const stopped = await ask(lea, 'tokens:100');
+    assert.equal(stopped.status, 429);
+    assert.equal(stopped.json.error.type, 'rate_limit_error');
+    assert.match(stopped.json.error.message, /Daily token limit/);
+    assert.ok(Number(stopped.headers.get('retry-after')) > 0);
+    const usage = (await admin('GET', `/users/${lea.id}/usage`)).json;
+    assert.deepEqual([usage.tokens, usage.requests, usage.poolTokens], [300, 3, 300]);
+    assert.deepEqual(usage.limits, { dailyTokens: 250, poolTokens: 400, perMinute: 50 });
+    assert.equal((await ask(moe, 'tokens:100')).status, 200); // the pool is at 400 now
+    const pool = await ask(moe, 'tokens:100');
+    assert.equal(pool.status, 429);
+    assert.match(pool.json.error.message, /pool/);
+    // the admin is never limited and never counted
+    const ownerKey = db.apiKeysDb.createApiKey(db.userDb.getUserByUsername('owner').id, 'v1').apiKey;
+    assert.equal((await call('POST', '/v1/chat/completions', { headers: { 'x-api-key': ownerKey }, body: { model: 'gpt-a', messages: [{ role: 'user', content: 'tokens:999' }] } })).status, 200);
+    assert.equal((await admin('GET', `/users/${db.userDb.getUserByUsername('owner').id}/usage`)).json.tokens, 0);
+});
+
+test('a stream is counted from its usage event; the usage is asked for only when a token cap needs it', async () => {
+    const capped = (await admin('POST', '/groups', { name: 'Streams', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { dailyTokens: 100000 } })).json.group;
+    const nia = (await admin('POST', '/users', { username: 'nia', password: 'nia-password-1', role: 'api', groupId: capped.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(nia.id, 'v1').apiKey;
+    upstreamSeen.length = 0;
+    const res = await call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'gpt-a', stream: true, messages: [{ role: 'user', content: 'tokens:77' }] } });
+    assert.equal(res.status, 200);
+    assert.match(res.text, /\[DONE\]/);
+    assert.deepEqual(upstreamSeen[0].stream_options, { include_usage: true });
+    assert.equal((await admin('GET', `/users/${nia.id}/usage`)).json.tokens, 77);
+    // no limit on this key's group: the request is passed on untouched
+    const free = (await admin('GET', '/groups')).json.groups.find((g) => g.name === 'Unmetered 2');
+    await admin('PATCH', `/groups/${free.id}`, { items: [{ provider: 'codex', modelId: 'gpt-a' }] });
+    const ola = (await admin('POST', '/users', { username: 'ola', password: 'ola-password-1', role: 'api', groupId: free.id })).json.user;
+    upstreamSeen.length = 0;
+    await call('POST', '/v1/chat/completions', { headers: { 'x-api-key': db.apiKeysDb.createApiKey(ola.id, 'v1').apiKey }, body: { model: 'gpt-a', stream: true, messages: [] } });
+    assert.equal(upstreamSeen[0].stream_options, undefined);
+});
+
+test('an answer without usage is estimated from its size, an error answer is not counted, and per-minute stops a burst', async () => {
+    const group = (await admin('POST', '/groups', { name: 'Burst', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { dailyTokens: 100000, perMinute: 2 } })).json.group;
+    const pat = (await admin('POST', '/users', { username: 'pat', password: 'pat-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(pat.id, 'v1').apiKey;
+    const ask = (content, model = 'gpt-a') => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model, messages: [{ role: 'user', content }] } });
+    assert.equal((await ask('x'.repeat(400))).status, 200);
+    const estimated = (await admin('GET', `/users/${pat.id}/usage`)).json.tokens;
+    assert.ok(estimated >= 100 && estimated <= 200, `estimated ${estimated}`);
+    assert.equal((await ask('hi', 'no-such-model')).status, 404); // an unknown model never reaches the limits
+    assert.equal((await ask('hi')).status, 200);
+    const burst = await ask('hi');
+    assert.equal(burst.status, 429);
+    assert.match(burst.json.error.message, /per minute/);
+    assert.equal(burst.headers.get('retry-after'), '60');
 });
 
 // ---- gateway --------------------------------------------------------------------------------------------------------

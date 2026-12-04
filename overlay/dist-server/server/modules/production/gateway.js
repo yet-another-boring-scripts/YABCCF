@@ -5,9 +5,10 @@ import jwt from 'jsonwebtoken';
 import { secretsMatch } from '../../shared/utils.js';
 import { JWT_SECRET } from '../auth/auth.middleware.js';
 import { apiKeysDb, userDb } from '../database/index.js';
-import { isAdmin, isProductionMode } from './production.db.js';
+import { isAdmin, isApiOnly, isProductionMode } from './production.db.js';
 
 const OFF = { error: 'Production mode is off: only the admin can sign in.', code: 'PRODUCTION_MODE_OFF' };
+const API_ONLY = { error: 'This account is for the API only: use /v1 with its key.', code: 'API_ONLY' };
 // A user's own v1 keys live in the main database, so these stay here instead of going to the instance.
 const OWN_KEYS = /^\/api\/settings\/api-keys(\/|$)/;
 
@@ -107,6 +108,7 @@ export function createGateway({ instances }) {
             const userId = outsider(req.headers, url.searchParams);
             if (userId === undefined) return next();
             if (!isProductionMode()) return apiError(res, 403, OFF);
+            if (isApiOnly(userId)) return apiError(res, 403, API_ONLY); // never starts an instance: a key-only user must cost nothing but its /v1 traffic
             if (OWN_KEYS.test(url.pathname)) return next();
             let target;
             try {
@@ -126,7 +128,7 @@ export function createGateway({ instances }) {
     const upgrade = (req, socket, head) => {
         const userId = outsider(req.headers, new URL(req.url, 'http://gateway').searchParams);
         if (userId === undefined) return false;
-        if (!isProductionMode()) {
+        if (!isProductionMode() || isApiOnly(userId)) {
             refuse(socket, 403, 'Forbidden');
             return true;
         }

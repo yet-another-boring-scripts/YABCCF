@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS model_group_items (
     model_id TEXT NOT NULL,
     PRIMARY KEY (group_id, provider, model_id)
 );`);
+        conn.exec('CREATE TABLE IF NOT EXISTS usage_daily (user_id INTEGER NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))');
+        const groupColumns = new Set(conn.prepare('PRAGMA table_info(model_groups)').all().map((column) => column.name));
+        for (const column of ['daily_tokens', 'pool_tokens', 'per_minute']) if (!groupColumns.has(column)) conn.exec(`ALTER TABLE model_groups ADD COLUMN ${column} INTEGER`);
         const columns = new Set(conn.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
         if (!columns.has('role')) conn.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
         if (!columns.has('group_id')) conn.exec('ALTER TABLE users ADD COLUMN group_id INTEGER');
@@ -64,11 +67,14 @@ export const isAdmin = (userId) => {
 const activeAdmins = () => db().prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_active = 1").get().n;
 
 export const USERNAME = /^[A-Za-z0-9._-]{3,64}$/;
+/** admin: the whole server. user: own workspace (an instance) plus the API. api: the API only, never gets a workspace. */
+export const ROLES = ['admin', 'user', 'api'];
+export const isApiOnly = (userId) => db().prepare("SELECT 1 FROM users WHERE id = ? AND role = 'api' AND is_active = 1").get(userId) !== undefined;
 export const MIN_PASSWORD = 8;
 
 export function createUser({ username, passwordHash, role = 'user', groupId = null }) {
     if (!USERNAME.test(username || '')) throw new ProductionError(400, 'Username: 3-64 characters, letters, digits, . _ -');
-    if (role !== 'admin' && role !== 'user') throw new ProductionError(400, 'role must be "admin" or "user"');
+    if (!ROLES.includes(role)) throw new ProductionError(400, 'role must be "admin", "user" or "api"');
     if (groupId !== null && !db().prepare('SELECT 1 FROM model_groups WHERE id = ?').get(groupId)) throw new ProductionError(400, 'Unknown group');
     try {
         const result = db().prepare('INSERT INTO users (username, password_hash, role, group_id) VALUES (?, ?, ?, ?)').run(username, passwordHash, role, groupId);
@@ -85,7 +91,7 @@ export function updateUser(id, patch) {
     const user = getUser(id);
     if (!user) throw new ProductionError(404, 'No such user', 'NOT_FOUND');
     const next = { role: patch.role ?? user.role, groupId: patch.groupId === undefined ? user.groupId : patch.groupId, active: patch.active ?? user.active };
-    if (next.role !== 'admin' && next.role !== 'user') throw new ProductionError(400, 'role must be "admin" or "user"');
+    if (!ROLES.includes(next.role)) throw new ProductionError(400, 'role must be "admin", "user" or "api"');
     if (typeof next.active !== 'boolean') throw new ProductionError(400, 'active must be true or false');
     if (next.groupId !== null && !conn.prepare('SELECT 1 FROM model_groups WHERE id = ?').get(next.groupId)) throw new ProductionError(400, 'Unknown group');
     const stillAdmin = next.role === 'admin' && next.active;
@@ -109,7 +115,7 @@ export function deleteUser(id, actingUserId) {
     if (user.role === 'admin' && user.active && activeAdmins() <= 1) throw new ProductionError(409, 'The last active admin cannot be deleted', 'LAST_ADMIN');
     // Explicit deletes: the schema has no ON DELETE CASCADE for these.
     conn.transaction(() => {
-        for (const table of ['api_keys', 'user_credentials', 'user_notification_preferences', 'user_preferences']) {
+        for (const table of ['api_keys', 'user_credentials', 'user_notification_preferences', 'user_preferences', 'usage_daily']) {
             try { conn.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id); } catch { /* table absent in this build */ }
         }
         conn.prepare('DELETE FROM users WHERE id = ?').run(id);
@@ -139,19 +145,41 @@ export function normalizeItems(items) {
 const groupItems = (id) => db().prepare('SELECT provider, model_id AS modelId FROM model_group_items WHERE group_id = ? ORDER BY provider, model_id').all(id);
 const withItems = (row) => row && { ...row, items: groupItems(row.id) };
 
-export const listGroups = () => db().prepare('SELECT g.id, g.name, (SELECT COUNT(*) FROM users WHERE group_id = g.id) AS userCount FROM model_groups g ORDER BY g.id').all().map(withItems);
-export const getGroup = (id) => withItems(db().prepare('SELECT g.id, g.name, (SELECT COUNT(*) FROM users WHERE group_id = g.id) AS userCount FROM model_groups g WHERE g.id = ?').get(id));
+const GROUP_SELECT = `SELECT g.id, g.name, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute,
+    (SELECT COUNT(*) FROM users WHERE group_id = g.id) AS userCount FROM model_groups g`;
+// limits: null = unlimited. dailyTokens per user and day, poolTokens for the whole group and day (both UTC days), perMinute requests per user.
+const withGroup = (row) => {
+    if (!row) return row;
+    const { dailyTokens, poolTokens, perMinute, ...rest } = row;
+    return withItems({ ...rest, limits: { dailyTokens, poolTokens, perMinute } });
+};
+export const listGroups = () => db().prepare(`${GROUP_SELECT} ORDER BY g.id`).all().map(withGroup);
+export const getGroup = (id) => withGroup(db().prepare(`${GROUP_SELECT} WHERE g.id = ?`).get(id));
 
-export function saveGroup(id, { name, items }) {
+const LIMIT_MAX = 1e12;
+function normalizeLimits(limits) {
+    if (limits === null || typeof limits !== 'object' || Array.isArray(limits)) throw new ProductionError(400, 'limits must be an object: {dailyTokens, poolTokens, perMinute}');
+    const clean = {};
+    for (const name of ['dailyTokens', 'poolTokens', 'perMinute']) {
+        const value = limits[name] ?? null;
+        if (value !== null && !(Number.isInteger(value) && value >= 1 && value <= LIMIT_MAX)) throw new ProductionError(400, `${name}: a whole number from 1, or null for no limit`);
+        clean[name] = value;
+    }
+    return clean;
+}
+
+export function saveGroup(id, { name, items, limits }) {
     const conn = db();
     const cleanName = typeof name === 'string' ? name.trim() : '';
     if (!cleanName || cleanName.length > 64) throw new ProductionError(400, 'Group name: 1-64 characters');
     const cleanItems = items === undefined ? undefined : normalizeItems(items);
+    const cleanLimits = limits === undefined ? undefined : normalizeLimits(limits);
     let groupId = id;
     try {
         conn.transaction(() => {
             if (id === null) groupId = conn.prepare('INSERT INTO model_groups (name) VALUES (?)').run(cleanName).lastInsertRowid;
             else if (!conn.prepare('UPDATE model_groups SET name = ? WHERE id = ?').run(cleanName, id).changes) throw new ProductionError(404, 'No such group', 'NOT_FOUND');
+            if (cleanLimits) conn.prepare('UPDATE model_groups SET daily_tokens = ?, pool_tokens = ?, per_minute = ? WHERE id = ?').run(cleanLimits.dailyTokens, cleanLimits.poolTokens, cleanLimits.perMinute, groupId);
             if (cleanItems) {
                 conn.prepare('DELETE FROM model_group_items WHERE group_id = ?').run(groupId);
                 const insert = conn.prepare('INSERT INTO model_group_items (group_id, provider, model_id) VALUES (?, ?, ?)');
@@ -177,6 +205,20 @@ export function deleteGroup(id) {
 }
 
 export const usersInGroup = (groupId) => db().prepare('SELECT id FROM users WHERE group_id = ?').all(groupId).map((row) => row.id);
+
+// ---- usage and limits ----------------------------------------------------------------------------------------------
+const today = () => new Date().toISOString().slice(0, 10);
+/** The limits of the user's group, or null for admins and users without a group (those are not limited here). */
+export function limitsFor(userId) {
+    if (isAdmin(userId)) return null;
+    const row = db().prepare('SELECT g.id AS groupId, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute FROM users u JOIN model_groups g ON g.id = u.group_id WHERE u.id = ?').get(userId);
+    return row ?? null;
+}
+export function addUsage(userId, tokens) {
+    db().prepare('INSERT INTO usage_daily (user_id, day, tokens, requests) VALUES (?, ?, ?, 1) ON CONFLICT (user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens, requests = requests + 1').run(userId, today(), Math.max(0, Math.round(tokens)));
+}
+export const usageToday = (userId) => db().prepare('SELECT tokens, requests FROM usage_daily WHERE user_id = ? AND day = ?').get(userId, today()) ?? { tokens: 0, requests: 0 };
+export const poolUsageToday = (groupId) => db().prepare('SELECT COALESCE(SUM(d.tokens), 0) AS tokens FROM usage_daily d JOIN users u ON u.id = d.user_id WHERE u.group_id = ? AND d.day = ?').get(groupId, today()).tokens;
 
 // ---- what a user may run -------------------------------------------------------------------------------------------
 /** null = everything (admins). Otherwise the items of the user's group; a user without a group may run nothing. */
