@@ -1,5 +1,15 @@
 <p align="center"><img src="assets/icon.png" width="128" alt=""></p>
 
+<p align="center">
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/stargazers"><img src="https://img.shields.io/github/stars/yet-another-boring-scripts/YABCCF?style=flat&logo=github" alt="Stars"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/releases"><img src="https://img.shields.io/github/v/release/yet-another-boring-scripts/YABCCF?filter=client-v*&label=client" alt="Client release"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/actions/workflows/client-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/yet-another-boring-scripts/YABCCF/client-check.yml?label=client%20check" alt="Client check"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/yet-another-boring-scripts/YABCCF" alt="License: AGPL-3.0"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/commits/main"><img src="https://img.shields.io/github/last-commit/yet-another-boring-scripts/YABCCF" alt="Last commit"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/issues"><img src="https://img.shields.io/github/issues/yet-another-boring-scripts/YABCCF" alt="Issues"></a>
+  <img src="https://img.shields.io/badge/CloudCLI-1.37.11-3a6ea5" alt="CloudCLI 1.37.11">
+</p>
+
 # YABCCF — Yet Another Boring CloudCLI Fork
 
 [English](README.md) · Русский
@@ -13,6 +23,13 @@
 Скачать можно на [странице релиза](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.1.2):
 Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) и Android (`.apk`).
 Сборки не подписаны, что это значит для каждой платформы, написано в описании релиза.
+
+Клиент хранит список серверов (только на устройстве) и при запуске открывает последний. На десктопе есть ещё
+**Сервер → Накатить сервер…**: даёшь IP, пароль SSH или ключ, выбираешь *Personal* или *Production Server*.
+Клиент по SSH запускает на машине [`install-server.sh`](install-server.sh) (Debian, Ubuntu или Fedora; root или sudo без
+пароля): Node 22, CloudCLI, форк, служба systemd, аккаунт админа и, для production, флаг режима. Потом сервер попадает
+в список. Тот же скрипт работает и без клиента: задай `YABCCF_MODE`, `YABCCF_ADMIN_USER`, `YABCCF_ADMIN_PASS` (от 8
+символов) и передай его в `sh -s` через `ssh`. Накат использует системный `ssh`, поэтому на Android его нет.
 
 ## Claude Code дешевле
 
@@ -177,6 +194,15 @@ node tools/agent-plugins-e2e.mjs             # тот же хост на реа�
 ```sh
 mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yabtsp-main/plugins
 ```
+
+## История звёзд
+
+<a href="https://star-history.com/#yet-another-boring-scripts/YABCCF&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date" alt="Star History Chart">
+  </picture>
+</a>
 
 ## Лицензия
 

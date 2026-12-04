@@ -5,64 +5,297 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>YABCCF</title>
   <style>
-    :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #f6f6f5; color: #1d1d1b; }
-    @media (prefers-color-scheme: dark) { body { background: #1b1b19; color: #ededeb; } }
-    main { width: min(420px, 90vw); padding: 24px; }
-    h1 { font-size: 1.25rem; margin: 0 0 16px; font-weight: 600; }
-    label { display: block; font-size: 0.9rem; margin-bottom: 6px; }
-    input { width: 100%; box-sizing: border-box; padding: 10px 12px; font: inherit; border: 1px solid #8a8a85; border-radius: 6px; background: transparent; color: inherit; }
-    button { margin-top: 12px; width: 100%; padding: 10px 12px; font: inherit; border: 0; border-radius: 6px; background: #3a6ea5; color: #fff; cursor: pointer; }
-    button:disabled { opacity: 0.6; cursor: default; }
-    p { min-height: 1.2em; margin: 12px 0 0; font-size: 0.9rem; }
-    .error { color: #b3261e; }
-    .hint { color: #6b6b66; }
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; --bg: #f6f6f5; --card: #fff; --line: #d6d6d1; --text: #1d1d1b; --muted: #6b6b66; --accent: #3a6ea5; --bad: #b3261e; --ok: #1e7a3c; }
+    @media (prefers-color-scheme: dark) { :root { --bg: #1b1b19; --card: #262624; --line: #3d3d39; --text: #ededeb; --muted: #9a9a94; --accent: #6aa3de; --bad: #f2877f; --ok: #6fcf8c; } }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); }
+    header { display: flex; align-items: center; gap: 16px; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+    header h1 { font-size: 1.1rem; margin: 0; font-weight: 700; letter-spacing: 0.02em; }
+    nav { display: flex; gap: 4px; margin-left: auto; }
+    nav button { margin: 0; width: auto; padding: 7px 14px; background: transparent; color: var(--muted); border: 1px solid transparent; }
+    nav button[aria-current="page"] { color: var(--text); border-color: var(--line); background: var(--card); }
+    main { width: min(640px, 100%); margin: 0 auto; padding: 24px 20px 48px; }
+    h2 { font-size: 1rem; margin: 0 0 14px; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px; margin-bottom: 12px; }
+    label { display: block; font-size: 0.85rem; margin: 12px 0 5px; color: var(--muted); }
+    input, textarea, select { width: 100%; padding: 9px 11px; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+    textarea { font-family: ui-monospace, monospace; font-size: 0.8rem; min-height: 96px; resize: vertical; }
+    button { margin-top: 14px; padding: 10px 14px; font: inherit; border: 0; border-radius: 6px; background: var(--accent); color: #fff; cursor: pointer; width: 100%; }
+    button.plain { background: transparent; color: var(--text); border: 1px solid var(--line); width: auto; margin-top: 0; padding: 7px 12px; }
+    button.danger { color: var(--bad); }
+    button:disabled { opacity: 0.55; cursor: default; }
+    .row { display: grid; grid-template-columns: 1fr 96px; gap: 10px; }
+    .two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+    .server { display: flex; align-items: center; gap: 10px; }
+    .server .name { flex: 1; min-width: 0; }
+    .server .name b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .server .name span, .hint { color: var(--muted); font-size: 0.85rem; }
+    .server button { margin: 0; width: auto; padding: 7px 14px; }
+    .modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 4px; }
+    .modes label { margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; cursor: pointer; color: var(--text); font-size: 0.9rem; }
+    .modes label:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+    .modes input { width: auto; margin-right: 6px; }
+    .modes small { display: block; margin-top: 4px; color: var(--muted); font-size: 0.78rem; }
+    .tabs { display: flex; gap: 6px; margin-top: 4px; }
+    .tabs button { margin: 0; flex: 1; background: transparent; color: var(--muted); border: 1px solid var(--line); }
+    .tabs button[aria-pressed="true"] { color: var(--text); border-color: var(--accent); }
+    pre { margin: 12px 0 0; padding: 10px; max-height: 260px; overflow: auto; font-size: 0.78rem; background: #0e0e0d; color: #d8d8d2; border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+    .error { color: var(--bad); white-space: pre-wrap; }
+    .ok { color: var(--ok); }
+    p { margin: 10px 0 0; font-size: 0.9rem; }
+    [hidden] { display: none !important; }
   </style>
 </head>
 <body>
-  <main>
+  <header>
     <h1>YABCCF</h1>
-    <form id="connect">
-      <label for="url">Адрес сервера</label>
-      <input id="url" name="url" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://your-server.example" required>
-      <button id="go" type="submit">Подключиться</button>
-    </form>
-    <p id="status" class="hint" role="status"></p>
-    <p id="error" class="error" role="alert"></p>
-  </main>
-  <script>
-    const KEY = 'yabccf.serverUrl';
-    const invoke = window.__TAURI__.core.invoke;
-    const form = document.getElementById('connect');
-    const input = document.getElementById('url');
-    const go = document.getElementById('go');
-    const status = document.getElementById('status');
-    const error = document.getElementById('error');
+    <nav>
+      <button class="plain" data-view="servers">Серверы</button>
+      <button class="plain" data-view="install" id="nav-install">Накатить сервер</button>
+      <button class="plain" data-view="about">О программе</button>
+    </nav>
+  </header>
 
-    async function connect(url) {
-      error.textContent = '';
-      go.disabled = true;
-      status.textContent = 'Открываю ' + url + '…';
+  <main>
+    <section id="view-servers" hidden>
+      <h2>Серверы</h2>
+      <div id="list"></div>
+      <form id="add" class="card">
+        <label for="add-url" style="margin-top:0">Добавить сервер</label>
+        <input id="add-url" type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="https://server.example или 203.0.113.5:3001" required>
+        <label for="add-name">Название (необязательно)</label>
+        <input id="add-name" type="text" placeholder="Мой сервер">
+        <button type="submit">Добавить и открыть</button>
+      </form>
+      <p id="servers-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="view-install" hidden>
+      <h2>Накатить сервер</h2>
+      <p class="hint" style="margin-top:0">Подключимся к чистому серверу по SSH, поставим YABCCF, заведём админа и добавим сервер в список. Нужен Debian, Ubuntu или Fedora и root (или sudo без пароля).</p>
+      <form id="install" class="card" autocomplete="off">
+        <div class="row">
+          <div><label for="i-host" style="margin-top:0">Адрес (IP или хост)</label><input id="i-host" required placeholder="203.0.113.5" autocapitalize="off" spellcheck="false"></div>
+          <div><label for="i-port" style="margin-top:0">SSH порт</label><input id="i-port" type="number" min="1" max="65535" value="22" required></div>
+        </div>
+        <label for="i-user">Пользователь SSH</label>
+        <input id="i-user" value="root" required autocapitalize="off" spellcheck="false">
+
+        <label>Как входим</label>
+        <div class="tabs">
+          <button type="button" class="plain" data-auth="password" aria-pressed="true">Пароль</button>
+          <button type="button" class="plain" data-auth="key" aria-pressed="false">SSH ключ</button>
+        </div>
+        <div id="auth-password"><label for="i-password">Пароль SSH</label><input id="i-password" type="password" autocomplete="off"></div>
+        <div id="auth-key" hidden>
+          <label for="i-key">Приватный ключ (вставь текст) или путь к файлу</label>
+          <textarea id="i-key" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;…&#10;или ~/.ssh/id_ed25519"></textarea>
+          <p class="hint">Ключ с парольной фразой не подойдёт: добавь его в ssh-agent или сними фразу.</p>
+        </div>
+
+        <label>Что накатить</label>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="personal" checked>Personal<small>Один пользователь, как обычный YABCCF для себя.</small></label>
+          <label><input type="radio" name="mode" value="production">Production Server<small>Админка, пользователи, группы моделей, у каждого свои чаты.</small></label>
+        </div>
+
+        <div class="two">
+          <div><label for="i-admin">Имя админа</label><input id="i-admin" value="admin" required autocapitalize="off" spellcheck="false"></div>
+          <div><label for="i-admin-pass">Пароль админа (от 8)</label><input id="i-admin-pass" type="password" minlength="8" required autocomplete="new-password"></div>
+        </div>
+        <button id="install-go" type="submit">Накатить</button>
+      </form>
+      <p id="install-state" role="status"></p>
+      <pre id="log" hidden></pre>
+      <div id="install-done" class="card" hidden>
+        <b class="ok">Готово.</b> <span id="done-text"></span>
+        <button id="done-open" type="button">Открыть сервер</button>
+      </div>
+    </section>
+
+    <section id="view-about" hidden>
+      <h2>О программе</h2>
+      <div class="card">
+        <b>YABCCF клиент</b> <span id="version" class="hint"></span>
+        <p class="hint">Оболочка для YABCCF: список серверов, накат нового сервера по SSH и открытие выбранного. Список серверов хранится только на этом устройстве.</p>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+    const $ = (id) => document.getElementById(id);
+    const KEY = 'yabccf.servers';
+    const LEGACY_KEY = 'yabccf.serverUrl';
+
+    // --- servers: [{ url, name }] in localStorage ---
+    function loadServers() {
+      let list = [];
+      try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch { list = []; }
+      list = Array.isArray(list) ? list.filter((s) => s && typeof s.url === 'string') : [];
+      // The first client kept a single address under its own key: move it into the list.
+      const legacy = localStorage.getItem(LEGACY_KEY);
+      if (legacy) {
+        if (!list.some((s) => s.url === legacy)) list.push({ url: legacy, name: '' });
+        localStorage.setItem(KEY, JSON.stringify(list));
+        localStorage.removeItem(LEGACY_KEY);
+      }
+      return list;
+    }
+    let servers = loadServers();
+    const saveServers = () => localStorage.setItem(KEY, JSON.stringify(servers));
+
+    // "203.0.113.5:3001" -> "http://203.0.113.5:3001"; a name without a scheme gets https.
+    function normalizeUrl(raw) {
+      let value = raw.trim().replace(/\/+$/, '');
+      if (!value) throw new Error('Введи адрес сервера');
+      if (!/^https?:\/\//i.test(value)) value = (/^(\d{1,3}\.){3}\d{1,3}(:\d+)?$/.test(value) || /^localhost(:\d+)?$/.test(value) ? 'http://' : 'https://') + value;
+      let url;
+      try { url = new URL(value); } catch { throw new Error('Неверный адрес: ' + raw); }
+      // The URL parser lets odd hosts through (a space becomes %20), so the host is checked on its own.
+      if (!/^([a-z0-9]([a-z0-9.-]*[a-z0-9])?|\[[0-9a-f:.]+\])$/i.test(url.hostname)) throw new Error('Неверный адрес: ' + raw);
+      return url.origin;
+    }
+
+    function addServer(url, name) {
+      const existing = servers.find((s) => s.url === url);
+      if (existing) { if (name) existing.name = name; } else servers.push({ url, name: name || '' });
+      saveServers();
+      renderServers();
+    }
+
+    async function openServer(url) {
+      $('servers-error').textContent = '';
       try {
-        localStorage.setItem(KEY, url);
+        localStorage.setItem('yabccf.last', url);
         await invoke('open_server', { url });
       } catch (e) {
-        go.disabled = false;
-        status.textContent = '';
-        error.textContent = String(e);
+        $('servers-error').textContent = String(e);
+        show('servers');
       }
     }
 
-    form.addEventListener('submit', (event) => {
+    function renderServers() {
+      const list = $('list');
+      list.replaceChildren();
+      if (!servers.length) {
+        const empty = document.createElement('p');
+        empty.className = 'hint';
+        empty.textContent = 'Пока ни одного сервера. Добавь адрес ниже или накати новый.';
+        list.append(empty);
+      }
+      servers.forEach((server, index) => {
+        const card = document.createElement('div');
+        card.className = 'card server';
+        const text = document.createElement('div');
+        text.className = 'name';
+        const title = document.createElement('b');
+        title.textContent = server.name || server.url;
+        const sub = document.createElement('span');
+        sub.textContent = server.name ? server.url : '';
+        text.append(title, sub);
+        const open = document.createElement('button');
+        open.textContent = 'Открыть';
+        open.onclick = () => openServer(server.url);
+        const remove = document.createElement('button');
+        remove.className = 'plain danger';
+        remove.textContent = '✕';
+        remove.title = 'Убрать из списка';
+        remove.onclick = () => { servers.splice(index, 1); saveServers(); renderServers(); };
+        card.append(text, open, remove);
+        list.append(card);
+      });
+    }
+
+    $('add').addEventListener('submit', (event) => {
       event.preventDefault();
-      connect(input.value.trim());
+      try {
+        const url = normalizeUrl($('add-url').value);
+        addServer(url, $('add-name').value.trim());
+        $('add-url').value = '';
+        $('add-name').value = '';
+        openServer(url);
+      } catch (e) { $('servers-error').textContent = e.message; }
     });
 
-    const saved = localStorage.getItem(KEY);
-    if (saved) {
-      input.value = saved;
-      connect(saved);
+    // --- views ---
+    const VIEWS = ['servers', 'install', 'about'];
+    function show(view) {
+      if (!VIEWS.includes(view)) view = 'servers';
+      for (const name of VIEWS) $('view-' + name).hidden = name !== view;
+      document.querySelectorAll('nav button').forEach((b) => (b.dataset.view === view ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')));
+      if (location.hash !== '#' + view) history.replaceState(null, '', '#' + view);
     }
+    document.querySelectorAll('nav button').forEach((b) => b.addEventListener('click', () => show(b.dataset.view)));
+    window.addEventListener('hashchange', () => show(location.hash.slice(1)));
+
+    // --- install wizard ---
+    let authMode = 'password';
+    document.querySelectorAll('[data-auth]').forEach((b) => b.addEventListener('click', () => {
+      authMode = b.dataset.auth;
+      document.querySelectorAll('[data-auth]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $('auth-password').hidden = authMode !== 'password';
+      $('auth-key').hidden = authMode !== 'key';
+    }));
+
+    let lastInstall = null;
+    const logBox = $('log');
+    const addLog = (line) => { logBox.hidden = false; logBox.textContent += line + '\n'; logBox.scrollTop = logBox.scrollHeight; };
+
+    $('install').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const state = $('install-state');
+      const secret = authMode === 'password' ? $('i-password').value : $('i-key').value.trim();
+      if (!secret) { state.className = 'error'; state.textContent = authMode === 'password' ? 'Введи пароль SSH' : 'Вставь ключ или путь к нему'; return; }
+      const host = $('i-host').value.trim();
+      const req = {
+        host,
+        port: Number($('i-port').value),
+        user: $('i-user').value.trim(),
+        password: authMode === 'password' ? secret : null,
+        key: authMode === 'key' ? secret : null,
+        mode: document.querySelector('input[name="mode"]:checked').value,
+        adminUser: $('i-admin').value.trim(),
+        adminPassword: $('i-admin-pass').value,
+      };
+      logBox.textContent = '';
+      logBox.hidden = true;
+      $('install-done').hidden = true;
+      state.className = 'hint';
+      state.textContent = 'Накатываю… это занимает несколько минут, окно не закрывай.';
+      $('install-go').disabled = true;
+      try {
+        const result = JSON.parse(await invoke('install_server', { req }));
+        const url = 'http://' + (host.includes(':') ? '[' + host + ']' : host) + ':' + result.port;
+        lastInstall = { url, name: host };
+        addServer(url, host);
+        state.textContent = '';
+        $('done-text').textContent = (result.mode === 'production' ? 'Production Server' : 'Personal') + ' на ' + url + '. ' +
+          (result.created ? 'Админ «' + result.admin + '» создан.' : 'На сервере уже был аккаунт: он сохранён, новый не создавался.');
+        $('install-done').hidden = false;
+      } catch (e) {
+        state.className = 'error';
+        state.textContent = 'Не получилось:\n' + String(e);
+      } finally {
+        $('install-go').disabled = false;
+        $('i-password').value = '';
+        $('i-admin-pass').value = '';
+      }
+    });
+    $('done-open').addEventListener('click', () => lastInstall && openServer(lastInstall.url));
+
+    // --- start ---
+    renderServers();
+    const events = window.__TAURI__.event;
+    if (events) events.listen('install-log', (e) => addLog(String(e.payload)));
+    invoke('ssh_available').then((ok) => { if (!ok) { $('nav-install').hidden = true; if (location.hash === '#install') show('servers'); } }, () => {});
+    invoke('app_version').then((v) => { $('version').textContent = 'v' + v; }, () => {});
+
+    // A plain start goes straight to the last server; the menu opens this page with a #section instead.
+    const wanted = location.hash.slice(1);
+    const last = localStorage.getItem('yabccf.last');
+    show(wanted);
+    if (!wanted && servers.some((s) => s.url === last)) openServer(last);
   </script>
 </body>
 </html>

@@ -1,5 +1,15 @@
 <p align="center"><img src="assets/icon.png" width="128" alt=""></p>
 
+<p align="center">
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/stargazers"><img src="https://img.shields.io/github/stars/yet-another-boring-scripts/YABCCF?style=flat&logo=github" alt="Stars"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/releases"><img src="https://img.shields.io/github/v/release/yet-another-boring-scripts/YABCCF?filter=client-v*&label=client" alt="Client release"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/actions/workflows/client-check.yml"><img src="https://img.shields.io/github/actions/workflow/status/yet-another-boring-scripts/YABCCF/client-check.yml?label=client%20check" alt="Client check"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/yet-another-boring-scripts/YABCCF" alt="License: AGPL-3.0"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/commits/main"><img src="https://img.shields.io/github/last-commit/yet-another-boring-scripts/YABCCF" alt="Last commit"></a>
+  <a href="https://github.com/yet-another-boring-scripts/YABCCF/issues"><img src="https://img.shields.io/github/issues/yet-another-boring-scripts/YABCCF" alt="Issues"></a>
+  <img src="https://img.shields.io/badge/CloudCLI-1.37.11-3a6ea5" alt="CloudCLI 1.37.11">
+</p>
+
 # YABCCF — Yet Another Boring CloudCLI Fork
 
 English · [Русский](README.ru.md)
@@ -13,6 +23,14 @@ npm package rather than as a rebuilt source tree.
 Download the client from the [release page](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.1.2):
 Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) and Android (`.apk`).
 The builds are not signed; the release notes say what that means on each platform.
+
+The client keeps a list of servers (stored only on the device) and opens the last one on start. On desktop it also
+has **Server → Install server…**: give it an IP, an SSH password or key, and pick *Personal* or *Production Server*.
+It runs [`install-server.sh`](install-server.sh) on the machine over SSH (Debian, Ubuntu or Fedora; root or passwordless
+sudo): Node 22, CloudCLI, the fork, a systemd service, the admin account and, for production, the mode flag. Then the
+server is added to the list. The same script works without the client: set `YABCCF_MODE`, `YABCCF_ADMIN_USER`,
+`YABCCF_ADMIN_PASS` (8+ characters) and pipe it into `sh -s` over `ssh`. Install needs the system `ssh`, so it is not
+offered on Android.
 
 ## Cheaper Claude Code
 
@@ -175,6 +193,15 @@ Install the yabtsp pack on the server (`install.sh` already does this when the f
 ```sh
 mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yabtsp-main/plugins
 ```
+
+## Star history
+
+<a href="https://star-history.com/#yet-another-boring-scripts/YABCCF&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date" alt="Star History Chart">
+  </picture>
+</a>
 
 ## License
 
