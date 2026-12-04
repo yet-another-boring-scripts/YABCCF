@@ -19,6 +19,7 @@ await cp(path.join(APP, 'dist-server', 'server'), path.join(root, 'server'), { r
 await cp(path.join(overlay, 'database'), path.join(root, 'server', 'modules', 'database'), { recursive: true });
 await mkdir(path.join(root, 'server', 'modules', 'yabccf-api'), { recursive: true });
 await copyFile(path.join(overlay, 'yabccf-api', 'yabccf-api.routes.js'), path.join(root, 'server', 'modules', 'yabccf-api', 'yabccf-api.routes.js'));
+await copyFile(path.join(overlay, 'providers', 'services', 'key-list.js'), path.join(root, 'server', 'modules', 'providers', 'services', 'key-list.js'));
 await cp(path.join(overlay, 'production'), path.join(root, 'server', 'modules', 'production'), { recursive: true });
 await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
 
@@ -59,6 +60,8 @@ db.providerModelsDb.createCustomProviderModel('claude', { id: 'claude-renamed', 
 db.providerModelsDb.createCustomProviderModel('claude', { id: 'claude-no-key', model: 'No key', config: { baseUrl: upstreamBase } });
 db.providerModelsDb.createCustomProviderModel('claude', { id: 'rate-limited', model: 'Limited', config: { baseUrl: upstreamBase, apiKey: 'UPSTREAM-SECRET', authType: 'api_key' } });
 db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-mine', model: 'GPT mine', config: { baseUrl: `${upstreamBase}/v1`, apiKey: 'OPENAI-SECRET' } });
+db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-sol#2', model: 'gpt-sol', config: { baseUrl: `${upstreamBase}/v1`, apiKey: 'SOL-KEY-2', upstreamId: 'gpt-sol-real' } });
+db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-sol#3', model: 'gpt-sol', config: { baseUrl: `${upstreamBase}/v1`, apiKey: 'SOL-KEY-3', upstreamId: 'gpt-sol-real' } });
 
 const app = express();
 app.use('/v1', router);
@@ -93,7 +96,7 @@ test('requests need a ck_ key from Settings, in x-api-key or as a Bearer token',
 
 test('the model list holds only custom models with an endpoint and a key', async () => {
     const ids = (await (await call('/v1/models', { apiKey: key })).json()).data.map((model) => model.id).sort();
-    assert.deepEqual(ids, ['claude-mine', 'claude-renamed', 'gpt-mine', 'rate-limited']);
+    assert.deepEqual(ids, ['claude-mine', 'claude-renamed', 'gpt-mine', 'gpt-sol', 'rate-limited']);
 });
 
 test('a Claude request goes to its endpoint with the stored key, never the client key', async () => {
@@ -132,6 +135,15 @@ test('an OpenAI-compatible model answers /v1/chat/completions with its own Beare
     const [sent] = seen;
     assert.equal(sent.url, '/v1/chat/completions');
     assert.equal(sent.headers.authorization, 'Bearer OPENAI-SECRET');
+});
+
+test('a "#N" model is listed and used without the suffix; the exact id still works', async () => {
+    seen.length = 0;
+    const byName = await call('/v1/chat/completions', { apiKey: key, body: { model: 'gpt-sol', messages: [] } });
+    const byId = await call('/v1/chat/completions', { apiKey: key, body: { model: 'gpt-sol#3', messages: [] } });
+    assert.deepEqual([byName.status, byId.status], [200, 200]);
+    assert.deepEqual(seen.map((request) => [request.body.model, request.headers.authorization]), [['gpt-sol-real', 'Bearer SOL-KEY-2'], ['gpt-sol-real', 'Bearer SOL-KEY-3']]);
+    assert.equal((await call('/v1/chat/completions', { apiKey: key, body: { model: 'gpt-sol#9', messages: [] } })).status, 404);
 });
 
 test('a model is reachable only on the protocol of its provider, and only with a key set', async () => {

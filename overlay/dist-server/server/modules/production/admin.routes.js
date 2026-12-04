@@ -6,8 +6,8 @@ import express from 'express';
 import { authenticateToken } from '../auth/auth.middleware.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import {
-    MIN_PASSWORD, ProductionError, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, listGroups, listKeys, listUsers,
-    saveGroup, setPasswordHash, setProductionMode, updateUser, usersInGroup,
+    MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listGroups, listKeys, listUsers,
+    poolUsageToday, saveGroup, setPasswordHash, setProductionMode, updateUser, usageToday, usersInGroup,
 } from './production.db.js';
 
 const bcrypt = createRequire(import.meta.url)('bcrypt');
@@ -35,7 +35,7 @@ export function createAdminRouter({ instances }) {
     const resync = (userIds) => {
         for (const userId of userIds) instances.sync(userId).catch((error) => console.error('[admin] instance sync failed for user', userId, error.message));
     };
-    const withInstance = (user) => ({ ...user, instance: user.role === 'admin' ? 'main' : (instances.isRunning(user.id) ? 'running' : 'stopped') });
+    const withInstance = (user) => ({ ...user, instance: user.role === 'admin' ? 'main' : user.role === 'api' ? 'none' : (instances.isRunning(user.id) ? 'running' : 'stopped') });
 
     router.use(authenticateToken);
     router.use((req, res, next) => (isAdmin(req.user.id) ? next() : res.status(403).json({ error: 'Admin only', code: 'ADMIN_ONLY' })));
@@ -56,6 +56,8 @@ export function createAdminRouter({ instances }) {
 
     router.get('/users', wrap((req, res) => res.json({ users: listUsers().map(withInstance) })));
 
+    router.get('/users/:id', wrap((req, res) => res.json({ user: withInstance(userOr404(req)) })));
+
     router.post('/users', wrap(async (req, res) => {
         const { username, password, role, groupId } = req.body ?? {};
         must(typeof password === 'string' && password.length >= MIN_PASSWORD && password.length <= 200, 400, `Password: at least ${MIN_PASSWORD} characters`);
@@ -65,9 +67,9 @@ export function createAdminRouter({ instances }) {
 
     router.patch('/users/:id', wrap((req, res) => {
         const before = userOr404(req);
-        const { role, groupId, active } = req.body ?? {};
-        const user = updateUser(before.id, { role, groupId, active });
-        if (!user.active || user.role === 'admin') instances.stop(user.id);
+        const { role, groupId, active, extraConcurrent } = req.body ?? {};
+        const user = updateUser(before.id, { role, groupId, active, extraConcurrent });
+        if (!user.active || user.role !== 'user') instances.stop(user.id);
         else if (user.groupId !== before.groupId) resync([user.id]);
         res.json({ user: withInstance(user) });
     }));
@@ -110,15 +112,30 @@ export function createAdminRouter({ instances }) {
         res.json({ ok: true });
     }));
 
+    // What the user has used today (UTC day) against the limits of their group.
+    router.get('/users/:id/usage', wrap((req, res) => {
+        const user = userOr404(req);
+        const limits = limitsFor(user.id);
+        res.json({ day: new Date().toISOString().slice(0, 10), ...usageToday(user.id), limits: limits && { dailyTokens: limits.dailyTokens, poolTokens: limits.poolTokens, perMinute: limits.perMinute, concurrent: limits.concurrent, useBalance: limits.useBalance },
+            extraConcurrent: user.extraConcurrent, balance: balanceOf(user.id), poolTokens: limits ? poolUsageToday(limits.groupId) : null });
+    }));
+
+    // The token balance that groups with useBalance spend: {add: n} adds (negative takes away), {set: n} replaces.
+    router.post('/users/:id/balance', wrap((req, res) => {
+        const user = userOr404(req);
+        const { add, set } = req.body ?? {};
+        res.json({ balance: changeBalance(user.id, { add, set }) });
+    }));
+
     router.get('/groups', wrap((req, res) => res.json({ groups: listGroups() })));
 
-    router.post('/groups', wrap((req, res) => res.status(201).json({ group: saveGroup(null, { name: req.body?.name, items: req.body?.items ?? [] }) })));
+    router.post('/groups', wrap((req, res) => res.status(201).json({ group: saveGroup(null, { name: req.body?.name, items: req.body?.items ?? [], limits: req.body?.limits }) })));
 
     router.patch('/groups/:id', wrap((req, res) => {
         const groupId = id(req.params.id);
         const before = Number.isInteger(groupId) ? getGroup(groupId) : undefined;
         must(before, 404, 'No such group', 'NOT_FOUND');
-        const group = saveGroup(groupId, { name: req.body?.name ?? before.name, items: req.body?.items });
+        const group = saveGroup(groupId, { name: req.body?.name ?? before.name, items: req.body?.items, limits: req.body?.limits });
         resync(usersInGroup(groupId));
         res.json({ group });
     }));

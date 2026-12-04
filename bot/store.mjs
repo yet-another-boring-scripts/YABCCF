@@ -1,0 +1,51 @@
+// The bot's own memory: who is on which tier, applications, payments. One SQLite file (node:sqlite, built into Node 22+).
+// API keys and passwords are not stored here: keys live on the YABCCF server, the bot only knows account ids.
+import { DatabaseSync } from 'node:sqlite';
+
+export function openStore(file) {
+    const db = new DatabaseSync(file);
+    db.exec(`
+PRAGMA journal_mode = WAL;
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS people (
+    tg_id INTEGER PRIMARY KEY,
+    username TEXT,
+    name TEXT,
+    account_id INTEGER,                      -- the tg<id> account on the YABCCF server
+    base_tier INTEGER NOT NULL DEFAULT 0,    -- the highest tier earned (0 = no account yet); paid time comes on top
+    first_seen INTEGER NOT NULL,
+    last_checkin TEXT,                       -- UTC day of the last check-in
+    weekly_next INTEGER,                     -- tier 4: when the next weekly refill is due
+    paid_until INTEGER,
+    pending_add INTEGER NOT NULL DEFAULT 0,  -- tokens decided but not yet credited on the server (retried until they are)
+    pending_set INTEGER,                     -- a balance to set (weekly refill), same idea
+    synced_group INTEGER,                    -- what the server was last told
+    synced_slots INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS applications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, tier INTEGER NOT NULL, answers TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', created INTEGER NOT NULL, decided INTEGER
+);
+CREATE TABLE IF NOT EXISTS sessions (tg_id INTEGER PRIMARY KEY, tier INTEGER NOT NULL, step INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS payments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, product TEXT NOT NULL, provider TEXT NOT NULL, amount TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending', external TEXT, created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS slots (id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, until INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
+`);
+    // Columns added after the first release: databases made by an older bot get them here.
+    const have = db.prepare('PRAGMA table_info(people)').all().map((column) => column.name);
+    if (!have.includes('banned')) db.exec('ALTER TABLE people ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
+    const one = (sql) => { const statement = db.prepare(sql); return (...args) => statement.get(...args); };
+    const all = (sql) => { const statement = db.prepare(sql); return (...args) => statement.all(...args); };
+    const run = (sql) => { const statement = db.prepare(sql); return (...args) => statement.run(...args); };
+    return {
+        db,
+        close: () => db.close(),
+        kv: { get: (key) => one('SELECT value FROM kv WHERE key = ?')(key)?.value ?? null, set: (key, value) => run('INSERT INTO kv (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value')(key, String(value)) },
+        one: (sql, ...args) => one(sql)(...args),
+        all: (sql, ...args) => all(sql)(...args),
+        run: (sql, ...args) => run(sql)(...args),
+    };
+}
