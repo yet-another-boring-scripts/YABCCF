@@ -550,3 +550,65 @@ test('the real server: /admin and /chat, first account becomes admin, a created 
         server.kill('SIGKILL');
     }
 });
+
+// ---- free keys bot (bot/free-keys-bot.mjs) against the real admin API, login and /v1 ---------------------------------------
+test('the free-keys bot: one api account and key per Telegram user, rotation, usage, closed sign-ups, blocked accounts', async () => {
+    const { createBot, configFromEnv } = await import(pathToFileURL(path.join(here, '..', 'bot', 'free-keys-bot.mjs')).href);
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'sol-test#2', model: 'sol-test', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-SOL', upstreamId: 'sol-test' } });
+    const config = {
+        ...configFromEnv({ TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/', FREE_MODEL_ID: 'sol-test#2', FREE_GROUP: 'Bot free', FREE_DAILY_TOKENS: '150', FREE_POOL_TOKENS: '1000', FREE_PER_MINUTE: '30', MAX_USERS: '2' }),
+        cooldownMs: 0,
+    };
+    const sent = [];
+    const quiet = { info() {}, warn() {}, error() {} };
+    const bot = createBot(config, { send: async (chat, text, extra) => { sent.push({ chat, text, extra }); }, log: quiet });
+    const say = async (from, text, type = 'private') => { sent.length = 0; await bot.handle({ update_id: 1, message: { text, from: { id: from }, chat: { id: from, type } } }); return sent[0]; };
+    const v1 = (key, content, model = 'sol-test') => call('POST', '/v1/chat/completions', { headers: { authorization: `Bearer ${key}` }, body: { model, messages: [{ role: 'user', content }] } });
+
+    const group = await bot.prepare();
+    assert.deepEqual(group.limits, { dailyTokens: 150, poolTokens: 1000, perMinute: 30 });
+    assert.deepEqual(group.items, [{ provider: 'codex', modelId: 'sol-test#2' }]);
+
+    const help = await say(111, '/start');
+    assert.match(help.text, /https:\/\/api\.example\.test\/v1\b/);
+    assert.match(help.text, /sol-test/);
+    assert.doesNotMatch(help.text, /#2/); // the public name has no suffix
+
+    const first = await say(111, '/key');
+    assert.equal(first.extra.parse_mode, 'HTML');
+    const key = /<code>(ck_[0-9a-f]{64})<\/code>/.exec(first.text)[1];
+    const account = (await admin('GET', '/users')).json.users.find((user) => user.username === 'tg111');
+    assert.deepEqual([account.role, account.groupName, account.instance], ['api', 'Bot free', 'none']);
+    assert.equal((await v1(key, 'tokens:100')).status, 200);
+    assert.equal((await v1(key, 'tokens:10', 'sol-test#2')).status, 200); // the exact id works too
+
+    const again = await say(111, '/key');
+    assert.doesNotMatch(again.text, /ck_[0-9a-f]{64}/);
+    assert.match(again.text, /уже выдан/);
+
+    const rotated = await say(111, '/newkey');
+    const key2 = /<code>(ck_[0-9a-f]{64})<\/code>/.exec(rotated.text)[1];
+    assert.notEqual(key2, key);
+    assert.equal((await v1(key, 'hi')).status, 401); // the old key is gone
+    assert.equal((await v1(key2, 'tokens:50')).status, 200);
+
+    const me = await say(111, '/me');
+    assert.match(me.text, /использовано 160 токенов/); // 100 + 10 + 50
+    assert.match(me.text, /осталось 0/);
+    assert.equal((await v1(key2, 'hi')).status, 429);
+    assert.match((await v1(key2, 'hi')).json.error.message, /Daily token limit/);
+
+    assert.equal((await call('GET', '/api/whoami', { headers: { 'x-api-key': key2 } })).status, 403); // a free key never opens a workspace
+
+    await say(222, '/key');
+    assert.match((await say(333, '/key')).text, /закончились/); // MAX_USERS 2
+    assert.equal((await admin('GET', '/users')).json.users.some((user) => user.username === 'tg333'), false);
+
+    const blocked = (await admin('GET', '/users')).json.users.find((user) => user.username === 'tg222');
+    await admin('PATCH', `/users/${blocked.id}`, { active: false });
+    assert.match((await say(222, '/newkey')).text, /отключён/);
+
+    assert.equal(await say(444, '/key', 'group'), undefined); // groups are ignored
+    assert.equal(await say(111, 'hello'), undefined); // so is plain text
+    assert.equal((await say(555, '/me')).text, 'Ключа ещё нет. Набери /key.');
+});

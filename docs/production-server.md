@@ -33,13 +33,35 @@ exact id always works too, and an exact match the key may use wins. Group items 
 `/api/admin` is the API of the panel: everything the panel does can be done with it, including creating `ck_` keys
 for `/v1` (`POST /api/admin/users/:id/api-keys`).
 
+## Limits of a group
+
+A group can carry three limits (empty = unlimited), set in the panel or with `limits` on `POST`/`PATCH /api/admin/groups`:
+
+| Limit | Counts | Resets |
+| --- | --- | --- |
+| `dailyTokens` | tokens (input + output) per user | 00:00 UTC |
+| `poolTokens` | tokens of the whole group | 00:00 UTC |
+| `perMinute` | requests per user (in memory) | sliding minute |
+
+Over a limit `/v1` answers 429 `rate_limit_error` with `retry-after`. Tokens are counted when an answer ends, from the
+`usage` of the upstream reply (JSON or stream; estimated as bytes/4 when the upstream sends none), so one request can
+overshoot a cap and parallel requests overshoot more (shortcut: no reservation). Admins are never limited or counted.
+`GET /api/admin/users/:id/usage` returns today's tokens and requests of a user, the group limits and the pool total.
+
+## Free keys bot
+
+[`bot/free-keys-bot.mjs`](../bot/README.md) is a Telegram bot that gives every person one `api` account and one key for a
+model group, with the limits above. It talks only to `/api/admin` and `/v1`.
+
 ## Rules
 
 - Mode off: `/api/admin/*` answers 404 except `GET /api/admin/status` and the switch `PUT /api/admin/mode`
   (allowed for any admin; the only user counts as admin). Nothing else changes. Users with the `user` role cannot sign in,
   use `/api`, `/v1` keys or WebSockets while the mode is off.
-- Mode on: `users.role` is `admin` or `user`. A user without a group has no models (least privilege).
+- Mode on: `users.role` is `admin`, `user` or `api`. A user without a group has no models (least privilege).
   The last active admin cannot be removed, demoted or deactivated.
+- The `api` role is for key holders only: no workspace, no instance process, `/api` answers 403 `API_ONLY` and WebSockets
+  are refused. Such an account costs no RAM, so it is the role for handing keys to many people.
 - A `ck_` key belongs to a user. `/v1` checks the model against the group of the key's owner.
 - Passwords are hashed with the same bcrypt code as the login. A reset forces nothing else; old tokens stay valid
   until they expire (shortcut: no token revocation list yet).
