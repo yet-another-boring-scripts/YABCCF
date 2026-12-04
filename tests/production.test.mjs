@@ -185,6 +185,7 @@ const upstream = http.createServer((req, res) => {
         try { body = JSON.parse(raw); } catch { /* no body */ }
         upstreamSeen.push(body);
         upstreamHeaders.push(req.headers);
+        if ((req.headers.authorization || '').includes('DEAD')) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"error":"upstream account xyz is out of quota"}'); }
         const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? body.input ?? '')?.[1] ?? 0);
         const delay = Number(/^slow:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0); // "slow:300" answers after 300 ms
         if (req.url.endsWith('/responses')) {
@@ -977,4 +978,31 @@ test('the client\'s identity headers reach the upstream, its key and other heade
     assert.equal(seen['x-api-key'], undefined);
     assert.equal(seen.cookie, undefined);
     assert.equal(seen['x-forwarded-for'], undefined);
+});
+
+test('a model with several keys rotates over them, skips a refused key, and hides the upstream\'s errors from users', async () => {
+    const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey } });
+    make('gpt-two', 'UP-A1, UP-A2\nUP-A3');
+    make('gpt-mixed', 'DEAD-1 UP-OK');
+    make('gpt-dead', 'DEAD-9');
+    const group = (await admin('POST', '/groups', { name: 'Multi', items: ['gpt-two', 'gpt-mixed', 'gpt-dead'].map((modelId) => ({ provider: 'codex', modelId })) })).json.group;
+    const user = (await admin('POST', '/users', { username: 'multi', password: 'multi-password-1', role: 'api', groupId: group.id })).json.user;
+    const userKey = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    const ask = (apiKey, model) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': apiKey }, body: { model, messages: [] } });
+    const used = [];
+    for (let i = 0; i < 3; i++) used.push((await ask(userKey, 'gpt-two')).json.auth);
+    assert.deepEqual(used.sort(), ['Bearer UP-A1', 'Bearer UP-A2', 'Bearer UP-A3']);
+    // the refused key is tried once, then left alone while the other one works
+    const before = upstreamHeaders.length;
+    for (let i = 0; i < 3; i++) assert.equal((await ask(userKey, 'gpt-mixed')).json.auth, 'Bearer UP-OK');
+    assert.equal(upstreamHeaders.slice(before).filter((h) => h.authorization.includes('DEAD')).length, 1);
+    // all keys refused: a user gets one plain message and a 502, an admin the real answer
+    const hidden = await ask(userKey, 'gpt-dead');
+    assert.equal(hidden.status, 502);
+    assert.equal(hidden.json.error.message, 'Ошибка на стороне провайдера, попробуйте позже');
+    assert.equal(hidden.text.includes('quota'), false);
+    const ownerKey = db.apiKeysDb.createApiKey(owner.id, 'v1').apiKey;
+    const raw = await ask(ownerKey, 'gpt-dead');
+    assert.equal(raw.status, 403);
+    assert.match(raw.text, /out of quota/);
 });

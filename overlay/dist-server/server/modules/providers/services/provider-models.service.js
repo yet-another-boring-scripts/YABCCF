@@ -1,3 +1,4 @@
+import { keysToTry, splitKeys } from './key-list.js';
 import { restrictCatalog } from '../../production/production.db.js';
 import { appConfigDb, providerModelsDb, sessionsDb } from '../../../modules/database/index.js';
 import { providerRegistry } from '../../../modules/providers/provider.registry.js';
@@ -126,18 +127,20 @@ export const buildCustomModelRuntimeEnv = (provider, config) => {
     const env = {};
     if (provider === 'claude') {
         if (config.baseUrl) env.ANTHROPIC_BASE_URL = config.baseUrl;
-        if (config.apiKey) {
+        const key = keysToTry(config.apiKey)[0];
+        if (key) {
             if (config.authType === 'api_key') {
-                env.ANTHROPIC_API_KEY = config.apiKey;
+                env.ANTHROPIC_API_KEY = key;
                 env.ANTHROPIC_AUTH_TOKEN = null;
             } else {
-                env.ANTHROPIC_AUTH_TOKEN = config.apiKey;
+                env.ANTHROPIC_AUTH_TOKEN = key;
                 env.ANTHROPIC_API_KEY = null;
             }
         }
     } else if (provider === 'codex') {
         if (config.baseUrl) env.OPENAI_BASE_URL = config.baseUrl;
-        if (config.apiKey) env.OPENAI_API_KEY = config.apiKey;
+        const key = keysToTry(config.apiKey)[0];
+        if (key) env.OPENAI_API_KEY = key;
     }
     return Object.keys(env).length > 0 ? env : null;
 };
@@ -531,9 +534,9 @@ export const createProviderModelsService = (dependencies = {}) => {
             stored = catalog.findCustomProviderModelByModelId(provider, modelId);
         }
         const baseUrl = payload.baseUrl !== undefined ? String(payload.baseUrl || '').trim() : (stored?.config?.baseUrl || '');
-        const apiKey = payload.apiKey !== undefined && String(payload.apiKey).trim() !== ''
+        const apiKey = splitKeys(payload.apiKey !== undefined && String(payload.apiKey).trim() !== ''
             ? String(payload.apiKey).trim()
-            : (stored?.config?.apiKey || (baseUrl && findEndpointConfig(provider, baseUrl)?.apiKey) || '');
+            : (stored?.config?.apiKey || (baseUrl && findEndpointConfig(provider, baseUrl)?.apiKey) || ''))[0] ?? '';
         const authType = payload.authType === 'api_key' || payload.authType === 'auth_token'
             ? payload.authType
             : (stored?.config?.authType || 'auth_token');
@@ -552,7 +555,7 @@ export const createProviderModelsService = (dependencies = {}) => {
             throw new AppError('baseUrl must start with http:// or https://.', { code: 'INVALID_MODEL_CONFIG', statusCode: 400 });
         }
         const saved = findEndpointConfig(provider, baseUrl);
-        const apiKey = String(payload.apiKey || '').trim() || saved?.apiKey || '';
+        const apiKey = splitKeys(String(payload.apiKey || '').trim() || saved?.apiKey || '')[0] ?? '';
         const isClaude = provider === 'claude';
         const url = isClaude && !/\/v1$/.test(baseUrl) ? `${baseUrl}/v1/models` : `${baseUrl}/models`;
         const headers = { Accept: 'application/json' };

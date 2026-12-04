@@ -1,5 +1,6 @@
 import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
+import { coolDown, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { addUsage, allowanceFor, balanceOf, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
@@ -8,6 +9,7 @@ import { addUsage, allowanceFor, balanceOf, isAdmin, isProductionMode, limitsFor
 const router = express.Router();
 const ANTHROPIC_VERSION = '2023-06-01';
 
+const PROVIDER_ERROR = 'Ошибка на стороне провайдера, попробуйте позже';
 const apiError = (res, status, type, message) => res.status(status).json({ type: 'error', error: { type, message } });
 
 const clientKey = (req) => {
@@ -33,7 +35,7 @@ router.use((req, res, next) => {
     next();
 });
 
-const usable = (record) => Boolean(record?.config?.baseUrl && record.config.apiKey);
+const usable = (record) => Boolean(record?.config?.baseUrl && splitKeys(record.config.apiKey).length);
 
 // "gpt-6.1-sol#2" is a second account for the model "gpt-6.1-sol": clients see and ask for the name without "#N".
 const publicId = (modelId) => modelId.replace(/#\d+$/, '');
@@ -154,17 +156,35 @@ const meterOf = (stream, requestBytes) => {
     };
 };
 
-// Streams the upstream answer back as it arrives, status and content type included.
-const relay = async (req, res, url, headers, body) => {
+// A key that the upstream refuses (out of quota, revoked, rate limited) is left alone for a while and the next key of the model is tried.
+const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
+
+// Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
+// said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
+const relay = async (req, res, url, headersFor, body, keys) => {
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    const hidden = req.userId !== undefined; // admins see the real errors
     let upstream;
-    try {
-        upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+    for (const [index, key] of keys.entries()) {
+        try {
+            upstream = await fetch(url, { method: 'POST', headers: headersFor(key), body: JSON.stringify(body), signal: controller.signal });
+        }
+        catch (error) {
+            if (controller.signal.aborted) return;
+            console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
+            return apiError(res, 502, 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
+        }
+        const wait = KEY_REFUSED[upstream.status];
+        if (wait) coolDown(key, wait);
+        if (!wait || index === keys.length - 1) break;
+        await upstream.body?.cancel();
     }
-    catch (error) {
-        if (controller.signal.aborted) return;
-        return apiError(res, 502, 'api_error', `The model endpoint did not answer: ${error.message}`);
+    if (hidden && !upstream.ok) {
+        console.warn(`[yabccf-api] upstream ${upstream.status}: ${(await upstream.text().catch(() => '')).slice(0, 300)}`);
+        // 401/402/403 are about the server's key, not the user's: a 502 keeps clients from blaming their own key.
+        if (upstream.status === 429) res.setHeader('retry-after', upstream.headers.get('retry-after') || '30');
+        return apiError(res, [401, 402, 403].includes(upstream.status) ? 502 : upstream.status, upstream.status === 429 ? 'rate_limit_error' : 'api_error', PROVIDER_ERROR);
     }
     res.status(upstream.status);
     const type = upstream.headers.get('content-type') || 'application/json';
@@ -201,7 +221,7 @@ const handle = (protocol) => (req, res) => {
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
     if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance)) body.stream_options = { ...body.stream_options, include_usage: true };
     const release = req.limited ? hold(req.userId) : () => {};
-    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), { ...identityOf(req), ...protocol.headers(record.config, req) }, body).finally(release);
+    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), (apiKey) => ({ ...identityOf(req), ...protocol.headers({ ...record.config, apiKey }, req) }), body, keysToTry(record.config.apiKey)).finally(release);
 };
 
 router.get('/models', (req, res) => {
