@@ -20,7 +20,7 @@ npm package rather than as a rebuilt source tree.
 
 ## Desktop and Android client
 
-Download the client from the [release page](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.1.2):
+Download the client from the [release page](https://github.com/yet-another-boring-scripts/YABCCF/releases/tag/client-v0.2.0):
 Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) and Android (`.apk`).
 The builds are not signed; the release notes say what that means on each platform.
 
