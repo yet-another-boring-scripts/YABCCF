@@ -19,6 +19,7 @@ await cp(path.join(APP, 'dist-server', 'server'), path.join(root, 'server'), { r
 await cp(path.join(overlay, 'database'), path.join(root, 'server', 'modules', 'database'), { recursive: true });
 await mkdir(path.join(root, 'server', 'modules', 'yabccf-api'), { recursive: true });
 await copyFile(path.join(overlay, 'yabccf-api', 'yabccf-api.routes.js'), path.join(root, 'server', 'modules', 'yabccf-api', 'yabccf-api.routes.js'));
+await cp(path.join(overlay, 'production'), path.join(root, 'server', 'modules', 'production'), { recursive: true });
 await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
 
 const db = await import(pathToFileURL(path.join(root, 'server', 'modules', 'database', 'index.js')).href);

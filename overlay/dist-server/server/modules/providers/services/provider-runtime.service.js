@@ -4,6 +4,7 @@ import { claudeAccountsService } from '../../../modules/providers/services/claud
 import { providerModelsService } from '../../../modules/providers/services/provider-models.service.js';
 import { isApiErrorText, isComboModelId, modelRouterService } from '../../../modules/providers/services/model-router.service.js';
 import { sessionsService } from '../../../modules/providers/services/sessions.service.js';
+import { instanceAllowance, modelAllowed } from '../../production/production.db.js';
 
 let runtimeNotificationHook = null;
 export const setRuntimeEventHook = (hooks) => {
@@ -305,6 +306,13 @@ export function createProviderRuntimeService(dependencyOverrides = {}) {
                     selectedModel = resolved;
             }
             catch { }
+        }
+        // Production Server mode: a user's instance runs only the models of their group.
+        if (!modelAllowed(instanceAllowance(), providerName, selectedModel)) {
+            const sessionId = options?.sessionId || null;
+            writer.send(createNormalizedMessage({ kind: 'error', content: 'This model is not available for your account. Pick another model.', provider: providerName, sessionId }));
+            writer.send(createCompleteMessage({ provider: providerName, sessionId, exitCode: 1 }));
+            return;
         }
         if (selectedModel && isComboModelId(selectedModel)) {
             const combo = modelRouterService.getCombo(selectedModel);

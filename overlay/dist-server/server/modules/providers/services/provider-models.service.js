@@ -1,3 +1,4 @@
+import { restrictCatalog } from '../../production/production.db.js';
 import { appConfigDb, providerModelsDb, sessionsDb } from '../../../modules/database/index.js';
 import { providerRegistry } from '../../../modules/providers/provider.registry.js';
 import { providerCapabilitiesService } from '../../../modules/providers/services/provider-capabilities.service.js';
@@ -224,7 +225,8 @@ export const createProviderModelsService = (dependencies = {}) => {
     const settings = dependencies.settings ?? appConfigDb;
     const isCustomModelsOnly = (provider) => (settings.get(customModelsOnlyConfigKey(provider)) === 'true');
     /** Merges the adapter catalog with the provider's stored custom rows and flag. */
-    const readMergedCatalog = (provider, predefined) => mergeProviderModels(provider, predefined, catalog.listCustomProviderModels(provider), isCustomModelsOnly(provider));
+    // restrictCatalog: inside a user's own instance (Production Server mode) only the models of their group are listed.
+    const readMergedCatalog = (provider, predefined) => restrictCatalog(provider, mergeProviderModels(provider, predefined, catalog.listCustomProviderModels(provider), isCustomModelsOnly(provider)));
     const getProviderModels = async (provider) => {
         const predefined = await resolveProvider(provider).models.getSupportedModels();
         return readMergedCatalog(provider, predefined);

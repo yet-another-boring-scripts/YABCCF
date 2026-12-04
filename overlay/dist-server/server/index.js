@@ -4,6 +4,7 @@ import './load-env.js';
 import fs, { promises as fsPromises } from 'fs';
 import path from 'path';
 import os from 'os';
+import { fileURLToPath } from 'url';
 import http from 'http';
 import express from 'express';
 import cors from 'cors';
@@ -32,6 +33,11 @@ import { userRoutes } from './modules/user/index.js';
 import { getPluginPort, pluginsRoutes, startEnabledPluginServers, stopAllPlugins, } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import yabccfApiRoutes from './modules/yabccf-api/yabccf-api.routes.js';
+// Production Server mode: admin API and page, the gateway to per-user instances, the instance guard.
+import { createAdminRouter } from './modules/production/admin.routes.js';
+import { createGateway, installInstanceGuard, interceptUpgrade, loginGuard } from './modules/production/gateway.js';
+import { instances } from './modules/production/instances.service.js';
+import { ensureAdmin } from './modules/production/production.db.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import { closeScheduledMessageDispatcher, initializeScheduledMessageDispatcher, scheduledMessagesRoutes, } from './modules/scheduled-messages/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
@@ -106,6 +112,10 @@ createWebSocketServer(server, {
     },
     getPluginPort,
 });
+// A user's own instance (started by the gateway) answers only requests that carry the gateway secret.
+const IS_INSTANCE = Boolean(process.env.YABCCF_GATEWAY_SECRET);
+const gateway = createGateway({ instances });
+interceptUpgrade(server, installInstanceGuard(app) || gateway.upgrade);
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
 function createBodyParsers(limit) {
     return [
@@ -140,7 +150,12 @@ app.get('/health', (req, res) => {
 // Optional API key validation (if configured)
 app.use('/api', validateApiKey);
 // Authentication routes (public)
-app.use('/api/auth', parsePublicBody, authRoutes);
+app.use('/api/auth', parsePublicBody, loginGuard, authRoutes);
+if (!IS_INSTANCE) {
+    // Admin panel API, then the gateway: from here on a non-admin user's /api requests go to that user's own instance.
+    app.use('/api/admin', createAdminRouter({ instances }));
+    app.use('/api', gateway.middleware);
+}
 // File Tree API Routes (protected)
 app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);
 // Projects API Routes (protected)
@@ -175,6 +190,14 @@ app.use('/api/agent', parsePublicBody, agentRoutes);
 app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
 // YABCCF API for other programs (ck_ keys from Settings → API keys); it checks its own key before reading a body.
 app.use('/v1', yabccfApiRoutes);
+// /admin is the admin panel (it signs in by itself); /chat is the chat app, which lives at the root.
+const ADMIN_PAGE = fileURLToPath(new URL('./modules/production/admin.html', import.meta.url));
+app.get(['/admin', '/admin/'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.sendFile(ADMIN_PAGE);
+});
+app.get(['/chat', '/chat/'], (req, res) => res.redirect('/'));
 // Serve public files (like api-docs.html)
 app.use(express.static(path.join(APP_ROOT, 'public')));
 // Static files served after API routes
@@ -307,6 +330,7 @@ async function startServer() {
     try {
         // Initialize authentication database
         await initializeDatabase();
+        if (!IS_INSTANCE) ensureAdmin();
         // Configure Web Push (VAPID keys)
         configureWebPush();
         // Check if running in production mode (dist folder exists)
