@@ -236,7 +236,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
     ].join('\n');
 
     async function start(p) {
-        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (формат OpenAI).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.'].join('\n'), menu);
+        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.'].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
@@ -256,7 +256,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         return say(p.tg_id, [
             'Твой ключ (показан один раз, сохрани):', `<code>${esc(made)}</code>`, '',
             `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, '',
-            `Пример: <code>curl ${esc(config.publicApiUrl)}/chat/completions -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","messages":[{"role":"user","content":"Привет"}]}'</code>`, '',
+            `Пример: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","input":"Привет"}'</code>`, 'API: OpenAI Responses (/responses), как в Codex CLI.', '',
             'Баланс и лимиты: /me',
         ].join('\n'), menu);
     }

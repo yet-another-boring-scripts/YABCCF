@@ -68,6 +68,9 @@ const OPENAI = {
     headers: (config) => ({ 'content-type': 'application/json', authorization: `Bearer ${config.apiKey}` }),
 };
 
+// OpenAI Responses API (Codex CLI and most new clients); some upstreams have switched chat/completions off. Usage comes in response.usage.
+const RESPONSES = { ...OPENAI, endpoint: 'responses' };
+
 // ---- limits and usage of non-admin keys (the limits belong to the key owner's group) ----------------------------------
 // shortcut: usage is added when an answer ends, so parallel requests can overshoot a cap by their own size; the per-minute limit bounds that.
 const recent = new Map(); // userId -> request times of the last minute
@@ -208,5 +211,6 @@ router.get('/models', (req, res) => {
 
 router.post('/messages', express.json({ limit: '50mb' }), handle(ANTHROPIC));
 router.post('/chat/completions', express.json({ limit: '50mb' }), handle(OPENAI));
+router.post('/responses', express.json({ limit: '50mb' }), handle(RESPONSES));
 
 export default router;

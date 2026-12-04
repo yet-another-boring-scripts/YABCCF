@@ -183,8 +183,14 @@ const upstream = http.createServer((req, res) => {
         let body = {};
         try { body = JSON.parse(raw); } catch { /* no body */ }
         upstreamSeen.push(body);
-        const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0);
+        const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? body.input ?? '')?.[1] ?? 0);
         const delay = Number(/^slow:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0); // "slow:300" answers after 300 ms
+        if (req.url.endsWith('/responses')) {
+            const used = { input_tokens: Math.max(0, tokens - 1), output_tokens: tokens ? 1 : 0, total_tokens: tokens };
+            if (body.stream) { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.end(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { usage: used } })}\n\n`); }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            return res.end(JSON.stringify({ object: 'response', usage: used, stream_options: body.stream_options ?? null }));
+        }
         if (delay) return setTimeout(() => { res.writeHead(200, { 'content-type': 'application/json' }); res.end('{"ok":true}'); }, delay);
         if (body.stream) {
             res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -940,4 +946,18 @@ test('bot: tokens decided while the server is unreachable are credited later; cl
     assert.match(await small.say(171, '/newkey'), /отключён/);
     // groups and channels are ignored
     assert.equal(await w.say(181, '/key', { chat: { id: -5, type: 'group' } }), undefined);
+});
+
+test('/v1/responses is relayed to the upstream /responses and paid from the balance, streamed or not', async () => {
+    const group = (await admin('POST', '/groups', { name: 'Resp', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { useBalance: true } })).json.group;
+    const zed = (await admin('POST', '/users', { username: 'zed-resp', password: 'zed-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(zed.id, 'v1').apiKey;
+    await admin('POST', `/users/${zed.id}/balance`, { set: 1000 });
+    const post = (stream, content) => call('POST', '/v1/responses', { headers: { 'x-api-key': key }, body: { model: 'gpt-a', input: content, stream } });
+    const plain = await post(false, 'tokens:100');
+    assert.equal(plain.status, 200);
+    assert.equal(plain.json.stream_options, null);
+    assert.equal((await admin('GET', `/users/${zed.id}/usage`)).json.balance, 900);
+    assert.equal((await post(true, 'tokens:100')).status, 200);
+    assert.equal((await admin('GET', `/users/${zed.id}/usage`)).json.balance, 800); // the stream's response.completed carries the usage
 });

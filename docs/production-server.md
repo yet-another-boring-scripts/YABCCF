@@ -22,7 +22,7 @@ Stage 2 (page customization) is planned, see the end.
 | `/api/...` | panel and app API (JSON) | login token (JWT) |
 | `/api/admin/...` | users, groups, API keys, mode (admin only) | admin JWT |
 | `/v1/messages`, `/v1/models` | Anthropic-compatible models | `ck_` key |
-| `/v1/chat/completions` | OpenAI-compatible models | `ck_` key |
+| `/v1/chat/completions`, `/v1/responses` | OpenAI-compatible models | `ck_` key |
 | `/admin` | admin panel page | admin login |
 | `/chat` | chat page | login |
 
