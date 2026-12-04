@@ -14,6 +14,13 @@
 Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) и Android (`.apk`).
 Сборки не подписаны, что это значит для каждой платформы, написано в описании релиза.
 
+Клиент хранит список серверов (только на устройстве) и при запуске открывает последний. На десктопе есть ещё
+**Сервер → Накатить сервер…**: даёшь IP, пароль SSH или ключ, выбираешь *Personal* или *Production Server*.
+Клиент по SSH запускает на машине [`install-server.sh`](install-server.sh) (Debian, Ubuntu или Fedora; root или sudo без
+пароля): Node 22, CloudCLI, форк, служба systemd, аккаунт админа и, для production, флаг режима. Потом сервер попадает
+в список. Тот же скрипт работает и без клиента: задай `YABCCF_MODE`, `YABCCF_ADMIN_USER`, `YABCCF_ADMIN_PASS` (от 8
+символов) и передай его в `sh -s` через `ssh`. Накат использует системный `ssh`, поэтому на Android его нет.
+
 ## Claude Code дешевле
 
 Форк запускает [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening

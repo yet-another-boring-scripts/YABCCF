@@ -5,3 +5,5 @@ tok
 final.js
 final.prev.js
 out/
+client/src-tauri/gen/
+client/src-tauri/target/

@@ -14,6 +14,14 @@ Download the client from the [release page](https://github.com/yet-another-borin
 Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macOS (`.dmg`, Apple Silicon) and Android (`.apk`).
 The builds are not signed; the release notes say what that means on each platform.
 
+The client keeps a list of servers (stored only on the device) and opens the last one on start. On desktop it also
+has **Server → Install server…**: give it an IP, an SSH password or key, and pick *Personal* or *Production Server*.
+It runs [`install-server.sh`](install-server.sh) on the machine over SSH (Debian, Ubuntu or Fedora; root or passwordless
+sudo): Node 22, CloudCLI, the fork, a systemd service, the admin account and, for production, the mode flag. Then the
+server is added to the list. The same script works without the client: set `YABCCF_MODE`, `YABCCF_ADMIN_USER`,
+`YABCCF_ADMIN_PASS` (8+ characters) and pipe it into `sh -s` over `ssh`. Install needs the system `ssh`, so it is not
+offered on Android.
+
 ## Cheaper Claude Code
 
 The fork runs [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening
