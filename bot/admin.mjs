@@ -72,7 +72,8 @@ export function createAdmin(ctx) {
     async function pushPrompt() {
         const want = config.promptOn && config.systemPrompt ? config.systemPrompt.trim() : null;
         const groups = (await api('GET', '/groups')).groups;
-        for (const id of Object.values(groupIds)) {
+        for (const [tier, id] of Object.entries(groupIds)) {
+            if (Number(tier) === 6) continue; // the top tier carries no promo prompt
             const group = groups.find((item) => item.id === id);
             if (group && (group.systemPrompt ?? null) !== want) await api('PATCH', `/groups/${id}`, { systemPrompt: want });
         }
@@ -95,6 +96,7 @@ export function createAdmin(ctx) {
         paid: ['💎 Платные', (p) => p.paid_until > now()],
         ban: ['🚫 Баны', (p) => p.banned],
         new: ['🆕 за 24 ч', (p) => p.first_seen > now() - DAY],
+        t5: ['Т5', (p) => tierOf(p) === 5], t6: ['Т6', (p) => tierOf(p) === 6],
         t1: ['Т1', (p) => tierOf(p) === 1], t2: ['Т2', (p) => tierOf(p) === 2], t3: ['Т3', (p) => tierOf(p) === 3], t4: ['Т4', (p) => tierOf(p) === 4],
     };
     const people = (filter) => store.all('SELECT * FROM people ORDER BY first_seen DESC').filter(FILTERS[filter]?.[1] ?? FILTERS.all[1]);
@@ -123,7 +125,9 @@ export function createAdmin(ctx) {
         const list = people(filter);
         const pages = Math.max(1, Math.ceil(list.length / PAGE));
         const at = Math.min(Math.max(0, page), pages - 1);
-        const rows = [Object.entries(FILTERS).slice(0, 5).map(([key, [title]]) => button(key === filter ? `• ${title}` : title, `adm:users:${key}:0`)), Object.entries(FILTERS).slice(5).map(([key, [title]]) => button(key === filter ? `• ${title}` : title, `adm:users:${key}:0`))];
+        const chips = Object.entries(FILTERS).map(([key, [title]]) => button(key === filter ? `• ${title}` : title, `adm:users:${key}:0`));
+        const rows = [];
+        for (let i = 0; i < chips.length; i += 4) rows.push(chips.slice(i, i + 4));
         for (const p of list.slice(at * PAGE, at * PAGE + PAGE)) rows.push([button(`${p.banned ? '🚫 ' : ''}${p.name || p.username || p.tg_id} · Т${tierOf(p)}${p.paid_until > now() ? ' 💎' : ''}${p.username ? ` · @${p.username}` : ''}`.slice(0, 60), `adm:u:${p.tg_id}`)]);
         const nav = [];
         if (at > 0) nav.push(button('◀️', `adm:users:${filter}:${at - 1}`));
@@ -173,7 +177,7 @@ export function createAdmin(ctx) {
     // ---- statistics ------------------------------------------------------------------------------------------------------
     async function statsScreen() {
         const all = store.all('SELECT * FROM people');
-        const byTier = [1, 2, 3, 4, 5].map((tier) => `Т${tier}: ${all.filter((p) => p.account_id && tierOf(p) === tier).length}`).join(' · ');
+        const byTier = [1, 2, 3, 4, 5, 6].map((tier) => `Т${tier}: ${all.filter((p) => p.account_id && tierOf(p) === tier).length}`).join(' · ');
         const sum = (provider) => store.all("SELECT amount FROM payments WHERE status = 'paid' AND provider = ?", provider).reduce((total, row) => total + Number(row.amount), 0);
         const paidCount = store.one("SELECT COUNT(*) AS n FROM payments WHERE status = 'paid'").n;
         const day1 = all.filter((p) => p.first_seen > now() - DAY).length;
@@ -428,8 +432,8 @@ export function createAdmin(ctx) {
                 }
                 return ask(adminId, { kind: 'set', field: a }, SETTING_HELP(spec));
             }
-            case 'tiermenu': return to({ text: 'На какой тир поставить? Вверх человек получает награду тира, вниз — просто меняется тир. Безлимит выдаётся отдельно кнопкой 💎.', rows: [[1, 2, 3, 4].map((tier) => button(`Тир ${tier}`, `adm:tier:${id}:${tier}`)), [button('⬅️ Назад', `adm:u:${id}`)]] });
-            case 'tier': await changeTier(adminId, id, Number(b)); return to(await card(id));
+            case 'tiermenu': return to({ text: 'На какой тир поставить? Вверх человек получает награду тира, вниз — просто меняется тир. Безлимит выдаётся отдельно кнопкой 💎.', rows: [[1, 2, 3, 4].map((tier) => button(`Тир ${tier}`, `adm:tier:${id}:${tier}`)), ...(ownerOnly ? [[button('Тир 6 · Безлимитище', `adm:tier:${id}:6`)]] : []), [button('⬅️ Назад', `adm:u:${id}`)]] });
+            case 'tier': if (Number(b) === 6 && adminId !== ownerId()) return; await changeTier(adminId, id, Number(b)); return to(await card(id));
             case 'cin': store.run('UPDATE people SET last_checkin = NULL WHERE tg_id = ?', id); audit(adminId, 'reset checkin', id); return to(await card(id));
             case 'paid': {
                 const p = person(id);

@@ -21,6 +21,7 @@ const DEFAULT_TIERS = {
     3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000 },
     4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000 },
     5: { name: 'Безлимит', group: 'Tier 5 Paid', concurrent: 5, unlimited: true },
+    6: { name: 'Безлимитище', group: 'Tier 6 Elite', concurrent: 10, unlimited: true }, // not for sale and not on the list of tiers: the owner hands it to a few people
 };
 export const TIERS = DEFAULT_TIERS;
 
@@ -164,7 +165,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         store.run('INSERT INTO people (tg_id, username, name, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username, name = excluded.name', from.id, from.username ?? null, from.first_name ?? null, now());
         return person(from.id);
     };
-    const tierOf = (p) => (p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier));
+    const tierOf = (p) => (p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier));
     const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
     const label = (tier) => `${tier} · ${TIERS[tier].name}`;
 
@@ -281,7 +282,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const spec = TIERS[tier];
         const slots = slotsOf(p.tg_id);
         const lines = [`Тир ${label(tier)}`];
-        lines.push(spec.unlimited ? `Токены: без лимита (до ${day(p.paid_until)})` : `Баланс: <b>${fmt(usage.balance)}</b> токенов`);
+        lines.push(spec.unlimited ? `Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}` : `Баланс: <b>${fmt(usage.balance)}</b> токенов`);
         if (spec.unlimited && usage.balance > 0) lines.push(`Остаток на обычных тирах: ${fmt(usage.balance)}`);
         lines.push(`Сегодня (UTC): потрачено ${fmt(usage.tokens)} токенов, запросов ${usage.requests}`);
         lines.push(`Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`);
@@ -344,7 +345,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (p.base_tier < 2) rows.push([button('Тир 2: проверить условия', 'up:2')]);
         if (p.base_tier < 3) rows.push([button('Тир 3: подать заявку', 'apply:3')]);
         if (p.base_tier < 4) rows.push([button('Тир 4: строгая заявка с селфи', 'apply:4')]);
-        rows.push([button('Тир 5: купить безлимит', 'menu:buy')]);
+        if (p.base_tier < 6) rows.push([button('Тир 5: купить безлимит', 'menu:buy')]);
         return say(p.tg_id, `${tierLines()}\n\nТвой тир: <b>${label(tierOf(p))}</b>`, rows);
     }
 
@@ -557,7 +558,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
             const slots = slotsOf(p.tg_id);
             if (p.synced_group === groupIds[tierOf(p)] && p.synced_slots === slots) return;
-            const lostPaid = p.synced_group === groupIds[5] && tierOf(p) !== 5;
+            const lostPaid = p.synced_group === groupIds[5] && tierOf(p) < 5;
             const lostSlots = p.synced_slots > slots;
             await sync(p.tg_id);
             if (lostPaid) await notify(p.tg_id, `Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`);

@@ -700,7 +700,7 @@ test('bot: one group per tier, a trial key with 10M tokens, rotation, one reques
     const w = world();
     await w.bot.prepare();
     const groups = (await admin('GET', '/groups')).json.groups.filter((g) => g.name.startsWith('Tier '));
-    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false]]);
+    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false], [10, false]]);
     assert.ok(groups.every((g) => g.items.length === 1 && g.items[0].modelId === 'sol-test#2'));
 
     const help = await w.say(111, '/start');
@@ -1192,7 +1192,7 @@ test('admin panel: the system prompt goes on every tier group, can be switched o
     const w = world({ STATE_DB: stateDb });
     await w.bot.prepare();
     await w.say(900, '/owner letmein');
-    const tiers = async () => (await admin('GET', '/groups')).json.groups.filter((group) => /^Tier \d /.test(group.name));
+    const tiers = async () => (await admin('GET', '/groups')).json.groups.filter((group) => /^Tier [1-5] /.test(group.name)); // tier 6 never gets the prompt
     const all = async (value) => (await tiers()).length === 5 && (await tiers()).every((group) => group.systemPrompt === value);
     assert.match(await w.press(900, 'adm:prompt'), /Промпта нет/);
     await w.press(900, 'adm:set:system_prompt');
@@ -1214,4 +1214,35 @@ test('admin panel: the system prompt goes on every tier group, can be switched o
     assert.ok(await all(null));
     again.bot.store.close();
     w.bot.store.close();
+});
+
+test('tier 6: only the owner hands it out, it never ends or is bought, and it needs no balance', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(8001, '/key'); // a future admin
+    await w.say(8002, '/key');
+    await w.press(900, 'adm:addadmin');
+    await w.say(900, '8001');
+    assert.ok(w.bot.groupIds[6]);
+    assert.doesNotMatch(await w.say(8002, '/tiers'), /Безлимитище/); // not on the public list
+    await w.press(8001, 'adm:tier:8002:6'); // an admin may not
+    assert.equal(w.bot.store.one('SELECT base_tier FROM people WHERE tg_id = 8002').base_tier, 1);
+    await w.press(900, 'adm:tier:8002:6');
+    assert.equal((await w.account(8002)).groupId, w.bot.groupIds[6]);
+    assert.match(await w.say(8002, '/me'), /Тир 6 · Безлимитище[\s\S]*без лимита\n/);
+    assert.doesNotMatch(await w.say(8002, '/me'), /1970/);
+    // unlimited: the balance is not spent and an empty balance does not stop it
+    const key = w.keyOf(await w.say(8002, '/newkey'));
+    await w.press(900, 'adm:bal:8002:set');
+    await w.say(900, '1');
+    const post = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'sol-test', messages: [{ role: 'user', content: 'tokens:500' }] } });
+    assert.equal((await post()).status, 200);
+    assert.equal((await post()).status, 200);
+    w.state.clock += 400 * 86_400_000; // paid time never matters here
+    await w.bot.tick();
+    assert.equal((await w.account(8002)).groupId, w.bot.groupIds[6]);
+    assert.ok(!w.texts(8002).some((text) => /Безлимит закончился/.test(text)));
+    await w.press(900, 'adm:tier:8002:3'); // the owner can take it back
+    assert.equal((await w.account(8002)).groupId, w.bot.groupIds[3]);
 });
