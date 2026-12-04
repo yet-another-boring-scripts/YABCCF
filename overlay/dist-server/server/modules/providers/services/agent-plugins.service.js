@@ -271,17 +271,25 @@ const PRESETS = ['save-money', 'save-tokens'];
 // State of the yabtsp panel (settings, savings), or { available: false } when that plugin is not installed or not loaded.
 async function packStatus() {
     if (!listFiles().length) return { available: false };
-    const r = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
-    if (!r.ok || !r.available || r.status !== 200 || !r.json) return { available: false };
-    const m = r.json.metrics || {};
+    const response = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
+    if (!response.ok || !response.available || response.status !== 200 || !response.json) return { available: false };
+    const state = response.json;
+    const settings = state.settings || {};
+    const metrics = state.metrics || {};
     return {
         available: true,
-        version: r.json.version,
-        preset: isOff() ? 'off' : r.json.settings?.optimizationPreset ?? 'custom',
-        contextCap: r.json.settings?.contextCap ?? 0,
-        compactionModel: r.json.settings?.compactionModel ?? 'auto',
-        tokensSavedEst: r.json.tokensSavedEst ?? 0,
-        metrics: { charsSaved: m.charsSaved ?? 0, outputsShortened: (m.rtkCompressed ?? 0) + (m.prunedOutputs ?? 0), outlines: m.smartOutlines ?? 0, duplicateReads: m.dedupReads ?? 0, blocked: m.destructiveBlocked ?? 0 },
+        version: state.version,
+        preset: isOff() ? 'off' : settings.optimizationPreset ?? 'custom',
+        contextCap: settings.contextCap ?? 0,
+        compactionModel: settings.compactionModel ?? 'auto',
+        tokensSavedEst: state.tokensSavedEst ?? 0,
+        metrics: {
+            charsSaved: metrics.charsSaved ?? 0,
+            outputsShortened: (metrics.rtkCompressed ?? 0) + (metrics.prunedOutputs ?? 0),
+            outlines: metrics.smartOutlines ?? 0,
+            duplicateReads: metrics.dedupReads ?? 0,
+            blocked: metrics.destructiveBlocked ?? 0,
+        },
     };
 }
 
@@ -301,13 +309,13 @@ function claudeEnv() {
     }
 }
 
-// Cap and compaction model for the chat runtime: cap 0 means no compaction. Same gate as claudeEnv.
+// A zero cap disables compaction.
 function compactionConfig() {
     if (isOff() || !listFiles().includes('pack-dashboard.ts')) return { cap: 0, model: 'auto' };
     try {
-        const s = JSON.parse(fs.readFileSync(packSettings(), 'utf8'));
-        const cap = Number(s.contextCap ?? DEFAULT_CONTEXT_CAP);
-        return { cap: cap >= 60000 ? Math.round(cap) : 0, model: s.compactionModel ?? 'auto' };
+        const settings = JSON.parse(fs.readFileSync(packSettings(), 'utf8'));
+        const contextCap = Number(settings.contextCap ?? DEFAULT_CONTEXT_CAP);
+        return { cap: contextCap >= 60000 ? Math.round(contextCap) : 0, model: settings.compactionModel ?? 'auto' };
     }
     catch {
         return { cap: DEFAULT_CONTEXT_CAP, model: 'auto' };
@@ -337,12 +345,13 @@ export const agentPluginsService = {
         if (!COMPACTION_MODELS.includes(model)) {
             throw new AppError(`model must be one of: ${COMPACTION_MODELS.join(', ')}.`, { code: 'INVALID_COMPACTION_MODEL', statusCode: 400 });
         }
-        const cur = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
-        if (!cur.ok || !cur.available || cur.status !== 200 || !cur.json?.settings) {
+        const current = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
+        const settings = current.json?.settings;
+        if (!current.ok || !current.available || current.status !== 200 || !settings) {
             throw new AppError('The yabtsp plugin is not available.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
         }
-        const r = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/settings', body: { ...cur.json.settings, compactionModel: model } }, TIMEOUT.status);
-        if (!r.ok || r.status !== 200) throw new AppError('The yabtsp plugin did not accept the setting.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
+        const updated = await call('pack', { cwd: os.homedir(), method: 'POST', path: '/api/settings', body: { ...settings, compactionModel: model } }, TIMEOUT.status);
+        if (!updated.ok || updated.status !== 200) throw new AppError('The yabtsp plugin did not accept the setting.', { code: 'PACK_UNAVAILABLE', statusCode: 409 });
         return packStatus();
     },
     async setCap(tokens) {

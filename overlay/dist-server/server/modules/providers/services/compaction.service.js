@@ -1,22 +1,27 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 
-// Compaction runs in its own chat, so the summary is written by the lightest model of the Claude 5 family.
+// The summary runs independently, so auto selects the lightest Claude 5 model.
 export const COMPACTION_MODELS = ['auto', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5'];
 const LIGHTEST_MODEL = 'claude-haiku-5-5';
 const TAIL_BYTES = 4 * 1024 * 1024;
 const CHUNK_CHARS = 300_000;
 const TOOL_INPUT_CHARS = 300;
 const TOOL_RESULT_CHARS = 500;
+const PINNED_USERS = 20;
+const PINNED_USER_CHARS = 400;
+const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+const MAP_SKIP = new Set(['node_modules', 'dist', 'build', 'target', '__pycache__']);
+const MAP_LINES = 120;
 const INSTRUCTIONS = `You compact a coding chat so the work can continue in a new session. Write the summary in the language the user writes in. Keep exact names. Cover: the user's goal; every request and task as a numbered list marked done or open; decisions and constraints the user stated; files created or changed, with paths; errors and how they were fixed; the state at the end and the next step. Do not invent anything and do not add advice.`;
 
-export function resolveCompactionModel(setting) {
-    return setting && COMPACTION_MODELS.includes(setting) && setting !== 'auto' ? setting : LIGHTEST_MODEL;
+export function resolveCompactionModel(configuredModel) {
+    return configuredModel && COMPACTION_MODELS.includes(configuredModel) && configuredModel !== 'auto' ? configuredModel : LIGHTEST_MODEL;
 }
 
-// Reads only the end of a transcript: the context a chat is using now is in its last request.
-export function readTranscriptTail(file) {
-    const fd = fs.openSync(file, 'r');
+export function readTranscriptTail(transcriptPath) {
+    const fd = fs.openSync(transcriptPath, 'r');
     try {
         const size = fs.fstatSync(fd).size;
         const length = Math.min(size, TAIL_BYTES);
@@ -29,7 +34,6 @@ export function readTranscriptTail(file) {
     }
 }
 
-// Tokens of the last assistant request: fresh input plus cached input, the same count Claude Code compacts on.
 export function contextTokensFromTranscript(jsonl) {
     const lines = jsonl.split('\n');
     for (let i = lines.length - 1; i >= 0; i--) {
@@ -39,7 +43,8 @@ export function contextTokensFromTranscript(jsonl) {
             entry = JSON.parse(lines[i]);
         }
         catch {
-            continue; // the first line of a tail read is usually cut in the middle
+            // A tail read can start in the middle of a JSON line.
+            continue;
         }
         const usage = entry.message?.usage;
         if (entry.type === 'assistant' && usage) {
@@ -49,9 +54,8 @@ export function contextTokensFromTranscript(jsonl) {
     return 0;
 }
 
-// Plain text of the whole chat: user and assistant text, short tool calls and short tool results.
 export function transcriptToText(jsonl) {
-    const out = [];
+    const textParts = [];
     for (const line of jsonl.split('\n')) {
         if (!line.trim()) continue;
         let entry;
@@ -63,22 +67,106 @@ export function transcriptToText(jsonl) {
         }
         const role = entry.message?.role;
         if (role !== 'user' && role !== 'assistant') continue;
-        const content = entry.message.content;
-        const parts = typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [];
+        let parts = entry.message.content;
+        if (typeof parts === 'string') parts = [{ type: 'text', text: parts }];
+        if (!Array.isArray(parts)) continue;
         for (const part of parts) {
             if (part.type === 'text' && part.text) {
-                out.push(`${role}: ${part.text}`);
+                textParts.push(`${role}: ${part.text}`);
             }
             else if (part.type === 'tool_use') {
-                out.push(`assistant used ${part.name}: ${JSON.stringify(part.input ?? {}).slice(0, TOOL_INPUT_CHARS)}`);
+                textParts.push(`assistant used ${part.name}: ${JSON.stringify(part.input ?? {}).slice(0, TOOL_INPUT_CHARS)}`);
             }
             else if (part.type === 'tool_result') {
                 const text = typeof part.content === 'string' ? part.content : JSON.stringify(part.content ?? '');
-                out.push(`tool result: ${text.slice(0, TOOL_RESULT_CHARS)}`);
+                textParts.push(`tool result: ${text.slice(0, TOOL_RESULT_CHARS)}`);
             }
         }
     }
-    return out.join('\n');
+    return textParts.join('\n');
+}
+
+// Facts the summary must keep, as OpenCode's smart-compaction pins them: workspace, changed and read files,
+// recent errors and the user's requests (first and latest, so a long chat keeps its first task and its last ones).
+export function pinnedFactsFromTranscript(jsonl, cwd) {
+    const modified = new Set();
+    const read = new Set();
+    const errors = [];
+    const users = [];
+    for (const line of jsonl.split('\n')) {
+        if (!line.trim()) continue;
+        let entry;
+        try {
+            entry = JSON.parse(line);
+        }
+        catch {
+            continue;
+        }
+        const role = entry.message?.role;
+        let parts = entry.message?.content;
+        if (typeof parts === 'string') parts = [{ type: 'text', text: parts }];
+        if (!Array.isArray(parts)) continue;
+        for (const part of parts) {
+            if (part.type === 'text' && role === 'user' && part.text && !part.text.startsWith('<')) {
+                users.push(part.text.slice(0, PINNED_USER_CHARS));
+            }
+            else if (part.type === 'tool_use') {
+                const file = part.input?.file_path || part.input?.notebook_path;
+                if (file && EDIT_TOOLS.has(part.name)) modified.add(file);
+                else if (file && part.name === 'Read') read.add(file);
+            }
+            else if (part.type === 'tool_result' && part.is_error) {
+                const text = typeof part.content === 'string' ? part.content : JSON.stringify(part.content ?? '');
+                errors.push(text.split(/\r?\n/)[0].slice(0, 180));
+            }
+        }
+    }
+    const lines = [
+        '[PINNED FACTS TO PRESERVE IN THE SUMMARY]',
+        'Keep these exact facts in the summary:',
+        `- Workspace: ${cwd}`,
+    ];
+    if (modified.size) lines.push(`- Changed files (${modified.size}): ${[...modified].slice(-25).join(', ')}`);
+    if (read.size) lines.push(`- Key files read: ${[...read].slice(-12).join(', ')}`);
+    if (errors.length) {
+        lines.push('- Recent errors:');
+        for (const error of errors.slice(-4)) lines.push(`  * ${error}`);
+    }
+    if (users.length) {
+        const pinned = users.length <= PINNED_USERS ? users : [users[0], ...users.slice(-(PINNED_USERS - 1))];
+        lines.push("- The user's requests (first and latest):");
+        for (const request of pinned) lines.push(`  * "${request}"`);
+    }
+    return lines.join('\n');
+}
+
+// Two levels of the workspace, so the new session starts oriented without scanning the whole project again.
+export function projectMap(root) {
+    const out = [];
+    const walk = (dir, depth, indent) => {
+        let entries;
+        try {
+            entries = fs.readdirSync(dir, { withFileTypes: true });
+        }
+        catch {
+            return;
+        }
+        for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+            if (out.length >= MAP_LINES) return;
+            if (entry.name.startsWith('.') || MAP_SKIP.has(entry.name)) continue;
+            if (entry.isDirectory()) {
+                out.push(`${indent}${entry.name}/`);
+                if (depth < 2) walk(path.join(dir, entry.name), depth + 1, `${indent}  `);
+            }
+            else {
+                out.push(`${indent}${entry.name}`);
+            }
+        }
+    };
+    walk(root, 1, '');
+    if (out.length === 0) return '';
+    if (out.length >= MAP_LINES) out.push('...');
+    return ['[PROJECT MAP after compaction: use it instead of scanning the project again]', ...out].join('\n');
 }
 
 export function splitChunks(text, size = CHUNK_CHARS) {
@@ -87,10 +175,10 @@ export function splitChunks(text, size = CHUNK_CHARS) {
     return chunks;
 }
 
-// One run with no tools and no CLAUDE.md, so the chat's own context does not leak into the summary.
-async function ask(prompt, { model, cwd, env }) {
+async function ask(prompt, options) {
     let answer = null;
-    const run = query({ prompt, options: { model, cwd, env, tools: [], maxTurns: 1, settingSources: [] } });
+    // Do not persist the summary run as a chat in the sidebar.
+    const run = query({ prompt, options: { ...options, tools: [], maxTurns: 1, settingSources: [], persistSession: false } });
     for await (const message of run) {
         if (message.type !== 'result') continue;
         if (message.is_error || message.subtype !== 'success') {
@@ -104,19 +192,20 @@ async function ask(prompt, { model, cwd, env }) {
     return answer.trim();
 }
 
-// Long chats are summarized part by part, then the part summaries are merged, so the whole chat is covered.
 export async function summarizeTranscript({ jsonl, model, cwd, env }) {
     const text = transcriptToText(jsonl);
     if (!text.trim()) throw new Error('The chat has no text to compact.');
-    const parts = [];
+    const options = { model, cwd, env };
+    const facts = pinnedFactsFromTranscript(jsonl, cwd);
+    const summaries = [];
     for (const chunk of splitChunks(text)) {
-        parts.push(await ask(`${INSTRUCTIONS}\n\n<transcript>\n${chunk}\n</transcript>`, { model, cwd, env }));
+        summaries.push(await ask(`${INSTRUCTIONS}\n\n${facts}\n\n<transcript>\n${chunk}\n</transcript>`, options));
     }
-    if (parts.length === 1) return parts[0];
-    const merged = parts.map((part, i) => `<part ${i + 1}>\n${part}\n</part>`).join('\n');
-    return ask(`${INSTRUCTIONS}\n\nThe chat was summarized in parts. Merge these part summaries into one summary.\n\n${merged}`, { model, cwd, env });
+    if (summaries.length === 1) return summaries[0];
+    const merged = summaries.map((summary, i) => `<part ${i + 1}>\n${summary}\n</part>`).join('\n');
+    return ask(`${INSTRUCTIONS}\n\n${facts}\n\nThe chat was summarized in parts. Merge these part summaries into one summary.\n\n${merged}`, options);
 }
 
-export function withCompactedContext(summary, model, prompt) {
-    return `[Earlier part of this chat, compacted by ${model}. Continue from it.]\n<summary>\n${summary}\n</summary>\n\n${prompt}`;
+export function withCompactedContext(summary, model, prompt, map = '') {
+    return `[Earlier part of this chat, compacted by ${model}. Continue from it.]\n<summary>\n${summary}\n</summary>${map ? `\n\n${map}` : ''}\n\n${prompt}`;
 }

@@ -2,6 +2,7 @@ import { scheduledMessagesDb, sessionDraftsDb } from '../../../modules/database/
 import { announceScheduledMessagesChanged } from '../../../modules/scheduled-messages/services/scheduled-messages.service.js';
 import { chatRunRegistry, onRunSettled, runDetachedChatTurn, steerDetachedChatMessage } from '../../../modules/websocket/index.js';
 import { readQueuedChatMessage } from '../../../shared/utils.js';
+import { resumeInterruptedChats } from '../../../modules/providers/services/resume-interrupted.service.js';
 /**
  * How often due messages are looked for.
  *
@@ -254,6 +255,8 @@ export function initializeScheduledMessageDispatcher(runtime) {
     pollTimer = setInterval(poll, POLL_INTERVAL_MS);
     // Never keep the process alive just to poll for scheduled messages.
     pollTimer.unref?.();
+    // Runs once per start, after a crash or restart: chats cut off mid-turn continue by themselves.
+    resumeInterruptedChats();
     // A message queued during a turn is sent as soon as that turn ends. Without
     // this the only sender is the poll above, so the user watches an idle
     // session for up to POLL_INTERVAL_MS before their queued turn starts — the

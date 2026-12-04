@@ -22,13 +22,14 @@ import { resolveClaudeCodeExecutablePath } from '../../../../shared/claude-cli-p
 import { askClaudeSideQuestion } from '../../../../modules/providers/list/claude/claude-side-question.provider.js';
 import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed, notifyRunStopped, notifyUserIfEnabled } from '../../../../modules/notifications/index.js';
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
-import { subagentEnv, systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
+import { AGENT_ROLE_PROMPT, subagentEnv, systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
 import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '../../../../shared/utils.js';
-import { contextTokensFromTranscript, readTranscriptTail, resolveCompactionModel, summarizeTranscript, withCompactedContext } from '../../../../modules/providers/services/compaction.service.js';
+import { contextTokensFromTranscript, projectMap, readTranscriptTail, resolveCompactionModel, summarizeTranscript, withCompactedContext } from '../../../../modules/providers/services/compaction.service.js';
 import { sessionsDb } from '../../../../modules/database/index.js';
+import { subagentParents } from '../../../../modules/providers/services/subagent-parents.service.js';
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`)
 // infer as the only accepted types; this states the shape callers really pass.
 const notificationEvent = createNotificationEvent;
@@ -269,6 +270,12 @@ export function mapCliOptionsToSDK(options = {}) {
     const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode, } = options;
     const sdkOptions = {};
     sdkOptions.env = buildClaudeSdkEnv(process.env, options.customModelEnv || null, options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT);
+    // The subagent MCP server inherits this, so the subagents it starts are linked to this chat.
+    if (options.sessionId) {
+        sdkOptions.env.CLOUDCLI_PARENT_SESSION = options.sessionId;
+        // Tells the subagent server not to offer run_subagent to a subagent.
+        if (subagentParents.isSubagent(options.sessionId)) sdkOptions.env.CLOUDCLI_SUBAGENT = '1';
+    }
     // Resolve the executable eagerly on Windows because the SDK uses raw child_process.spawn,
     // which does not reliably follow npm's shell wrappers like cross-spawn does.
     // When nothing resolves the option stays unset on purpose: the SDK then falls back to the
@@ -311,10 +318,14 @@ export function mapCliOptionsToSDK(options = {}) {
     sdkOptions.disallowedTools = settings.disallowedTools || [];
     sdkOptions.model = options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT;
     applyClaudeEffort(sdkOptions, resolveClaudeEffort(sdkOptions.model, effort, options.effortModels || CLAUDE_PREDEFINED_MODELS));
+    const systemAppend = [
+        systemPromptAppend(),
+        AGENT_ROLE_PROMPT,
+    ].filter(Boolean).join(' ');
     sdkOptions.systemPrompt = {
         type: 'preset',
         preset: 'claude_code',
-        ...(systemPromptAppend() ? { append: systemPromptAppend() } : {}),
+        ...(systemAppend ? { append: systemAppend } : {}),
     };
     sdkOptions.settingSources = ['project', 'user', 'local'];
     // The SDK resumes with the provider-native session id, never the app id.
@@ -950,26 +961,23 @@ async function loadMcpConfig(cwd) {
         return null;
     }
 }
-/**
- * Over the compaction cap, the chat's history is summarized by a separate run of the lightest model and the
- * chat continues in a fresh provider session started from that summary. A failed summary keeps the chat as it
- * is: Claude Code's own compaction then runs in the chat.
- * @returns {Promise<{summary: string, model: string} | null>}
- */
 async function compactChatIfOverCap({ sessionId, cwd, customModelEnv }) {
-    const { cap, model: setting } = agentPluginsService.compactionConfig();
+    const { cap, model: configuredModel } = agentPluginsService.compactionConfig();
     if (!cap) return null;
-    const model = resolveCompactionModel(setting);
+    const model = resolveCompactionModel(configuredModel);
     try {
-        const jsonlPath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
-        if (!jsonlPath || contextTokensFromTranscript(readTranscriptTail(jsonlPath)) < cap) return null;
-        const jsonl = await fs.readFile(jsonlPath, 'utf8');
-        const summary = await summarizeTranscript({ jsonl, model, cwd, env: buildClaudeSdkEnv(process.env, customModelEnv || null, model) });
-        // The jsonl path is already on the row (checked above), so no re-index is needed before the context is detached.
-        const cleared = sessionsDb.clearProviderSessionContext(sessionId);
-        if (!cleared) return null;
+        const transcriptPath = sessionsDb.getSessionById(sessionId)?.jsonl_path;
+        if (!transcriptPath) return null;
+        const contextTokens = contextTokensFromTranscript(readTranscriptTail(transcriptPath));
+        if (contextTokens < cap) return null;
+        const jsonl = await fs.readFile(transcriptPath, 'utf8');
+        const env = buildClaudeSdkEnv(process.env, customModelEnv || null, model);
+        const summary = await summarizeTranscript({ jsonl, model, cwd, env });
+        if (!sessionsDb.clearProviderSessionContext(sessionId)) return null;
         sessionHistoryCache.invalidate(sessionId);
-        return { summary, model };
+        // Subagents are kept only until the chat that started them is compacted; a running one waits for the next compaction.
+        await subagentParents.removeChildren(sessionId);
+        return { summary, model, map: projectMap(cwd) };
     }
     catch (error) {
         console.error(`[compaction] session ${sessionId} keeps its context:`, error?.message || error);
@@ -993,7 +1001,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     const compacted = providerSessionId && sessionId ? await compactChatIfOverCap({ sessionId, cwd: options.cwd, customModelEnv: options.customModelEnv }) : null;
     if (compacted) {
         providerSessionId = undefined;
-        command = withCompactedContext(compacted.summary, compacted.model, command);
+        command = withCompactedContext(compacted.summary, compacted.model, command, compacted.map);
     }
     // Provider-native id as the SDK reports it (starts as the resume id, or is
     // captured from the stream for brand-new sessions).
