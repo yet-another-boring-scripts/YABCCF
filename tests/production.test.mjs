@@ -1159,3 +1159,59 @@ test('admin panel: broadcast skips banned people, admins can be added, applicati
     assert.equal(w.restarts.length, 2); // an admin may restart too
     assert.match(await w.press(900, 'adm:log'), /broadcast/);
 });
+
+test('a group\'s system prompt is added after the client\'s own on all three protocols, never for admins, and is managed by the admin API', async () => {
+    const items = [{ provider: 'claude', modelId: 'claude-a' }, { provider: 'codex', modelId: 'gpt-a' }];
+    const made = await admin('POST', '/groups', { name: 'Prompted', items, systemPrompt: '  GROUP RULES  ' });
+    assert.equal(made.json.group.systemPrompt, 'GROUP RULES');
+    const group = made.json.group;
+    const user = (await admin('POST', '/users', { username: 'prompty', password: 'prompty-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    const post = async (apiKey, route, body) => { const before = upstreamSeen.length; const res = await call('POST', route, { headers: { 'x-api-key': apiKey }, body }); assert.equal(res.status, 200); return upstreamSeen[before]; };
+
+    assert.deepEqual((await post(key, '/v1/responses', { model: 'gpt-a', input: 'hi', instructions: 'CLIENT' })).instructions, 'CLIENT\n\nGROUP RULES');
+    assert.equal((await post(key, '/v1/responses', { model: 'gpt-a', input: 'hi' })).instructions, 'GROUP RULES');
+    assert.deepEqual((await post(key, '/v1/chat/completions', { model: 'gpt-a', messages: [{ role: 'system', content: 'CLIENT' }, { role: 'user', content: 'hi' }] })).messages.map((m) => [m.role, m.content]), [['system', 'CLIENT'], ['system', 'GROUP RULES'], ['user', 'hi']]);
+    assert.deepEqual((await post(key, '/v1/chat/completions', { model: 'gpt-a', messages: [{ role: 'user', content: 'hi' }] })).messages.map((m) => m.role), ['system', 'user']);
+    assert.equal((await post(key, '/v1/messages', { model: 'claude-a', max_tokens: 1, messages: [], system: 'CLIENT' })).system, 'CLIENT\n\nGROUP RULES');
+    assert.deepEqual((await post(key, '/v1/messages', { model: 'claude-a', max_tokens: 1, messages: [], system: [{ type: 'text', text: 'CLIENT' }] })).system, [{ type: 'text', text: 'CLIENT' }, { type: 'text', text: 'GROUP RULES' }]);
+    assert.equal((await post(key, '/v1/messages', { model: 'claude-a', max_tokens: 1, messages: [] })).system, 'GROUP RULES');
+
+    const ownerKey = db.apiKeysDb.createApiKey(owner.id, 'v1').apiKey;
+    assert.equal((await post(ownerKey, '/v1/responses', { model: 'gpt-a', input: 'hi', instructions: 'CLIENT' })).instructions, 'CLIENT'); // admins are untouched
+
+    // a patch that does not mention it keeps it; null clears it; too long is refused
+    assert.equal((await admin('PATCH', `/groups/${group.id}`, { limits: { perMinute: 100 } })).json.group.systemPrompt, 'GROUP RULES');
+    assert.equal((await admin('PATCH', `/groups/${group.id}`, { systemPrompt: 'x'.repeat(8001) })).status, 400);
+    assert.equal((await admin('PATCH', `/groups/${group.id}`, { systemPrompt: null })).json.group.systemPrompt, null);
+    assert.equal((await post(key, '/v1/responses', { model: 'gpt-a', input: 'hi', instructions: 'CLIENT' })).instructions, 'CLIENT');
+});
+
+test('admin panel: the system prompt goes on every tier group, can be switched off, is restored at start, and stays out of the log', async () => {
+    const stateDb = path.join(os.tmpdir(), `keys-bot-prompt-${process.pid}-${Date.now()}.sqlite`);
+    const w = world({ STATE_DB: stateDb });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    const tiers = async () => (await admin('GET', '/groups')).json.groups.filter((group) => /^Tier \d /.test(group.name));
+    const all = async (value) => (await tiers()).length === 5 && (await tiers()).every((group) => group.systemPrompt === value);
+    assert.match(await w.press(900, 'adm:prompt'), /Промпта нет/);
+    await w.press(900, 'adm:set:system_prompt');
+    await w.say(900, 'SECRET PITCH\nline two');
+    assert.ok(await all('SECRET PITCH\nline two'));
+    assert.match(await w.press(900, 'adm:prompt'), /включён/);
+    await w.press(900, 'adm:set:prompt_on');
+    assert.ok(await all(null));
+    await w.press(900, 'adm:set:prompt_on');
+    assert.ok(await all('SECRET PITCH\nline two'));
+    assert.ok(w.bot.store.all('SELECT detail FROM audit').every((row) => !row.detail.includes('SECRET')));
+
+    for (const group of await tiers()) await admin('PATCH', `/groups/${group.id}`, { systemPrompt: null });
+    const again = world({ STATE_DB: stateDb });
+    await again.bot.prepare(); // the saved prompt is put back
+    assert.ok(await all('SECRET PITCH\nline two'));
+
+    await w.press(900, 'adm:promptdel');
+    assert.ok(await all(null));
+    again.bot.store.close();
+    w.bot.store.close();
+});

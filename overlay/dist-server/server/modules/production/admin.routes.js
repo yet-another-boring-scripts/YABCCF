@@ -129,13 +129,13 @@ export function createAdminRouter({ instances }) {
 
     router.get('/groups', wrap((req, res) => res.json({ groups: listGroups() })));
 
-    router.post('/groups', wrap((req, res) => res.status(201).json({ group: saveGroup(null, { name: req.body?.name, items: req.body?.items ?? [], limits: req.body?.limits }) })));
+    router.post('/groups', wrap((req, res) => res.status(201).json({ group: saveGroup(null, { name: req.body?.name, items: req.body?.items ?? [], limits: req.body?.limits, systemPrompt: req.body?.systemPrompt }) })));
 
     router.patch('/groups/:id', wrap((req, res) => {
         const groupId = id(req.params.id);
         const before = Number.isInteger(groupId) ? getGroup(groupId) : undefined;
         must(before, 404, 'No such group', 'NOT_FOUND');
-        const group = saveGroup(groupId, { name: req.body?.name ?? before.name, items: req.body?.items, limits: req.body?.limits });
+        const group = saveGroup(groupId, { name: req.body?.name ?? before.name, items: req.body?.items, limits: req.body?.limits, systemPrompt: req.body?.systemPrompt });
         resync(usersInGroup(groupId));
         res.json({ group });
     }));

@@ -47,6 +47,11 @@ export function createAdmin(ctx) {
     });
     field('public_url', { title: 'Адрес API для людей (PUBLIC_API_URL)', read: () => config.publicApiUrl, parse: (text) => { if (!/^https?:\/\/\S+$/i.test(text.trim())) throw new Error('нужен адрес с http:// или https://'); return text.trim().replace(/\/+$/, ''); }, write: (value) => { config.publicApiUrl = value; } });
     field('crypto_token', { title: 'Токен Crypto Pay (CRYPTO_PAY_TOKEN)', optional: true, secret: true, read: () => config.cryptoToken, parse: (text) => { if (!/^\S{10,}$/.test(text.trim())) throw new Error('это не похоже на токен'); return text.trim(); }, write: (value) => { config.cryptoToken = value; setCrypto(value); } });
+    field('system_prompt', {
+        title: 'Системный промпт', optional: true, long: true, read: () => config.systemPrompt,
+        parse: (text) => { if (text.length > 8000) throw new Error('не длиннее 8000 символов'); return text; }, write: (value) => { config.systemPrompt = value; }, after: () => pushPrompt(),
+    });
+    field('prompt_on', { title: 'Системный промпт включён', toggle: true, read: () => config.promptOn, write: (value) => { config.promptOn = value; }, after: () => pushPrompt() });
     field('signups', { title: 'Выдача новых ключей', toggle: true, read: () => config.signups, write: (value) => { config.signups = value; } });
     for (const [tier, spec] of Object.entries(TIERS)) {
         const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : undefined });
@@ -63,16 +68,25 @@ export function createAdmin(ctx) {
             try { FIELDS[id]?.write(value); } catch (error) { log.warn?.(`setting ${id}: ${error.message}`); }
         }
     }
+    /** Puts the system prompt (when it is on) on every tier group of the server; only groups that differ are touched. */
+    async function pushPrompt() {
+        const want = config.promptOn && config.systemPrompt ? config.systemPrompt.trim() : null;
+        const groups = (await api('GET', '/groups')).groups;
+        for (const id of Object.values(groupIds)) {
+            const group = groups.find((item) => item.id === id);
+            if (group && (group.systemPrompt ?? null) !== want) await api('PATCH', `/groups/${id}`, { systemPrompt: want });
+        }
+    }
     async function groupLimit(tier) {
         if (groupIds[tier]) await api('PATCH', `/groups/${groupIds[tier]}`, { limits: { concurrent: TIERS[tier].concurrent } });
     }
     async function change(adminId, id, value) {
         FIELDS[id].write(value);
         store.kv.set('settings', JSON.stringify({ ...saved(), [id]: value }));
-        audit(adminId, `set ${id}`, FIELDS[id].secret ? '(secret)' : JSON.stringify(value));
+        audit(adminId, `set ${id}`, FIELDS[id].secret || FIELDS[id].long ? '(hidden)' : JSON.stringify(value));
         await FIELDS[id].after?.();
     }
-    const shown = (spec) => { const value = spec.read(); return value === null || value === undefined ? 'не задано' : spec.secret ? mask(value) : typeof value === 'boolean' ? (value ? 'включено' : 'выключено') : typeof value === 'number' ? fmt(value) : esc(String(value)); };
+    const shown = (spec) => { const value = spec.read(); return value === null || value === undefined ? 'не задано' : spec.long ? `${value.length} симв.` : spec.secret ? mask(value) : typeof value === 'boolean' ? (value ? 'включено' : 'выключено') : typeof value === 'number' ? fmt(value) : esc(String(value)); };
 
     // ---- people lists ----------------------------------------------------------------------------------------------------
     const FILTERS = {
@@ -98,7 +112,8 @@ export function createAdmin(ctx) {
             [button('📊 Статистика', 'adm:stats'), button('⚙️ Тиры и лимиты', 'adm:tiers')],
             [button('💵 Цены и оплата', 'adm:prices'), button('🔐 Настройки / ENV', 'adm:env')],
             [button('📣 Рассылка', 'adm:bc'), button('🛠 Сервер', 'adm:server')],
-            [button('🧾 Журнал', 'adm:log'), ...(ownerOnly ? [button('👑 Админы', 'adm:admins')] : [])],
+            [button('🧠 Системный промпт', 'adm:prompt'), button('🧾 Журнал', 'adm:log')],
+            ...(ownerOnly ? [[button('👑 Админы', 'adm:admins')]] : []),
         ];
         return { text, rows };
     }
@@ -262,6 +277,15 @@ export function createAdmin(ctx) {
         return { text, rows: [[button('🔄 Прогнать тик сейчас', 'adm:tick'), button('♻️ Перепроверить группы', 'adm:resync')], [button('🔁 Перезапустить бота', 'adm:restart')], back()] };
     }
 
+    function promptScreen() {
+        const text = config.systemPrompt;
+        const body = text ? `<pre>${esc(text.length > 1500 ? `${text.slice(0, 1500)}…` : text)}</pre>` : 'Промпта нет.';
+        return {
+            text: `🧠 <b>Системный промпт</b> для всех, кто пользуется ключами бота\nСтатус: <b>${config.promptOn && text ? 'включён' : 'выключен'}</b>${text ? ` · ${text.length} симв.` : ''}\n\n${body}\n\nОн добавляется после инструкций самого клиента, у админских ключей сервера его нет. Хранится только в базе бота, в репозиторий не попадает.`,
+            rows: [[button('✏️ Изменить', 'adm:set:system_prompt'), button(config.promptOn ? '⏸ Выключить' : '▶️ Включить', 'adm:set:prompt_on')], ...(text ? [[button('🗑 Убрать совсем', 'adm:promptdel')]] : []), back()],
+        };
+    }
+
     function logScreen() {
         const rows = store.all('SELECT * FROM audit ORDER BY id DESC LIMIT 15');
         const text = rows.length ? rows.map((row) => `${new Date(row.at).toISOString().slice(5, 16).replace('T', ' ')} · ${row.admin} · ${esc(row.action)} ${esc(row.detail)}`).join('\n') : 'Журнал пуст.';
@@ -381,6 +405,8 @@ export function createAdmin(ctx) {
             case 'env': return to(envScreen());
             case 'server': return to(await serverScreen());
             case 'log': return to(logScreen());
+            case 'prompt': return to(promptScreen());
+            case 'promptdel': await change(adminId, 'system_prompt', null); return to(promptScreen());
             case 'bc': return to(bcScreen());
             case 'find': return ask(adminId, { kind: 'find' }, '🔎 Пришли id, @username или кусок имени.');
             case 'admins': if (adminId !== ownerId()) return; return to(adminsScreen());
@@ -398,7 +424,7 @@ export function createAdmin(ctx) {
                 if (!spec) return;
                 if (spec.toggle) {
                     await change(adminId, a, !spec.read());
-                    return to(a === 'signups' ? home() : envScreen());
+                    return to(a === 'signups' ? home() : a === 'prompt_on' ? promptScreen() : envScreen());
                 }
                 return ask(adminId, { kind: 'set', field: a }, SETTING_HELP(spec));
             }
@@ -481,7 +507,7 @@ export function createAdmin(ctx) {
                 const spec = FIELDS[wait.field];
                 if (spec.secret) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
                 await change(adminId, wait.field, spec.optional && text === '-' ? null : spec.parse(text));
-                return reply(wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' ? tiersScreen() : envScreen());
+                return reply(wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
             }
             if (wait.kind === 'addadmin') {
                 const id = Number(text);
@@ -507,5 +533,5 @@ export function createAdmin(ctx) {
         return true;
     }
 
-    return { isAdmin, adminIds, open, callback, input, applySaved, clearAwait: (id) => setAwait(id, null), waiting: (id) => Boolean(awaiting(id)), idle: () => sending ?? Promise.resolve(), groupLimit, FIELDS };
+    return { isAdmin, adminIds, open, callback, input, applySaved, pushPrompt, clearAwait: (id) => setAwait(id, null), waiting: (id) => Boolean(awaiting(id)), idle: () => sending ?? Promise.resolve(), groupLimit, FIELDS };
 }

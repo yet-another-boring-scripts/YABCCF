@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS model_group_items (
         conn.exec('CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)');
         const groupColumns = new Set(conn.prepare('PRAGMA table_info(model_groups)').all().map((column) => column.name));
         for (const column of ['daily_tokens', 'pool_tokens', 'per_minute', 'concurrent', 'use_balance']) if (!groupColumns.has(column)) conn.exec(`ALTER TABLE model_groups ADD COLUMN ${column} INTEGER`);
+        if (!groupColumns.has('system_prompt')) conn.exec('ALTER TABLE model_groups ADD COLUMN system_prompt TEXT');
         const columns = new Set(conn.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
         if (!columns.has('role')) conn.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
         if (!columns.has('group_id')) conn.exec('ALTER TABLE users ADD COLUMN group_id INTEGER');
@@ -149,7 +150,7 @@ export function normalizeItems(items) {
 const groupItems = (id) => db().prepare('SELECT provider, model_id AS modelId FROM model_group_items WHERE group_id = ? ORDER BY provider, model_id').all(id);
 const withItems = (row) => row && { ...row, items: groupItems(row.id) };
 
-const GROUP_SELECT = `SELECT g.id, g.name, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute, g.concurrent AS concurrent, g.use_balance AS useBalance,
+const GROUP_SELECT = `SELECT g.id, g.name, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute, g.concurrent AS concurrent, g.use_balance AS useBalance, g.system_prompt AS systemPrompt,
     (SELECT COUNT(*) FROM users WHERE group_id = g.id) AS userCount FROM model_groups g`;
 // limits: null = unlimited. dailyTokens per user and day, poolTokens for the whole group and day (both UTC days), perMinute requests per user,
 // concurrent requests running at once per user (plus the user's extraConcurrent). useBalance: every answer is paid from the user's token balance.
@@ -176,11 +177,21 @@ function normalizeLimits(limits, current) {
     return clean;
 }
 
-export function saveGroup(id, { name, items, limits }) {
+const PROMPT_MAX = 8000;
+/** The text added to the system prompt of every request of this group's users; undefined keeps it, null or "" clears it. */
+function normalizePrompt(value) {
+    if (value === undefined) return undefined;
+    if (value === null || (typeof value === 'string' && !value.trim())) return null;
+    if (typeof value !== 'string' || value.length > PROMPT_MAX) throw new ProductionError(400, `systemPrompt: text of up to ${PROMPT_MAX} characters, or null`);
+    return value.trim();
+}
+
+export function saveGroup(id, { name, items, limits, systemPrompt }) {
     const conn = db();
     const cleanName = typeof name === 'string' ? name.trim() : '';
     if (!cleanName || cleanName.length > 64) throw new ProductionError(400, 'Group name: 1-64 characters');
     const cleanItems = items === undefined ? undefined : normalizeItems(items);
+    const cleanPrompt = normalizePrompt(systemPrompt);
     const cleanLimits = limits === undefined ? undefined : normalizeLimits(limits, (id === null ? null : getGroup(id)?.limits) ?? { dailyTokens: null, poolTokens: null, perMinute: null, concurrent: null, useBalance: false });
     let groupId = id;
     try {
@@ -189,6 +200,7 @@ export function saveGroup(id, { name, items, limits }) {
             else if (!conn.prepare('UPDATE model_groups SET name = ? WHERE id = ?').run(cleanName, id).changes) throw new ProductionError(404, 'No such group', 'NOT_FOUND');
             if (cleanLimits) conn.prepare('UPDATE model_groups SET daily_tokens = ?, pool_tokens = ?, per_minute = ?, concurrent = ?, use_balance = ? WHERE id = ?')
                 .run(cleanLimits.dailyTokens, cleanLimits.poolTokens, cleanLimits.perMinute, cleanLimits.concurrent, cleanLimits.useBalance ? 1 : 0, groupId);
+            if (cleanPrompt !== undefined) conn.prepare('UPDATE model_groups SET system_prompt = ? WHERE id = ?').run(cleanPrompt, groupId);
             if (cleanItems) {
                 conn.prepare('DELETE FROM model_group_items WHERE group_id = ?').run(groupId);
                 const insert = conn.prepare('INSERT INTO model_group_items (group_id, provider, model_id) VALUES (?, ?, ?)');
@@ -220,7 +232,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 /** The limits of the user's group, or null for admins and users without a group (those are not limited here). */
 export function limitsFor(userId) {
     if (isAdmin(userId)) return null;
-    const row = db().prepare('SELECT g.id AS groupId, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute, g.concurrent AS concurrent, g.use_balance AS useBalance, u.extra_concurrent AS extraConcurrent FROM users u JOIN model_groups g ON g.id = u.group_id WHERE u.id = ?').get(userId);
+    const row = db().prepare('SELECT g.id AS groupId, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute, g.concurrent AS concurrent, g.use_balance AS useBalance, g.system_prompt AS systemPrompt, u.extra_concurrent AS extraConcurrent FROM users u JOIN model_groups g ON g.id = u.group_id WHERE u.id = ?').get(userId);
     return row && { ...row, useBalance: Boolean(row.useBalance) };
 }
 

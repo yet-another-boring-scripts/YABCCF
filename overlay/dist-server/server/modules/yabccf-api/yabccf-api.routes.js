@@ -208,6 +208,17 @@ const relay = async (req, res, url, headersFor, body, allKeys) => {
     }
 };
 
+// A group may carry a system prompt of its own (the Telegram bot uses it); it goes after what the client sent, so the client's
+// own instructions stay first. Admins' keys are never touched.
+function withPrompt(protocol, body, text) {
+    if (protocol === ANTHROPIC) body.system = Array.isArray(body.system) ? [...body.system, { type: 'text', text }] : body.system ? `${body.system}\n\n${text}` : text;
+    else if (protocol === RESPONSES) body.instructions = body.instructions ? `${body.instructions}\n\n${text}` : text;
+    else if (Array.isArray(body.messages)) {
+        const at = body.messages.findIndex((message) => message?.role !== 'system' && message?.role !== 'developer');
+        body.messages = at < 0 ? [...body.messages, { role: 'system', content: text }] : [...body.messages.slice(0, at), { role: 'system', content: text }, ...body.messages.slice(at)];
+    }
+}
+
 const handle = (protocol) => (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
     const record = findModel(protocol.provider, model, req.allowance);
@@ -220,6 +231,7 @@ const handle = (protocol) => (req, res) => {
         return apiError(res, 429, refusal[2], refusal[1]);
     }
     const body = { ...req.body, model: record.config.upstreamId || record.modelId };
+    if (req.limited?.systemPrompt) withPrompt(protocol, body, req.limited.systemPrompt);
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
     if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance)) body.stream_options = { ...body.stream_options, include_usage: true };
     const release = req.limited ? hold(req.userId) : () => {};

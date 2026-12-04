@@ -81,6 +81,8 @@ export function configFromEnv(env = process.env) {
         cryptoUrl: env.CRYPTO_PAY_URL || 'https://pay.crypt.bot/api',
         cooldownMs: 3000, // between two requests of one person that touch the server
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
+        systemPrompt: null, // set from the admin panel only; it is never kept in the repo
+        promptOn: true,
         signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
         broadcastDelayMs: 50, // between two messages of a broadcast (Telegram allows about 30 a second)
     };
@@ -141,6 +143,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             groupIds[tier] = group.id;
         }
         if (config.ownerId) store.kv.set('owner', config.ownerId);
+        await admin.pushPrompt(); // the panel's system prompt goes on the tier groups (after a restart too)
     }
 
     // ---- Telegram helpers ----------------------------------------------------------------------------------------------
