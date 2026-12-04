@@ -32,7 +32,11 @@ CREATE TABLE IF NOT EXISTS payments (
     status TEXT NOT NULL DEFAULT 'pending', external TEXT, created INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS slots (id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, until INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
+    // Columns added after the first release: databases made by an older bot get them here.
+    const have = db.prepare('PRAGMA table_info(people)').all().map((column) => column.name);
+    if (!have.includes('banned')) db.exec('ALTER TABLE people ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
     const one = (sql) => { const statement = db.prepare(sql); return (...args) => statement.get(...args); };
     const all = (sql) => { const statement = db.prepare(sql); return (...args) => statement.all(...args); };
     const run = (sql) => { const statement = db.prepare(sql); return (...args) => statement.run(...args); };

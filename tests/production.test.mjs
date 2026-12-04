@@ -639,6 +639,7 @@ test('a group runs a limited number of requests at once; extraConcurrent adds mo
 
 // ---- the keys bot (bot/keys-bot.mjs) against the real admin API, login and /v1 -------------------------------------------
 const { createBot, configFromEnv, TIERS } = await import(pathToFileURL(path.join(here, '..', 'bot', 'keys-bot.mjs')).href);
+const { parseTokens } = await import(pathToFileURL(path.join(here, '..', 'bot', 'admin.mjs')).href);
 let solReady = false; // created on first use: earlier tests list the models of codex and must not see it
 const channelMembers = new Set();
 const cryptoState = { status: 'active', invoices: 0 };
@@ -657,8 +658,9 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
             MODEL_ID: 'sol-test#2', REQUIRED_CHANNELS: '@news', OWNER_CLAIM_CODE: 'letmein', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
         }),
-        stateDb: ':memory:', cooldownMs: 0,
+        stateDb: extraEnv.STATE_DB ?? ':memory:', cooldownMs: 0, broadcastDelayMs: 0,
     };
+    const restarts = [];
     const tg = async (method, params) => {
         calls.push({ method, params });
         if (method === 'getChatMember') {
@@ -677,11 +679,11 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
         if (state.failBalance && String(url).endsWith('/balance')) return Response.json({ error: 'down' }, { status: 503 });
         return fetch(url, init);
     };
-    const bot = createBot(config, { tg, fetchImpl, now: () => state.clock, log: quiet });
+    const bot = createBot(config, { tg, fetchImpl, now: () => state.clock, log: quiet, restart: () => restarts.push(1) });
     const user = (id) => ({ id, username: `u${id}`, first_name: `N${id}` });
     const texts = (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).map((c) => c.params.text);
     return {
-        bot, calls, state, config,
+        bot, calls, state, config, restarts,
         say: async (from, text, extra = {}) => { state.uid += 1; await bot.handle({ update_id: state.uid, message: { message_id: state.uid, text, from: user(from), chat: { id: from, type: 'private' }, ...extra } }); return texts(from).at(-1); },
         press: async (from, data) => { state.uid += 1; await bot.handle({ update_id: state.uid, callback_query: { id: `cb${state.uid}`, from: user(from), data } }); return texts(from).at(-1); },
         raw: (update) => bot.handle({ update_id: ++state.uid, ...update }),
@@ -1011,4 +1013,149 @@ test('a model with several keys rotates over them, skips a refused key, and hide
     const raw = await ask(ownerKey, 'gpt-dead');
     assert.equal(raw.status, 403);
     assert.match(raw.text, /out of quota/);
+});
+
+// ---- the bot's admin panel ---------------------------------------------------------------------------------------------
+test('parseTokens reads plain numbers and k / m / b / млн suffixes', () => {
+    assert.deepEqual(['500', '5m', '2,5 млн', '1b', '3k', '1 млрд', 'abc', '', '-5', '1.5.2'].map(parseTokens), [500, 5e6, 2.5e6, 1e9, 3000, 1e9, null, null, null, null]);
+});
+
+test('admin panel: only admins get it; tokens, tier, unlimited, ban and delete work on the real server', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(7111, '/key');
+    assert.doesNotMatch(String(await w.say(7111, '/admin')), /Админ-панель/);
+    await w.press(7111, 'adm:home');
+    assert.ok(w.calls.some((c) => c.method === 'answerCallbackQuery' && /Только для админов/.test(c.params.text ?? '')));
+    assert.match(await w.say(900, '/admin'), /Админ-панель/);
+    assert.ok(w.buttons(900).includes('adm:users:all:0'));
+    await w.press(900, 'adm:users:all:0');
+    assert.ok(w.buttons(900).includes('adm:u:7111'));
+    assert.match(await w.press(900, 'adm:u:7111'), /Баланс: <b>10 млн<\/b>/);
+
+    await w.press(900, 'adm:bal:7111:add');
+    await w.say(900, '5m');
+    assert.equal((await w.usage(7111)).balance, 15e6);
+    await w.press(900, 'adm:bal:7111:sub');
+    await w.say(900, '2m');
+    assert.equal((await w.usage(7111)).balance, 13e6);
+    await w.press(900, 'adm:bal:7111:set');
+    await w.say(900, 'много');
+    assert.match(w.last(900), /нужно число/);
+    await w.say(900, '1k'); // the same question is still open
+    assert.equal((await w.usage(7111)).balance, 1000);
+
+    await w.press(900, 'adm:tier:7111:3');
+    assert.equal((await w.usage(7111)).balance, 1000 + TIERS[3].grant);
+    assert.equal(w.bot.store.one('SELECT base_tier FROM people WHERE tg_id = 7111').base_tier, 3);
+    await w.press(900, 'adm:paid:7111:30');
+    assert.equal((await w.account(7111)).groupId, w.bot.groupIds[5]);
+    await w.press(900, 'adm:paid:7111:off');
+    assert.equal((await w.account(7111)).groupId, w.bot.groupIds[3]);
+    await w.press(900, 'adm:slot:7111:1');
+    assert.equal((await w.account(7111)).extraConcurrent, 1);
+
+    await w.press(900, 'adm:ban:7111:1');
+    assert.equal((await w.account(7111)).active, false);
+    assert.match(await w.say(7111, '/me'), /Доступ закрыт/);
+    await w.press(900, 'adm:ban:7111:0');
+    assert.equal((await w.account(7111)).active, true);
+    assert.match(await w.say(7111, '/me'), /Баланс/);
+
+    await w.press(900, 'adm:rkey:7111');
+    assert.equal((await admin('GET', `/users/${(await w.account(7111)).id}/api-keys`)).json.keys.filter((key) => key.name === 'bot').length, 0);
+    await w.press(900, 'adm:delok:7111');
+    assert.equal(await w.account(7111), undefined);
+    assert.equal(w.bot.store.one('SELECT base_tier FROM people WHERE tg_id = 7111').base_tier, 0);
+    assert.match(await w.press(900, 'adm:log'), /ban/);
+});
+
+test('admin panel: settings apply at once, survive a restart, and tier limits reach the server', async () => {
+    const stateDb = path.join(os.tmpdir(), `keys-bot-${process.pid}-${Date.now()}.sqlite`);
+    const w = world({ STATE_DB: stateDb });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(7121, '/start');
+    await w.press(900, 'adm:set:price_unlimited_stars');
+    await w.say(900, 'abc');
+    assert.match(w.last(900), /нужно целое число/);
+    await w.say(900, '777');
+    assert.match(await w.say(7121, '/buy'), /Безлимит/);
+    assert.ok(w.buttons(7121).includes('buy:unlimited:stars'));
+    assert.match(w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 7121).at(-1).params.reply_markup.inline_keyboard.flat().map((b) => b.text).join(' '), /777 ⭐/);
+
+    await w.press(900, 'adm:set:price_unlimited_usdt');
+    await w.say(900, '4,5');
+    assert.ok(!w.buttons(7121).includes('buy:unlimited:crypto'));
+    await w.press(900, 'adm:set:crypto_token');
+    await w.say(900, 'cp-secret-token-123');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage'), 'a message with a token is deleted');
+    await w.say(7121, '/buy');
+    assert.ok(w.buttons(7121).includes('buy:unlimited:crypto'));
+    assert.doesNotMatch(await w.press(900, 'adm:env'), /cp-secret-token-123/);
+
+    await w.press(900, 'adm:set:t4_concurrent');
+    await w.say(900, '3');
+    assert.equal((await admin('GET', '/groups')).json.groups.find((g) => g.name === 'Tier 4 Verified').limits.concurrent, 3);
+    await w.press(900, 'adm:set:channels');
+    await w.say(900, '@alpha1, -1001234567890');
+    assert.deepEqual(w.bot.admin.FIELDS.channels.read(), '@alpha1, -1001234567890');
+    await w.press(900, 'adm:set:tier2_days');
+    await w.say(900, '1');
+    assert.match(await w.say(7121, '/tiers'), /Нужно: 1 дн\./);
+    await w.press(900, 'adm:set:signups');
+    assert.match(await w.say(7122, '/key'), /Набор закрыт/);
+    assert.equal(await w.account(7122), undefined);
+    await w.press(900, 'adm:set:signups');
+
+    // a new bot on the same file starts with the panel's values, and puts the saved tier limit on the server again
+    await admin('PATCH', `/groups/${w.bot.groupIds[4]}`, { limits: { concurrent: 2 } });
+    const again = world({ STATE_DB: stateDb, PRICE_STARS: '500' });
+    await again.bot.prepare();
+    assert.ok(again.buttons(7121).length >= 0);
+    await again.say(7121, '/buy');
+    assert.match(again.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 7121).at(-1).params.reply_markup.inline_keyboard.flat().map((b) => b.text).join(' '), /777 ⭐/);
+    assert.equal((await admin('GET', '/groups')).json.groups.find((g) => g.name === 'Tier 4 Verified').limits.concurrent, 3);
+    await admin('PATCH', `/groups/${w.bot.groupIds[4]}`, { limits: { concurrent: 2 } });
+    again.bot.store.close();
+    w.bot.store.close();
+});
+
+test('admin panel: broadcast skips banned people, admins can be added, applications, restart and the log', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    for (const id of [7211, 7212, 7213]) await w.say(id, '/key');
+    await w.press(900, 'adm:ban:7212:1');
+    await w.press(900, 'adm:bcf:all');
+    await w.say(900, 'Привет <b>всем</b>');
+    await w.press(900, 'adm:bcgo');
+    await w.bot.admin.idle();
+    assert.ok(w.texts(7211).includes('Привет <b>всем</b>'));
+    assert.ok(!w.texts(7212).includes('Привет <b>всем</b>'));
+    assert.match(w.last(900), /доставлено 3/); // 7211, 7213 and the owner; the banned 7212 is skipped
+
+    await w.press(900, 'adm:addadmin');
+    await w.say(900, '7213');
+    assert.match(await w.say(7213, '/admin'), /Админ-панель/);
+    await w.press(7213, 'adm:admins');
+    assert.doesNotMatch(String(w.last(7213)), /Админы/); // adding admins is the owner's
+    await w.press(7213, 'adm:users:all:0');
+    assert.ok(w.buttons(7213).includes('adm:u:7211'));
+
+    await w.press(7211, 'apply:3');
+    await w.say(7211, 'Нужен доступ для работы');
+    const id = w.bot.store.one("SELECT id FROM applications WHERE status = 'pending'").id;
+    assert.match(await w.press(7213, 'adm:apps'), new RegExp(`№${id}`));
+    await w.press(7213, `app:ok:${id}`); // an admin decides, not only the owner
+    assert.equal(w.bot.store.one('SELECT base_tier FROM people WHERE tg_id = 7211').base_tier, 3);
+
+    assert.match(await w.press(900, 'adm:stats'), /Людей: 4/);
+    assert.match(await w.press(900, 'adm:server'), /на связи/);
+    await w.press(900, 'adm:restartok');
+    assert.equal(w.restarts.length, 1);
+    await w.press(7213, 'adm:restartok');
+    assert.equal(w.restarts.length, 2); // an admin may restart too
+    assert.match(await w.press(900, 'adm:log'), /broadcast/);
 });

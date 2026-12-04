@@ -65,3 +65,29 @@ Payments: Stars need nothing else. Crypto invoices are polled every 30 s, so no 
 - The selfie is forwarded to the owner's chat and not kept by the bot (Telegram keeps it in that chat).
 - The bot shows the full key once and does not store it. The server keeps `ck_` keys as CloudCLI does, so protect its database.
 - Tokens decided while the server is unreachable are stored in the bot's memory and credited by the next tick.
+
+## Admin panel (`/admin`)
+
+The owner (and the admins the owner adds) get a button menu inside Telegram. Nothing needs a restart:
+
+- **Users**: list with filters (all, with key, paid, banned, new, by tier), search by id, @username or name. A card shows the tier,
+  balance and today's usage from the server, the key preview, slots and check-in. Buttons: add / subtract / set tokens (`5m`, `500k`,
+  `2,5 млн`, `1b`), change tier (up gives the tier's reward, down only moves), unlimited +7/+30/+90 days or off, extra slot +1/−1,
+  reset check-in, revoke the key, write to the person, ban / unban (also switches the server account off), delete the account.
+- **Applications**: pending tier 3/4 applications with approve / reject (admins may decide, not only the owner).
+- **Payments**: the last 10; a pending one can be accepted by hand or cancelled.
+- **Statistics**, **Server** (connection, groups and their limits, credits waiting, run the clock now, re-check everyone's group,
+  restart the bot) and **Log** of every admin action.
+- **Tiers and limits**: reward, check-in, weekly amount and simultaneous requests per tier (the last goes to the server group at
+  once), days in the bot before tier 2, channels for tier 2.
+- **Prices and payment**: prices in ⭐ and USDT for both products, paid days, the Crypto Pay token (the message with it is deleted).
+- **Settings / ENV**: every setting with its current value (secrets masked); the editable ones are marked ✏️ when the panel
+  overrides the env file. Also the switch for new keys (`SIGNUPS=closed` in the env file does the same at start).
+- **Broadcast**: to everyone or a group (banned people are skipped); a preview first, then it is sent in the background at about
+  20 messages a second.
+- **Admins** (owner only): add or remove admins by Telegram id.
+
+Values set in the panel are stored in the bot's SQLite file and win over the env file; "reset panel changes" clears them (the env
+values come back after a restart). The Telegram token, the server login, the model and the state file stay in the env file.
+At start the bot puts each tier's simultaneous-request limit on the server group, so a value changed by hand in the web `/admin`
+is overwritten by the bot's own. The SQLite file holds the Crypto Pay token when it was set from the panel: keep it private (0600).

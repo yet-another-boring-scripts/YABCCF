@@ -6,22 +6,23 @@
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { cryptoPay } from './crypto-pay.mjs';
+import { createAdmin } from './admin.mjs';
 import { openStore } from './store.mjs';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
 const KEY_NAME = 'bot';
-const TIER_2_AFTER = 3 * DAY; // days in the bot before tier 2
 
 // grant: tokens credited once when the tier is reached. checkin: tokens a day for /checkin. weekly: the balance is set to this every week.
 // concurrent: requests that may run at once (parallel sub-agents count). unlimited: the group does not spend the balance.
-export const TIERS = {
+const DEFAULT_TIERS = {
     1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 10_000_000 },
     2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 100_000_000, checkin: 5_000_000 },
     3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000 },
     4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000 },
     5: { name: 'Безлимит', group: 'Tier 5 Paid', concurrent: 5, unlimited: true },
 };
+export const TIERS = DEFAULT_TIERS;
 
 const PRODUCTS = {
     unlimited: { title: 'Безлимит (тир 5)', note: 'без лимита токенов, 5 запросов одновременно' },
@@ -79,12 +80,19 @@ export function configFromEnv(env = process.env) {
         cryptoToken: env.CRYPTO_PAY_TOKEN || null, // @CryptoBot / @send: create an app there with /pay
         cryptoUrl: env.CRYPTO_PAY_URL || 'https://pay.crypt.bot/api',
         cooldownMs: 3000, // between two requests of one person that touch the server
+        tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
+        signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
+        broadcastDelayMs: 50, // between two messages of a broadcast (Telegram allows about 30 a second)
     };
 }
 
-export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log = console } = {}) {
+export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, log = console, restart = () => {} } = {}) {
+    const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
+    const TIERS = structuredClone(DEFAULT_TIERS);
     const store = openStore(config.stateDb);
-    const crypto = config.cryptoToken ? cryptoPay({ token: config.cryptoToken, baseUrl: config.cryptoUrl, fetchImpl }) : null;
+    let crypto = null;
+    const setCrypto = (cryptoToken) => { crypto = cryptoToken ? cryptoPay({ token: cryptoToken, baseUrl: config.cryptoUrl, fetchImpl }) : null; };
+    setCrypto(config.cryptoToken);
     const groupIds = {}; // tier -> group id on the server
     const lastAsk = new Map();
     let token = null;
@@ -129,6 +137,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
             else if (!group.items.some((item) => item.provider === config.provider && (item.modelId === config.modelId || item.modelId === '*'))) {
                 log.warn?.(`group "${spec.group}" does not hold ${config.provider}/${config.modelId}: its users cannot use the model`);
             }
+            else if (group.limits?.concurrent !== spec.concurrent) await api('PATCH', `/groups/${group.id}`, { limits: { concurrent: spec.concurrent } }); // the panel changed it
             groupIds[tier] = group.id;
         }
         if (config.ownerId) store.kv.set('owner', config.ownerId);
@@ -189,7 +198,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
     /** The person's account on the server; null when sign-ups are closed (MAX_PEOPLE). */
     async function ensureAccount(p) {
         if (p.account_id) return p.account_id;
-        if (store.one('SELECT COUNT(*) AS n FROM people WHERE account_id IS NOT NULL').n >= config.maxPeople) return null;
+        if (!config.signups || store.one('SELECT COUNT(*) AS n FROM people WHERE account_id IS NOT NULL').n >= config.maxPeople) return null;
         const username = `tg${p.tg_id}`;
         let accountId;
         let created = true;
@@ -226,7 +235,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
     ];
     const tierLines = () => [
         `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
-        `2 · Участник: ${fmt(TIERS[2].grant)} сразу и ${fmt(TIERS[2].checkin)} в день за чекин. Нужно: 3 дня в боте${config.channels.length ? ' и подписка на каналы' : ''}`,
+        `2 · Участник: ${fmt(TIERS[2].grant)} сразу и ${fmt(TIERS[2].checkin)} в день за чекин. Нужно: ${config.tier2Days} дн. в боте${config.channels.length ? ' и подписка на каналы' : ''}`,
         `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: заявка, решает владелец`,
         `4 · Проверенный: ${fmt(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`,
         '5 · Безлимит: без лимита токенов, платный (⭐ Stars или крипта)',
@@ -236,7 +245,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
     ].join('\n');
 
     async function start(p) {
-        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.'].join('\n'), menu);
+        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.', ...(admin.isAdmin(p.tg_id) ? ['', '/admin: панель админа'] : [])].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
@@ -314,11 +323,11 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         if (p.base_tier >= 2) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
         if (p.base_tier === 0) return say(p.tg_id, 'Сначала возьми пробный ключ: /key.', menu);
         if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
-        const waitDays = Math.ceil((p.first_seen + TIER_2_AFTER - now()) / DAY);
+        const waitDays = Math.ceil((p.first_seen + config.tier2Days * DAY - now()) / DAY);
         const missing = await subscriptions(p.tg_id);
         if (waitDays > 0 || missing.length) {
             const lines = ['Тир 2 пока недоступен:'];
-            if (waitDays > 0) lines.push(`• в боте нужно побыть 3 дня, осталось ${waitDays}`);
+            if (waitDays > 0) lines.push(`• в боте нужно побыть ${config.tier2Days} дн., осталось ${waitDays}`);
             if (missing.length) lines.push(`• подпишись: ${missing.map(esc).join(', ')}`);
             return say(p.tg_id, lines.join('\n'), [[button('Проверить снова', 'up:2')]]);
         }
@@ -379,7 +388,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
     }
 
     async function decide(query, verdict, id) {
-        if (query.from.id !== ownerId()) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только владелец решает заявки.' });
+        if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Заявки решает владелец.' });
         const app = store.one('SELECT * FROM applications WHERE id = ?', id);
         if (!app || !store.run("UPDATE applications SET status = ?, decided = ? WHERE id = ? AND status = 'pending'", verdict === 'ok' ? 'approved' : 'rejected', now(), id).changes) {
             return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Эта заявка уже решена.' });
@@ -451,6 +460,10 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         return applyPayment(id, paid.telegram_payment_charge_id);
     }
 
+    // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
+    const admin = createAdmin({ config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
+    admin.applySaved();
+
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
         '/start': (p) => start(p), '/help': (p) => start(p),
@@ -460,13 +473,20 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/buy': (p) => buyCommand(p),
+        '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
     };
 
     async function onCallback(query) {
         const [kind, a, b] = (query.data ?? '').split(':');
         if (kind === 'app') return decide(query, a, Number(b));
+        if (kind === 'adm') {
+            if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
+            await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+            return admin.callback(query);
+        }
         await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
         const p = touch(query.from);
+        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
         if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p) }[a]?.();
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
@@ -478,7 +498,9 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         const text = (message.text ?? '').trim();
         const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
         const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
+        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
         if (command === '/cancel') {
+            admin.clearAwait(p.tg_id);
             store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
             return say(p.tg_id, 'Отменено.', menu);
         }
@@ -491,8 +513,10 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         }
         if (command && commands[command]) {
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
+            admin.clearAwait(p.tg_id);
             return commands[command](p);
         }
+        if (!command && admin.waiting(p.tg_id)) return admin.input(p.tg_id, message);
         if (session && !command) return formInput(p, message, session);
     }
 
@@ -547,7 +571,7 @@ export function createBot(config, { tg, fetchImpl = fetch, now = Date.now, log =
         }
     }
 
-    return { prepare, store, handle: (update) => exclusive(() => handleNow(update)), tick: () => exclusive(tickNow), groupIds };
+    return { prepare, store, admin, handle: (update) => exclusive(() => handleNow(update)), tick: () => exclusive(tickNow), groupIds };
 }
 
 // ---- Telegram long polling -----------------------------------------------------------------------------------------------
@@ -561,7 +585,7 @@ const telegram = (botToken) => async (method, params = {}, timeoutMs = 20_000) =
 async function main() {
     const config = configFromEnv();
     const call = telegram(config.telegramToken);
-    const bot = createBot(config, { tg: call });
+    const bot = createBot(config, { tg: call, restart: () => setTimeout(() => process.exit(0), 500) });
     await bot.prepare();
     let offset = Number(bot.store.kv.get('offset') ?? 0);
     setInterval(() => bot.tick().catch((error) => console.error(`tick: ${error.message}`)), 30_000);
