@@ -157,11 +157,13 @@ const meterOf = (stream, requestBytes) => {
 };
 
 // A key that the upstream refuses (out of quota, revoked, rate limited) is left alone for a while and the next key of the model is tried.
+const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
-const relay = async (req, res, url, headersFor, body, keys) => {
+const relay = async (req, res, url, headersFor, body, allKeys) => {
+    const keys = allKeys.slice(0, KEY_TRIES);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     const hidden = req.userId !== undefined; // admins see the real errors

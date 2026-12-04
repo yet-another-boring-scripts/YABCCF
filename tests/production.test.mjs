@@ -1002,6 +1002,12 @@ test('a model with several keys rotates over them, skips a refused key, and hide
     assert.equal(hidden.json.error.message, 'Ошибка на стороне провайдера, попробуйте позже');
     assert.equal(hidden.text.includes('quota'), false);
     const ownerKey = db.apiKeysDb.createApiKey(owner.id, 'v1').apiKey;
+    // seven dead keys: five are tried, then the error
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-seven', model: 'gpt-seven', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: Array.from({ length: 7 }, (_, i) => `DEAD-S${i}`).join(',') } });
+    await admin('PATCH', `/groups/${group.id}`, { items: ['gpt-two', 'gpt-mixed', 'gpt-dead', 'gpt-seven'].map((modelId) => ({ provider: 'codex', modelId })) });
+    const tried = upstreamHeaders.length;
+    assert.equal((await ask(userKey, 'gpt-seven')).status, 502);
+    assert.equal(upstreamHeaders.length - tried, 5);
     const raw = await ask(ownerKey, 'gpt-dead');
     assert.equal(raw.status, 403);
     assert.match(raw.text, /out of quota/);
