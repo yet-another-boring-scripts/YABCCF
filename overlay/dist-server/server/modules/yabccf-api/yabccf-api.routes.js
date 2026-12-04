@@ -1,5 +1,6 @@
 import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
+import { allowanceFor, isAdmin, isProductionMode, modelAllowed } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
@@ -20,6 +21,12 @@ router.use((req, res, next) => {
     const key = clientKey(req);
     const user = key.startsWith('ck_') ? apiKeysDb.validateApiKey(key) : undefined;
     if (!user) return apiError(res, 401, 'authentication_error', 'Invalid API key.');
+    // Production Server mode: a user's key reaches only the models of their group (admins: all). Off: only admins' keys work.
+    req.allowance = null;
+    if (!isAdmin(user.id)) {
+        if (!isProductionMode()) return apiError(res, 403, 'permission_error', 'Production mode is off.');
+        req.allowance = allowanceFor(user.id);
+    }
     next();
 });
 
@@ -72,7 +79,7 @@ const relay = async (req, res, url, headers, body) => {
 const handle = (protocol) => (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
     const record = providerModelsDb.findCustomProviderModelByModelId(protocol.provider, model);
-    if (!usable(record)) {
+    if (!usable(record) || !modelAllowed(req.allowance, protocol.provider, model)) {
         return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
     const body = { ...req.body, model: record.config.upstreamId || record.modelId };
@@ -81,9 +88,9 @@ const handle = (protocol) => (req, res) => {
 
 router.get('/models', (req, res) => {
     const data = [
-        ...providerModelsDb.listCustomProviderModels(ANTHROPIC.provider),
-        ...providerModelsDb.listCustomProviderModels(OPENAI.provider),
-    ].filter(usable).map((record) => ({ type: 'model', id: record.modelId, display_name: record.model, object: 'model', created: 0, owned_by: 'yabccf' }));
+        ...providerModelsDb.listCustomProviderModels(ANTHROPIC.provider).map((record) => ({ record, provider: ANTHROPIC.provider })),
+        ...providerModelsDb.listCustomProviderModels(OPENAI.provider).map((record) => ({ record, provider: OPENAI.provider })),
+    ].filter(({ record, provider }) => usable(record) && modelAllowed(req.allowance, provider, record.modelId)).map(({ record }) => ({ type: 'model', id: record.modelId, display_name: record.model, object: 'model', created: 0, owned_by: 'yabccf' }));
     res.json({ object: 'list', data, has_more: false, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null });
 });
 

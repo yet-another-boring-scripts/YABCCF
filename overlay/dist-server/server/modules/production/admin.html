@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>YABCCF admin</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f1115; --card:#181b22; --line:#2a2f3a; --text:#e6e8ee; --dim:#8b93a5; --accent:#6aa3ff; --bad:#ff6b6b; --ok:#5fd38d; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--text); }
+  main { max-width:1000px; margin:0 auto; padding:20px 16px 60px; }
+  h1 { font-size:20px; margin:0; } h2 { font-size:15px; margin:0 0 12px; }
+  header { display:flex; align-items:center; justify-content:space-between; margin-bottom:20px; gap:12px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:7px 6px; border-bottom:1px solid var(--line); vertical-align:middle; }
+  th { color:var(--dim); font-weight:500; font-size:12px; }
+  input, select, button, textarea { font:inherit; color:var(--text); background:#0f1218; border:1px solid var(--line); border-radius:6px; padding:6px 9px; }
+  button { cursor:pointer; background:#222735; } button:hover { border-color:var(--accent); }
+  button.danger { color:var(--bad); } button.primary { background:var(--accent); color:#06101f; border-color:var(--accent); }
+  .row { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
+  .dim { color:var(--dim); } .ok { color:var(--ok); } .bad { color:var(--bad); }
+  .tag { display:inline-block; padding:1px 7px; border:1px solid var(--line); border-radius:99px; font-size:12px; margin:2px 4px 2px 0; }
+  .zone { border-color:#5a2a2a; } .zone h2 { color:var(--bad); }
+  #msg { position:fixed; right:16px; bottom:16px; max-width:420px; background:#222735; border:1px solid var(--line); padding:10px 14px; border-radius:8px; display:none; white-space:pre-wrap; word-break:break-all; }
+  #login { max-width:340px; margin:12vh auto; } #login input { width:100%; margin-bottom:8px; }
+  .hidden { display:none !important; }
+  .secret { font-family:ui-monospace, monospace; background:#0f1218; padding:8px; border-radius:6px; word-break:break-all; user-select:all; }
+</style>
+</head>
+<body>
+<main>
+  <div id="login" class="hidden">
+    <section>
+      <h2>YABCCF admin</h2>
+      <input id="u" placeholder="Username" autocomplete="username">
+      <input id="p" type="password" placeholder="Password" autocomplete="current-password">
+      <button class="primary" id="go" style="width:100%">Sign in</button>
+    </section>
+  </div>
+  <div id="app" class="hidden">
+    <header><h1>YABCCF admin</h1><div class="row"><span class="dim" id="who"></span><button id="out">Sign out</button></div></header>
+    <div id="panels">
+      <section><h2>Users</h2><div id="users"></div>
+        <form id="newUser" class="row" style="margin-top:12px">
+          <input name="username" placeholder="Username" required minlength="3" maxlength="64" autocomplete="off">
+          <input name="password" type="password" placeholder="Password (8+)" required minlength="8" autocomplete="new-password">
+          <select name="groupId"></select>
+          <label class="row dim"><input type="checkbox" name="admin"> admin</label>
+          <button class="primary">Create user</button>
+        </form>
+      </section>
+      <section><h2>Model groups</h2><div id="groups"></div>
+        <form id="newGroup" class="row" style="margin-top:12px"><input name="name" placeholder="Group name" required maxlength="64" autocomplete="off"><button class="primary">Create group</button></form>
+      </section>
+    </div>
+    <section class="zone"><h2>DANGER ZONE</h2>
+      <p class="dim">Production Server mode gives every non-admin user a separate workspace (own chats, projects and files) and closes self-registration. Turning it off stops all user workspaces and blocks their logins; their data stays on disk.</p>
+      <div class="row"><span id="modeState"></span><button id="mode" class="danger"></button></div>
+    </section>
+  </div>
+</main>
+<div id="msg"></div>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const TOKEN_KEY = 'auth-token'; // the same key the chat app uses, so one sign-in serves both
+let token = localStorage.getItem(TOKEN_KEY);
+let state = { enabled: false, users: [], groups: [], catalog: { providers: [], customModels: [] } };
+
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (k.startsWith('on')) el.addEventListener(k.slice(2), v); else if (v === true) el.setAttribute(k, ''); else if (v !== false && v != null) el.setAttribute(k, v);
+  }
+  for (const kid of kids.flat()) if (kid != null) el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+let msgTimer;
+function say(text, bad) { const m = $('msg'); m.textContent = text; m.style.display = 'block'; m.style.borderColor = bad ? 'var(--bad)' : 'var(--line)'; clearTimeout(msgTimer); msgTimer = setTimeout(() => { m.style.display = 'none'; }, bad ? 7000 : 3500); }
+
+async function api(method, path, body) {
+  const res = await fetch('/api/admin' + path, { method, headers: { authorization: 'Bearer ' + token, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+  const fresh = res.headers.get('X-Refreshed-Token'); if (fresh) { token = fresh; localStorage.setItem(TOKEN_KEY, fresh); }
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { signedOut(); throw new Error('Signed out'); }
+  if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+  return data;
+}
+const act = (fn) => async (...args) => { try { await fn(...args); } catch (e) { say(e.message, true); } };
+
+function signedOut() { token = null; localStorage.removeItem(TOKEN_KEY); $('app').classList.add('hidden'); $('login').classList.remove('hidden'); }
+
+async function load() {
+  const status = await api('GET', '/status');
+  state.enabled = status.enabled;
+  $('who').textContent = status.user.username;
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  $('panels').classList.toggle('hidden', !state.enabled);
+  $('modeState').textContent = state.enabled ? 'Production mode is ON' : 'Production mode is OFF';
+  $('modeState').className = state.enabled ? 'ok' : 'dim';
+  $('mode').textContent = state.enabled ? 'Turn off' : 'Turn on';
+  if (!state.enabled) return;
+  const [u, g, c] = await Promise.all([api('GET', '/users'), api('GET', '/groups'), api('GET', '/models')]);
+  state.users = u.users; state.groups = g.groups; state.catalog = c;
+  renderUsers(); renderGroups();
+}
+
+function groupSelect(value, onchange) {
+  const sel = h('select', { onchange }, h('option', { value: '' }, '— no models —'), state.groups.map((g) => h('option', { value: g.id }, g.name)));
+  sel.value = value == null ? '' : String(value); return sel;
+}
+
+function renderUsers() {
+  const sel = document.querySelector('#newUser [name=groupId]'); sel.replaceChildren(h('option', { value: '' }, '— no models —'), ...state.groups.map((g) => h('option', { value: g.id }, g.name)));
+  $('users').replaceChildren(h('table', {},
+    h('thead', {}, h('tr', {}, ['User', 'Role', 'Model group', 'Workspace', ''].map((t) => h('th', {}, t)))),
+    h('tbody', {}, state.users.map((u) => h('tr', {},
+      h('td', {}, u.username, u.active ? '' : h('span', { class: 'tag bad' }, 'disabled')),
+      h('td', {}, u.role),
+      h('td', {}, u.role === 'admin' ? h('span', { class: 'dim' }, 'all models') : groupSelect(u.groupId, act((e) => patchUser(u, { groupId: e.target.value === '' ? null : Number(e.target.value) })))),
+      h('td', {}, u.instance === 'main' ? h('span', { class: 'dim' }, 'main') : [h('span', { class: u.instance === 'running' ? 'ok' : 'dim' }, u.instance), ' ', u.instance === 'running' ? h('button', { onclick: act(() => stopInstance(u)) }, 'Stop') : null]),
+      h('td', { class: 'row' },
+        h('button', { onclick: act(() => keysDialog(u)) }, 'Keys'),
+        h('button', { onclick: act(() => resetPassword(u)) }, 'Password'),
+        h('button', { onclick: act(() => patchUser(u, { role: u.role === 'admin' ? 'user' : 'admin' })) }, u.role === 'admin' ? 'Make user' : 'Make admin'),
+        h('button', { onclick: act(() => patchUser(u, { active: !u.active })) }, u.active ? 'Disable' : 'Enable'),
+        h('button', { class: 'danger', onclick: act(() => removeUser(u)) }, 'Delete')))))));
+}
+
+const patchUser = async (u, patch) => { await api('PATCH', '/users/' + u.id, patch); await load(); };
+const stopInstance = async (u) => { await api('POST', '/users/' + u.id + '/instance/stop'); await load(); };
+async function resetPassword(u) {
+  const p = prompt('New password for ' + u.username + ' (8+ characters). Old sign-ins stay valid until they expire (7 days).'); if (!p) return;
+  await api('POST', '/users/' + u.id + '/password', { password: p }); say('Password changed');
+}
+async function removeUser(u) {
+  if (prompt('Type the username "' + u.username + '" to delete the account. Chats and files stay on the server disk.') !== u.username) return;
+  await api('DELETE', '/users/' + u.id); await load();
+}
+
+async function keysDialog(u) {
+  const { keys } = await api('GET', '/users/' + u.id + '/api-keys');
+  const box = h('section', { style: 'position:fixed;inset:10% 10%;overflow:auto;z-index:5;border-color:var(--accent)' },
+    h('div', { class: 'row', style: 'justify-content:space-between' }, h('h2', {}, 'API keys of ' + u.username + ' (for /v1 and /api/agent)'), h('button', { onclick: () => box.remove() }, 'Close')),
+    h('table', {}, h('tbody', {}, keys.length ? keys.map((k) => h('tr', {}, h('td', {}, k.name), h('td', { class: 'dim' }, k.preview), h('td', { class: 'dim' }, k.lastUsed ? 'used ' + k.lastUsed : 'never used'),
+      h('td', {}, h('button', { class: 'danger', onclick: act(async () => { await api('DELETE', '/users/' + u.id + '/api-keys/' + k.id); box.remove(); await keysDialog(u); }) }, 'Delete')))) : h('tr', {}, h('td', { class: 'dim' }, 'No keys yet')))),
+    h('form', { class: 'row', style: 'margin-top:12px', onsubmit: act(async (e) => { e.preventDefault(); const name = e.target.name.value;
+      const { key } = await api('POST', '/users/' + u.id + '/api-keys', { name });
+      box.append(h('p', {}, 'Copy it now, it is not shown again:'), h('div', { class: 'secret' }, key.key)); e.target.reset(); }) },
+      h('input', { name: 'name', placeholder: 'Key name', required: true, maxlength: 64 }), h('button', { class: 'primary' }, 'Create key')));
+  document.body.append(box);
+}
+
+function renderGroups() {
+  $('groups').replaceChildren(...state.groups.map((g) => {
+    const chips = g.items.length ? g.items.map((i) => h('span', { class: 'tag' }, i.provider + ' / ' + (i.modelId === '*' ? 'all models' : i.modelId), ' ',
+      h('a', { href: '#', onclick: act((e) => { e.preventDefault(); return saveItems(g, g.items.filter((x) => x !== i)); }) }, '✕'))) : [h('span', { class: 'dim' }, 'No models: members cannot run anything')];
+    const providers = h('select', {}, state.catalog.providers.map((p) => h('option', { value: p }, p)));
+    const models = h('select', {});
+    const fill = () => models.replaceChildren(h('option', { value: '*' }, 'all models'), ...state.catalog.customModels.filter((m) => m.provider === providers.value).map((m) => h('option', { value: m.modelId }, m.name + ' (' + m.modelId + ')')));
+    providers.addEventListener('change', fill); fill();
+    return h('div', { style: 'border-top:1px solid var(--line);padding:10px 0' },
+      h('div', { class: 'row', style: 'justify-content:space-between' }, h('strong', {}, g.name, ' ', h('span', { class: 'dim' }, g.userCount + ' user(s)')),
+        h('span', { class: 'row' }, h('button', { onclick: act(() => renameGroup(g)) }, 'Rename'), h('button', { class: 'danger', onclick: act(() => dropGroup(g)) }, 'Delete'))),
+      h('div', {}, chips),
+      h('div', { class: 'row', style: 'margin-top:6px' }, providers, models, h('button', { onclick: act(() => saveItems(g, [...g.items, { provider: providers.value, modelId: models.value }])) }, 'Add')));
+  }));
+}
+const saveItems = async (g, items) => { await api('PATCH', '/groups/' + g.id, { items }); await load(); };
+async function renameGroup(g) { const name = prompt('Group name', g.name); if (!name) return; await api('PATCH', '/groups/' + g.id, { name }); await load(); }
+async function dropGroup(g) { if (!confirm('Delete group "' + g.name + '"? Its users will have no models.')) return; await api('DELETE', '/groups/' + g.id); await load(); }
+
+$('newUser').addEventListener('submit', act(async (e) => {
+  e.preventDefault(); const f = e.target;
+  await api('POST', '/users', { username: f.username.value, password: f.password.value, role: f.admin.checked ? 'admin' : 'user', groupId: f.groupId.value === '' ? null : Number(f.groupId.value) });
+  f.reset(); await load(); say('User created');
+}));
+$('newGroup').addEventListener('submit', act(async (e) => { e.preventDefault(); await api('POST', '/groups', { name: e.target.name.value, items: [] }); e.target.reset(); await load(); }));
+$('mode').addEventListener('click', act(async () => {
+  const next = !state.enabled;
+  if (!confirm(next ? 'Turn Production Server mode on?' : 'Turn Production Server mode off? User workspaces will stop and their logins will be blocked.')) return;
+  await api('PUT', '/mode', { enabled: next }); await load();
+}));
+$('out').addEventListener('click', () => { signedOut(); });
+$('go').addEventListener('click', act(async () => {
+  const res = await fetch('/api/auth/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.token) throw new Error(data.error?.message || data.error || 'Sign-in failed');
+  token = data.token; $('p').value = '';
+  try { await load(); localStorage.setItem(TOKEN_KEY, token); } catch (e) { token = null; throw new Error(e.message === 'Admin only' ? 'This account is not an admin' : e.message); }
+}));
+$('p').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('go').click(); });
+
+(async () => { if (token) { try { await load(); return; } catch { token = null; } } $('login').classList.remove('hidden'); })();
+</script>
+</body>
+</html>

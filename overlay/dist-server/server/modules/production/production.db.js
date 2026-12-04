@@ -1,0 +1,212 @@
+// Production Server mode data: the mode flag, user roles, model groups and the per-instance model allowance.
+// Tables and columns are created on first use, so there is no separate migration step.
+import { getConnection } from '../database/connection.js';
+import { appConfigDb } from '../database/repositories/app-config.js';
+
+const MODE_KEY = 'production_mode:v1';
+/** Key in a user's own instance DB: JSON list of {provider, modelId}. Absent = no limit (the admin's main instance). */
+export const ALLOWED_KEY = 'yabccf_allowed_models:v1';
+
+export class ProductionError extends Error {
+    constructor(status, message, code = 'BAD_REQUEST') {
+        super(message);
+        this.status = status;
+        this.code = code;
+    }
+}
+
+let readyFor;
+const db = () => {
+    const conn = getConnection();
+    if (readyFor !== conn) {
+        conn.exec(`
+CREATE TABLE IF NOT EXISTS model_groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS model_group_items (
+    group_id INTEGER NOT NULL,
+    provider TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    PRIMARY KEY (group_id, provider, model_id)
+);`);
+        const columns = new Set(conn.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
+        if (!columns.has('role')) conn.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
+        if (!columns.has('group_id')) conn.exec('ALTER TABLE users ADD COLUMN group_id INTEGER');
+        readyFor = conn;
+    }
+    return conn;
+};
+
+// ---- mode ----------------------------------------------------------------------------------------------------------
+export const isProductionMode = () => appConfigDb.get(MODE_KEY) === '1';
+export const setProductionMode = (enabled) => {
+    appConfigDb.set(MODE_KEY, enabled ? '1' : '0');
+    if (enabled) ensureAdmin();
+};
+
+// ---- users ---------------------------------------------------------------------------------------------------------
+const USER_SELECT = `SELECT u.id, u.username, u.role, u.group_id AS groupId, g.name AS groupName, u.is_active AS active,
+    u.created_at AS createdAt, u.last_login AS lastLogin
+    FROM users u LEFT JOIN model_groups g ON g.id = u.group_id`;
+const publicUser = (row) => row && { ...row, active: Boolean(row.active) };
+
+/** Keeps at least one active admin: the lowest-id active user is promoted when none is left (e.g. the only user before this mode existed). */
+export function ensureAdmin() {
+    const conn = db();
+    if (conn.prepare("SELECT 1 FROM users WHERE role = 'admin' AND is_active = 1").get()) return;
+    conn.prepare("UPDATE users SET role = 'admin' WHERE id = (SELECT id FROM users WHERE is_active = 1 ORDER BY id LIMIT 1)").run();
+}
+
+export const listUsers = () => db().prepare(`${USER_SELECT} ORDER BY u.id`).all().map(publicUser);
+export const getUser = (id) => publicUser(db().prepare(`${USER_SELECT} WHERE u.id = ?`).get(id));
+export const isAdmin = (userId) => {
+    ensureAdmin();
+    return db().prepare("SELECT 1 FROM users WHERE id = ? AND role = 'admin' AND is_active = 1").get(userId) !== undefined;
+};
+const activeAdmins = () => db().prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin' AND is_active = 1").get().n;
+
+export const USERNAME = /^[A-Za-z0-9._-]{3,64}$/;
+export const MIN_PASSWORD = 8;
+
+export function createUser({ username, passwordHash, role = 'user', groupId = null }) {
+    if (!USERNAME.test(username || '')) throw new ProductionError(400, 'Username: 3-64 characters, letters, digits, . _ -');
+    if (role !== 'admin' && role !== 'user') throw new ProductionError(400, 'role must be "admin" or "user"');
+    if (groupId !== null && !db().prepare('SELECT 1 FROM model_groups WHERE id = ?').get(groupId)) throw new ProductionError(400, 'Unknown group');
+    try {
+        const result = db().prepare('INSERT INTO users (username, password_hash, role, group_id) VALUES (?, ?, ?, ?)').run(username, passwordHash, role, groupId);
+        return getUser(result.lastInsertRowid);
+    }
+    catch (error) {
+        if (String(error?.code).startsWith('SQLITE_CONSTRAINT')) throw new ProductionError(409, 'Username already exists', 'CONFLICT');
+        throw error;
+    }
+}
+
+export function updateUser(id, patch) {
+    const conn = db();
+    const user = getUser(id);
+    if (!user) throw new ProductionError(404, 'No such user', 'NOT_FOUND');
+    const next = { role: patch.role ?? user.role, groupId: patch.groupId === undefined ? user.groupId : patch.groupId, active: patch.active ?? user.active };
+    if (next.role !== 'admin' && next.role !== 'user') throw new ProductionError(400, 'role must be "admin" or "user"');
+    if (typeof next.active !== 'boolean') throw new ProductionError(400, 'active must be true or false');
+    if (next.groupId !== null && !conn.prepare('SELECT 1 FROM model_groups WHERE id = ?').get(next.groupId)) throw new ProductionError(400, 'Unknown group');
+    const stillAdmin = next.role === 'admin' && next.active;
+    if (user.role === 'admin' && user.active && !stillAdmin && activeAdmins() <= 1) {
+        throw new ProductionError(409, 'The last active admin cannot be demoted or deactivated', 'LAST_ADMIN');
+    }
+    conn.prepare('UPDATE users SET role = ?, group_id = ?, is_active = ? WHERE id = ?').run(next.role, next.groupId, next.active ? 1 : 0, id);
+    return getUser(id);
+}
+
+export function setPasswordHash(id, passwordHash) {
+    if (!getUser(id)) throw new ProductionError(404, 'No such user', 'NOT_FOUND');
+    db().prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(passwordHash, id);
+}
+
+export function deleteUser(id, actingUserId) {
+    const conn = db();
+    const user = getUser(id);
+    if (!user) throw new ProductionError(404, 'No such user', 'NOT_FOUND');
+    if (id === actingUserId) throw new ProductionError(409, 'You cannot delete your own account', 'SELF');
+    if (user.role === 'admin' && user.active && activeAdmins() <= 1) throw new ProductionError(409, 'The last active admin cannot be deleted', 'LAST_ADMIN');
+    // Explicit deletes: the schema has no ON DELETE CASCADE for these.
+    conn.transaction(() => {
+        for (const table of ['api_keys', 'user_credentials', 'user_notification_preferences', 'user_preferences']) {
+            try { conn.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id); } catch { /* table absent in this build */ }
+        }
+        conn.prepare('DELETE FROM users WHERE id = ?').run(id);
+    })();
+}
+
+// ---- API keys (of any user; the panel manages them) ----------------------------------------------------------------
+export const listKeys = (userId) => db().prepare('SELECT id, key_name AS name, api_key AS key, created_at AS createdAt, last_used AS lastUsed, is_active AS active FROM api_keys WHERE user_id = ? ORDER BY id').all(userId)
+    .map((row) => ({ id: row.id, name: row.name, preview: `${row.key.slice(0, 7)}…${row.key.slice(-4)}`, createdAt: row.createdAt, lastUsed: row.lastUsed, active: Boolean(row.active) }));
+
+// ---- model groups --------------------------------------------------------------------------------------------------
+const PROVIDER = /^[a-z][a-z0-9_-]{0,31}$/;
+
+/** [{provider, modelId}] with modelId "*" meaning every model of that provider. */
+export function normalizeItems(items) {
+    if (!Array.isArray(items)) throw new ProductionError(400, 'items must be an array of {provider, modelId}');
+    const unique = new Map();
+    for (const item of items) {
+        const provider = typeof item?.provider === 'string' ? item.provider.trim() : '';
+        const modelId = typeof item?.modelId === 'string' ? item.modelId.trim() : '';
+        if (!PROVIDER.test(provider) || !modelId || modelId.length > 200) throw new ProductionError(400, 'Each item needs a provider and a modelId ("*" for all models of the provider)');
+        unique.set(`${provider}\n${modelId}`, { provider, modelId });
+    }
+    return [...unique.values()];
+}
+
+const groupItems = (id) => db().prepare('SELECT provider, model_id AS modelId FROM model_group_items WHERE group_id = ? ORDER BY provider, model_id').all(id);
+const withItems = (row) => row && { ...row, items: groupItems(row.id) };
+
+export const listGroups = () => db().prepare('SELECT g.id, g.name, (SELECT COUNT(*) FROM users WHERE group_id = g.id) AS userCount FROM model_groups g ORDER BY g.id').all().map(withItems);
+export const getGroup = (id) => withItems(db().prepare('SELECT g.id, g.name, (SELECT COUNT(*) FROM users WHERE group_id = g.id) AS userCount FROM model_groups g WHERE g.id = ?').get(id));
+
+export function saveGroup(id, { name, items }) {
+    const conn = db();
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    if (!cleanName || cleanName.length > 64) throw new ProductionError(400, 'Group name: 1-64 characters');
+    const cleanItems = items === undefined ? undefined : normalizeItems(items);
+    let groupId = id;
+    try {
+        conn.transaction(() => {
+            if (id === null) groupId = conn.prepare('INSERT INTO model_groups (name) VALUES (?)').run(cleanName).lastInsertRowid;
+            else if (!conn.prepare('UPDATE model_groups SET name = ? WHERE id = ?').run(cleanName, id).changes) throw new ProductionError(404, 'No such group', 'NOT_FOUND');
+            if (cleanItems) {
+                conn.prepare('DELETE FROM model_group_items WHERE group_id = ?').run(groupId);
+                const insert = conn.prepare('INSERT INTO model_group_items (group_id, provider, model_id) VALUES (?, ?, ?)');
+                for (const item of cleanItems) insert.run(groupId, item.provider, item.modelId);
+            }
+        })();
+    }
+    catch (error) {
+        if (String(error?.code).startsWith('SQLITE_CONSTRAINT')) throw new ProductionError(409, 'A group with this name already exists', 'CONFLICT');
+        throw error;
+    }
+    return getGroup(groupId);
+}
+
+export function deleteGroup(id) {
+    const conn = db();
+    if (!getGroup(id)) throw new ProductionError(404, 'No such group', 'NOT_FOUND');
+    conn.transaction(() => {
+        conn.prepare('UPDATE users SET group_id = NULL WHERE group_id = ?').run(id);
+        conn.prepare('DELETE FROM model_group_items WHERE group_id = ?').run(id);
+        conn.prepare('DELETE FROM model_groups WHERE id = ?').run(id);
+    })();
+}
+
+export const usersInGroup = (groupId) => db().prepare('SELECT id FROM users WHERE group_id = ?').all(groupId).map((row) => row.id);
+
+// ---- what a user may run -------------------------------------------------------------------------------------------
+/** null = everything (admins). Otherwise the items of the user's group; a user without a group may run nothing. */
+export function allowanceFor(userId) {
+    if (isAdmin(userId)) return null;
+    return db().prepare('SELECT i.provider, i.model_id AS modelId FROM users u JOIN model_group_items i ON i.group_id = u.group_id WHERE u.id = ?').all(userId);
+}
+
+/** A run without an explicit model uses the provider default, so it needs provider-wide access ("*"). */
+export const modelAllowed = (allowance, provider, model) => allowance === null
+    || allowance.some((item) => item.provider === provider && (item.modelId === '*' || (Boolean(model) && item.modelId === model)));
+
+/** Inside a user's own instance: the allowance stored by the gateway, or null when this process is not limited. */
+export function instanceAllowance() {
+    const raw = appConfigDb.get(ALLOWED_KEY);
+    if (!raw) return null;
+    try {
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    }
+    catch {
+        return []; // unreadable limit: allow nothing rather than everything
+    }
+}
+
+/** Filters a provider catalog ({OPTIONS, DEFAULT, ...}) down to the models the instance may use. */
+export function restrictCatalog(provider, catalog) {
+    const allowance = instanceAllowance();
+    if (allowance === null) return catalog;
+    const options = catalog.OPTIONS.filter((option) => modelAllowed(allowance, provider, option.value));
+    const keepsDefault = options.some((option) => option.value === catalog.DEFAULT);
+    return { ...catalog, OPTIONS: options, DEFAULT: keepsDefault ? catalog.DEFAULT : (options[0]?.value ?? '') };
+}
