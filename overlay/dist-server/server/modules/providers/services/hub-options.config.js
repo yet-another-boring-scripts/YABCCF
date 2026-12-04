@@ -1,10 +1,6 @@
 import { appConfigDb } from '../../../modules/database/index.js';
 
-/*
- * The stored switches of hub-options.service.js. Kept apart because the Claude runtime needs the system-prompt
- * text on every run and must not import the service (it pulls in Telegram and the provider registry, which
- * import that runtime back).
- */
+// Kept separate to avoid a dependency cycle through the hub service and provider runtime.
 
 const KEY = 'hub_options:v1';
 
@@ -15,6 +11,15 @@ export const THINK_ENGLISH_PROMPT = [
     'even when the user writes in another language. Everything the user reads (replies, questions, explanations,',
     'summaries, commit messages they asked for) is written in the user\'s language, Russian when they write in Russian.',
     'Code, commands, file paths and identifiers stay unchanged.',
+].join(' ');
+
+// Custom models may answer conversationally unless the prompt assigns them the coding-agent role.
+export const AGENT_ROLE_PROMPT = [
+    'You are a coding agent working in the project directory, not a chat assistant.',
+    'Use the tools to read, search, create, edit and delete files and to run commands; for a change, make it and check it.',
+    'Do not only describe steps the user should take. Reply briefly in the user\'s language.',
+    'Finish everything the user asked for in this turn: do not stop after one step to ask whether to continue or which task to do next.',
+    'Do not ask for confirmation of work the user already requested; run the tests yourself when a change needs them and report the result, instead of asking whether to run them.',
 ].join(' ');
 
 export const SUBAGENT_MODELS = ['', 'sonnet', 'haiku'];
@@ -32,17 +37,13 @@ export const readHubOptions = () => {
 
 export const writeHubOptions = (options) => appConfigDb.set(KEY, JSON.stringify(options));
 
-/** Appended to the Claude system prompt for a new run, or '' when the switch is off. */
 export const systemPromptAppend = () => (readHubOptions().thinkEnglish ? THINK_ENGLISH_PROMPT : '');
 
-const rank = (model) => (/haiku/i.test(model) ? 1 : /opus|fable/i.test(model) ? 3 : 2);
+const modelCostRank = (model) => (/haiku/i.test(model) ? 1 : /opus|fable/i.test(model) ? 3 : 2);
 
-/**
- * CLAUDE_CODE_SUBAGENT_MODEL for a new run: the chosen model for every agent the chat starts (it beats the model an agent
- * asks for, so a Sonnet chat can no longer start Opus agents that run for hours). Skipped when it would make agents
- * dearer than the chat itself (a Haiku chat with "sonnet").
- */
+// Keep subagents at or below the chat model's cost.
 export const subagentEnv = (chatModel) => {
-    const model = readHubOptions().subagentModel;
-    return model && rank(model) <= rank(chatModel || '') ? { CLAUDE_CODE_SUBAGENT_MODEL: model } : {};
+    const { subagentModel } = readHubOptions();
+    if (!subagentModel || modelCostRank(subagentModel) > modelCostRank(chatModel || '')) return {};
+    return { CLAUDE_CODE_SUBAGENT_MODEL: subagentModel };
 };

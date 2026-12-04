@@ -31,6 +31,7 @@ import notificationRoutes from './modules/notifications/notifications.routes.js'
 import { userRoutes } from './modules/user/index.js';
 import { getPluginPort, pluginsRoutes, startEnabledPluginServers, stopAllPlugins, } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
+import yabccfApiRoutes from './modules/yabccf-api/yabccf-api.routes.js';
 import { voiceRoutes } from './modules/voice/index.js';
 import { closeScheduledMessageDispatcher, initializeScheduledMessageDispatcher, scheduledMessagesRoutes, } from './modules/scheduled-messages/index.js';
 import browserUseRoutes from './modules/browser-use/browser-use.routes.js';
@@ -172,6 +173,8 @@ app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, sc
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
 app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
+// YABCCF API for other programs (ck_ keys from Settings → API keys); it checks its own key before reading a body.
+app.use('/v1', yabccfApiRoutes);
 // Serve public files (like api-docs.html)
 app.use(express.static(path.join(APP_ROOT, 'public')));
 // Static files served after API routes

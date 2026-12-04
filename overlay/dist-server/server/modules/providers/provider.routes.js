@@ -21,6 +21,7 @@ import { providerSkillsService } from '../../modules/providers/services/skills.s
 import { sessionConversationsSearchService } from '../../modules/providers/services/session-conversations-search.service.js';
 import { sideQuestionsService } from '../../modules/providers/services/side-questions.service.js';
 import { sessionsService } from '../../modules/providers/services/sessions.service.js';
+import { subagentParents } from '../../modules/providers/services/subagent-parents.service.js';
 import { AppError, asyncHandler, createApiSuccessResponse, SIDE_QUESTION_ID_PATTERN } from '../../shared/index.js';
 const router = express.Router();
 function readPinUserId(req) {
@@ -277,7 +278,8 @@ const parseProvider = (value) => {
     if (normalized === 'claude'
         || normalized === 'codex'
         || normalized === 'cursor'
-        || normalized === 'opencode') {
+        || normalized === 'opencode'
+        || normalized === 'agy') {
         return normalized;
     }
     throw new AppError(`Unsupported provider "${normalized}".`, {
@@ -861,6 +863,10 @@ router.delete('/sessions/:sessionId', asyncHandler(async (req, res) => {
     const sessionId = parseSessionId(req.params.sessionId);
     const force = parseOptionalBooleanQuery(req.query.force, 'force') ?? false;
     const deletedFromDisk = parseOptionalBooleanQuery(req.query.deletedFromDisk, 'deletedFromDisk') ?? force;
+    // No compaction comes for a deleted chat, so its subagents go with it, running ones included.
+    if (force) {
+        await subagentParents.removeChildren(sessionId, { evenRunning: true });
+    }
     const result = await sessionsService.deleteOrArchiveSessionById(sessionId, {
         force,
         deletedFromDisk,
