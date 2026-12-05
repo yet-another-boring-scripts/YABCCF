@@ -52,6 +52,10 @@ jobs:
         run: |
           npm install
           npx tauri android init
+          # The tunnel is plain http://127.0.0.1; Android blocks cleartext unless the manifest allows it.
+          M=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          sed -i 's/android:usesCleartextTraffic="[^"]*"//; s/<application/<application android:usesCleartextTraffic="true"/' "$M"
+          grep -c 'usesCleartextTraffic="true"' "$M"
           npx tauri android build --apk
       - uses: actions/upload-artifact@v4
         with:
