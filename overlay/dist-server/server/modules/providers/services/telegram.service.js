@@ -748,6 +748,8 @@ async function handleCallback(cfg, cq) {
             await showView(cfg, chatId, sessionId ? await historyView(sessionId, Number(extra) || 0) : { text: 'Сначала откройте чат: /chats' }, messageId);
         else if (action === 's')
             await stopSession(cfg, chatId, sessionId);
+        else if (action === 'k')
+            await sendToSession(cfg, chatId, sessionId, '/compact');
         else if (action === 'n')
             await showView(cfg, chatId, projectsView(), messageId);
         else if (action === 'np') {
@@ -888,8 +890,9 @@ async function handleIncomingUpdate(upd) {
             await sendText(cfg, chatId, 'Пока нет данных: в этом чате ещё не было ответа.');
         else {
             const share = Math.min(100, Math.round((usage.used / usage.total) * 100));
-            const bar = '█'.repeat(Math.round(share / 10)) + '░'.repeat(10 - Math.round(share / 10));
-            await sendText(cfg, chatId, `🧠 «${titleOf(cfg.activeSessionId)}»\n${bar} ${share}%\n${usage.used.toLocaleString('ru-RU')} из ${usage.total.toLocaleString('ru-RU')} токенов${share >= 80 ? '\n⚠️ Скоро заполнится: /compact' : ''}`);
+            const filled = Math.round(share / 10);
+            const bar = (share < 60 ? '🟩' : share < 85 ? '🟨' : '🟥').repeat(filled) + '⬜'.repeat(10 - filled);
+            await sendText(cfg, chatId, `🧠 «${titleOf(cfg.activeSessionId)}»\n${bar} ${share}%\nЗанято ${usage.used.toLocaleString('ru-RU')} из ${usage.total.toLocaleString('ru-RU')} токенов, свободно ${Math.max(0, usage.total - usage.used).toLocaleString('ru-RU')}${share >= 80 ? '\n⚠️ Скоро заполнится.' : ''}`, { reply_markup: { inline_keyboard: [[{ text: '✂️ Сжать контекст', callback_data: `c:k:${cfg.activeSessionId}` }]] } });
         }
     }
     else if (name === 'continue') {
