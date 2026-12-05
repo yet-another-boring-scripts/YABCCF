@@ -1351,11 +1351,14 @@ test('a model with its own daily quota in a group is not paid from the balance a
 test('bot: extra models get each tier\'s quota, /me shows it, and /status scans through the gateway and limits refreshing', async () => {
     db.providerModelsDb.createCustomProviderModel('codex', { id: 'extra-a', model: 'extra-a', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-X' } });
     db.providerModelsDb.createCustomProviderModel('codex', { id: 'extra-f', model: 'extra-f', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-F' } });
-    const w = world({ EXTRA_MODELS: 'extra-a,extra-f', FRONTIER_MODELS: 'extra-f', STATUS_EVERY_MS: '600000' });
+    db.providerModelsDb.createCustomProviderModel('claude', { id: 'extra-a#2', model: 'extra-a#2', config: { baseUrl: upstreamUrl, apiKey: 'UP-C' } });
+    const w = world({ EXTRA_MODELS: 'extra-a,extra-f', FRONTIER_MODELS: 'extra-f', CLAUDE_MODELS: 'extra-a#2', STATUS_EVERY_MS: '600000' });
     await w.bot.prepare();
     const groups = (await admin('GET', '/groups')).json.groups;
     const quota = (name) => groups.find((group) => group.name === name).items.find((item) => item.modelId === 'extra-a')?.dailyTokens ?? null;
     assert.deepEqual(['Tier 1 Trial', 'Tier 2 Member', 'Tier 3 Approved', 'Tier 4 Verified', 'Tier 5 Paid', 'Tier 6 Elite'].map(quota), [50_000_000, 400_000_000, 1_500_000_000, 3_000_000_000, null, null]);
+    const anthropic = (name) => groups.find((group) => group.name === name).items.some((item) => item.provider === 'claude' && item.modelId === 'extra-a#2');
+    assert.deepEqual(['Tier 1 Trial', 'Tier 3 Approved', 'Tier 5 Paid', 'Tier 6 Elite'].map(anthropic), [true, true, true, true]); // the Anthropic-protocol record is in every tier
     const frontier = (name) => groups.find((group) => group.name === name).items.some((item) => item.modelId === 'extra-f');
     assert.deepEqual(['Tier 1 Trial', 'Tier 2 Member', 'Tier 3 Approved', 'Tier 4 Verified', 'Tier 5 Paid', 'Tier 6 Elite'].map(frontier), [false, false, false, true, true, true]); // frontier models start at tier 4
     assert.ok(groups.find((group) => group.name === 'Tier 5 Paid').items.some((item) => item.modelId === 'extra-a')); // unlimited tiers have the model without a quota

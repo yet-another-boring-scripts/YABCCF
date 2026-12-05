@@ -88,6 +88,8 @@ export function configFromEnv(env = process.env) {
         // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
         extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         // Frontier models: on the list above, but only tiers from frontierFrom up get them
+        // ids of records on the Anthropic protocol (/v1/messages, Claude Code): they are put in the tiers too, next to the OpenAI ones above
+        claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
         statusRefreshMs: 300_000, probeTimeoutMs: 120_000,
@@ -458,8 +460,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         for (const [tier, id] of Object.entries(groupIds)) {
             const group = groups.find((item) => item.id === id);
             if (!group) continue;
-            const keep = group.items.filter((item) => !item.dailyTokens && !config.extraModels.includes(item.modelId));
-            const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...(TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {}) }))];
+            const keep = group.items.filter((item) => !item.dailyTokens && !config.extraModels.includes(item.modelId) && !config.claudeModels.includes(item.modelId));
+            const quota = TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {};
+            const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...quota })), ...config.claudeModels.map((modelId) => ({ provider: 'claude', modelId, ...quota }))];
             if (shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor
         }
     }
