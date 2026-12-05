@@ -181,8 +181,10 @@ const relay = async (req, res, build, body, attempts) => {
     res.on('close', () => controller.abort());
     const hidden = req.userId !== undefined; // admins see the real errors
     let upstream;
+    let served; // the record whose answer is relayed: its coefficient weighs the tokens
     let errorText = '';
     for (const [index, { record, key }] of keys.entries()) {
+        served = record;
         const attempt = new AbortController();
         const giveUp = () => attempt.abort();
         controller.signal.addEventListener('abort', giveUp, { once: true });
@@ -232,7 +234,7 @@ const relay = async (req, res, build, body, attempts) => {
     catch { /* the client left or the upstream cut the stream: what arrived is still billed below */ }
     res.end();
     if (meter) {
-        const tokens = meter.tokens(); // also when the client left early: the upstream still ran
+        const tokens = Math.round(meter.tokens() * (served.config.coefficient ?? 1)); // a record may count more (or less) than its real tokens against every limit; also when the client left early: the upstream still ran
         addUsage(req.userId, tokens);
         if (req.quota) addExtraUsage(req.userId, tokens);
         else if (req.limited?.useBalance) spendBalance(req.userId, tokens);

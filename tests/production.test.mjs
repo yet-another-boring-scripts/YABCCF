@@ -1387,6 +1387,19 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     assert.equal(JSON.parse(w.bot.store.kv.get('status')).at, w.state.clock);
 });
 
+test('a record with a coefficient counts its tokens times that coefficient against every limit', async () => {
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'coef-heavy', model: 'coef-heavy', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-COEF', coefficient: 2.5 } });
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'coef-bad', model: 'coef-bad', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-COEF', coefficient: 'x' } });
+    const group = (await admin('POST', '/groups', { name: 'Coef', items: ['coef-heavy', 'coef-bad'].map((modelId) => ({ provider: 'codex', modelId })), limits: { dailyTokens: 1000 } })).json.group;
+    const user = (await admin('POST', '/users', { username: 'coef', password: 'coef-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    const ask = (model, tokens) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model, messages: [{ role: 'user', content: `tokens:${tokens}` }] } });
+    assert.equal((await ask('coef-heavy', 100)).status, 200);
+    assert.equal((await admin('GET', `/users/${user.id}/usage`)).json.tokens, 250);
+    assert.equal((await ask('coef-bad', 100)).status, 200); // a nonsense coefficient is 1
+    assert.equal((await admin('GET', `/users/${user.id}/usage`)).json.tokens, 350);
+});
+
 test('one public model on several records (providers): they take turns, a failing one is skipped, an exact "#N" id uses only its record', async () => {
     const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'multi-prov' } });
     make('multi-prov#1', 'UP-P1');
