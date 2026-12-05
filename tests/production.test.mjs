@@ -1381,13 +1381,14 @@ test('one public model on several records (providers): they take turns, a failin
     make('multi-prov#2', 'UP-P2');
     make('multi-dead#1', 'DEAD-P1');
     make('multi-dead#2', 'UP-P3');
+    make('multi-prov#3', 'UP-P4'); // not in the group's list: a sibling of a listed one is held too
     const group = (await admin('POST', '/groups', { name: 'Providers', items: ['multi-prov#1', 'multi-prov#2', 'multi-dead#1', 'multi-dead#2'].map((modelId) => ({ provider: 'codex', modelId })) })).json.group;
     const user = (await admin('POST', '/users', { username: 'providers', password: 'providers-password-1', role: 'api', groupId: group.id })).json.user;
     const key = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
     const ask = (model) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model, messages: [] } });
     const used = [];
-    for (let i = 0; i < 4; i++) used.push((await ask('multi-prov')).json.auth);
-    assert.deepEqual([...new Set(used)].sort(), ['Bearer UP-P1', 'Bearer UP-P2']); // both providers take turns
+    for (let i = 0; i < 6; i++) used.push((await ask('multi-prov')).json.auth);
+    assert.deepEqual([...new Set(used)].sort(), ['Bearer UP-P1', 'Bearer UP-P2', 'Bearer UP-P4']); // both providers take turns
     for (let i = 0; i < 4; i++) assert.equal((await ask('multi-dead')).json.auth, 'Bearer UP-P3'); // the dead one never reaches the user
     assert.equal((await ask('multi-prov#2')).json.auth, 'Bearer UP-P2');
     const models = (await call('GET', '/v1/models', { headers: { 'x-api-key': key } })).json.data.map((item) => item.id);

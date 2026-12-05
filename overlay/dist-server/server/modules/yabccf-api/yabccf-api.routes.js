@@ -40,7 +40,10 @@ const usable = (record) => Boolean(record?.config?.baseUrl && splitKeys(record.c
 
 // "gpt-6.1-sol#2" is a second account for the model "gpt-6.1-sol": clients see and ask for the name without "#N".
 const publicId = (modelId) => modelId.replace(/#\d+$/, '');
-const reachable = (record, provider, allowance) => usable(record) && modelAllowed(allowance, provider, record.modelId);
+// A group that holds "name#2" also holds its siblings "name#3"... (other providers of the same model).
+const sibling = (item, record) => /#\d+$/.test(item.modelId) && /#\d+$/.test(record.modelId) && publicId(item.modelId) === publicId(record.modelId);
+const covers = (allowance, provider, record) => modelAllowed(allowance, provider, record.modelId) || allowance.some((item) => item.provider === provider && sibling(item, record));
+const reachable = (record, provider, allowance) => usable(record) && covers(allowance, provider, record);
 // The exact id wins; otherwise the first reachable model whose public name matches.
 // One public name may stand on several records ("name#1", "name#2": other providers or accounts of the same model); a request then
 // tries them in turn and falls over to the next when one fails. An exact id (also a plain "name" that exists) uses that record only.
@@ -246,7 +249,7 @@ const handle = (protocol) => (req, res) => {
         return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
     // A model with its own daily quota in the group is paid from that quota, not from the balance.
-    req.quota = req.allowance?.find((item) => item.provider === protocol.provider && records.some((record) => record.modelId === item.modelId))?.dailyTokens ?? null;
+    req.quota = req.allowance?.find((item) => item.provider === protocol.provider && records.some((record) => record.modelId === item.modelId || sibling(item, record)))?.dailyTokens ?? null;
     const refusal = refusalFor(req);
     if (refusal) {
         if (refusal[0] !== null) res.setHeader('retry-after', String(refusal[0]));
