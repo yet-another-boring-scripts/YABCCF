@@ -187,6 +187,7 @@ const upstream = http.createServer((req, res) => {
         upstreamSeen.push(body);
         upstreamHeaders.push(req.headers);
         if ((req.headers.authorization || '').includes('DEAD')) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"error":"upstream account xyz is out of quota"}'); }
+        if ((req.headers.authorization || '').includes('GONE')) { res.writeHead(410, { 'content-type': 'application/json' }); return res.end('{"error":"retired"}'); }
         if ((req.headers.authorization || '').includes('REJECT')) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":"this model does not take that"}'); }
         const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? body.input ?? '')?.[1] ?? 0);
         const delay = Number(/^slow:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0); // "slow:300" answers after 300 ms
@@ -1407,4 +1408,9 @@ test('one public model on several records (providers): they take turns, a failin
     assert.equal(all, 200);
     for (let i = 0; i < 4; i++) assert.equal((await ask('multi-bad')).json.auth, 'Bearer UP-B2'); // whichever record comes first
     assert.equal((await ask('multi-only')).status, 400);
+    // Any other 4xx moves on too, and a record with many keys does not use up the tries before the next provider is reached.
+    reject('multi-gone#1', 'GONE-1 GONE-2 GONE-3 GONE-4 GONE-5 GONE-6');
+    reject('multi-gone#2', 'UP-G2');
+    await admin('PATCH', `/groups/${group.id}`, { items: ['multi-gone#1'].map((modelId) => ({ provider: 'codex', modelId })) });
+    for (let i = 0; i < 3; i++) assert.equal((await ask('multi-gone')).json.auth, 'Bearer UP-G2');
 });

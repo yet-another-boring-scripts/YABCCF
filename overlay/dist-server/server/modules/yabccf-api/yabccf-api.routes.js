@@ -171,7 +171,7 @@ const meterOf = (stream, requestBytes) => {
 const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
 const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
-const REJECTED = [400, 404, 422]; // the request or the model was refused, not the key: only another provider is worth trying
+const rejected = (status) => status >= 400 && status < 500; // the request, endpoint or model was refused, not the key (the key statuses are handled before): only another provider is worth trying
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
@@ -207,7 +207,7 @@ const relay = async (req, res, build, body, attempts) => {
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
             else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; }
             else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
-            else if (REJECTED.includes(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) refused = true; // the key is fine, but another provider of the model may take what this one rejects
+            else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) refused = true; // the key is fine, but another provider of the model may take what this one rejects
         }
         if (!refused || index === keys.length - 1) break;
     }
@@ -268,8 +268,11 @@ const handle = (protocol) => (req, res) => {
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
     if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance || req.quota)) body.stream_options = { ...body.stream_options, include_usage: true };
     const release = req.limited ? hold(req.userId) : () => {};
-    // Every record's keys in turn, the ones cooling down after a refusal last.
-    const attempts = records.flatMap((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
+    // The first key of every record, then the second of every record, and so on (each record's own order kept): a record that
+    // cannot take this request (another endpoint, say) must not use up the tries before the next provider is reached.
+    // The ones cooling down after a refusal go last.
+    const lists = records.map((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
+    const attempts = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, round) => lists.map((list) => list[round]).filter(Boolean)).flat();
     const ordered = [...attempts.filter(({ key }) => !isCooling(key)), ...attempts.filter(({ key }) => isCooling(key))];
     const build = (record, key) => ({ url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers: { ...identityOf(req), ...protocol.headers({ ...record.config, apiKey: key }, req) }, body: { ...body, model: record.config.upstreamId || record.modelId } });
     return relay(req, res, build, body, ordered).finally(release);
