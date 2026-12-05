@@ -44,6 +44,15 @@
     .ok { color: var(--ok); }
     p { margin: 10px 0 0; font-size: 0.9rem; }
     [hidden] { display: none !important; }
+    header { padding-top: calc(14px + env(safe-area-inset-top)); flex-wrap: wrap; }
+    @media (max-width: 560px) {
+      nav { flex: 1 0 100%; margin-left: 0; overflow-x: auto; }
+      nav { scrollbar-width: none; }
+      nav button { flex: 1 0 auto; white-space: nowrap; padding: 7px 8px; font-size: 0.9rem; }
+      main { padding: 16px 14px 40px; }
+      input, textarea, select { font-size: 16px; }
+      .row, .two { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
