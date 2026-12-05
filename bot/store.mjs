@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEG
     // Columns added after the first release: databases made by an older bot get them here.
     const have = db.prepare('PRAGMA table_info(people)').all().map((column) => column.name);
     if (!have.includes('banned')) db.exec('ALTER TABLE people ADD COLUMN banned INTEGER NOT NULL DEFAULT 0');
+    // required channels: unsub = the key is switched off because the person left them, sub_checked = when the clock looked last
+    for (const [name, type] of [['unsub', 'INTEGER NOT NULL DEFAULT 0'], ['sub_checked', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     // referrals: who invited this person, when they came, and where the reward stands (pending, paid, capped, void, expired)
     for (const [name, type] of [['referrer', 'INTEGER'], ['ref_at', 'INTEGER'], ['ref_status', 'TEXT'], ['ref_checked', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     const one = (sql) => { const statement = db.prepare(sql); return (...args) => statement.get(...args); };

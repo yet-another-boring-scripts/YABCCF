@@ -659,7 +659,7 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
-            MODEL_ID: 'sol-test#2', REQUIRED_CHANNELS: '@news', OWNER_CLAIM_CODE: 'letmein', STATUS_EVERY_MS: '0', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
+            MODEL_ID: 'sol-test#2', OWNER_CLAIM_CODE: 'letmein', STATUS_EVERY_MS: '0', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
         }),
         stateDb: extraEnv.STATE_DB ?? ':memory:', cooldownMs: 0, broadcastDelayMs: 0,
     };
@@ -740,19 +740,15 @@ test('bot: one group per tier, a trial key with 10M tokens, rotation, one reques
 });
 
 test('bot: tier 2 after 3 days and the channels, then a daily check-in', async () => {
-    const w = world();
+    const w = world({ REQUIRED_CHANNELS: '@news' });
+    channelMembers.add(121); // the channels are required for everything, so a member is the only one who gets a key
     await w.bot.prepare();
     await w.say(121, '/key');
     assert.match(await w.say(121, '/checkin'), /Чекин открывается с тира 2/);
     let text = await w.press(121, 'up:2');
     assert.match(text, /осталось 3/);
-    assert.match(text, /@news/);
 
     w.state.clock += 3 * 86_400_000;
-    text = await w.press(121, 'up:2');
-    assert.doesNotMatch(text, /осталось/); // the 3 days are done, only the channel is missing
-    assert.match(text, /@news/);
-    channelMembers.add(121);
     text = await w.press(121, 'up:2');
     assert.match(text, /Тир 2 · Участник: \+100 млн/);
     assert.deepEqual([(await w.account(121)).groupName, (await w.usage(121)).balance], ['Tier 2 Member', TIERS[1].grant + TIERS[2].grant]);
@@ -1107,6 +1103,7 @@ test('admin panel: settings apply at once, survive a restart, and tier limits re
     assert.deepEqual(w.bot.admin.FIELDS.channels.read(), '@alpha1, -1001234567890');
     await w.press(900, 'adm:set:tier2_days');
     await w.say(900, '1');
+    channelMembers.add(7121); channelMembers.add(7122);
     assert.match(await w.say(7121, '/tiers'), /Нужно: 1 дн\./);
     await w.press(900, 'adm:set:signups');
     assert.match(await w.say(7122, '/key'), /Набор закрыт/);
@@ -1254,7 +1251,8 @@ test('tier 6: only the owner hands it out, it never ends or is bought, and it ne
 });
 
 test('referrals: both are paid after the wait, a request and the channels; once, with a cap, never for self, old users or a banned inviter', async () => {
-    const w = world();
+    const w = world({ REQUIRED_CHANNELS: '@news' });
+    [9100, 9101, 9102, 9103].forEach((id) => channelMembers.add(id));
     await w.bot.prepare();
     await w.say(9000, '/owner letmein');
     await w.say(9100, '/key');
@@ -1274,8 +1272,10 @@ test('referrals: both are paid after the wait, a request and the channels; once,
     await step(31); // an hour, but no request and not in the channel
     assert.equal(status(9101), 'pending');
     assert.equal((await ask(key)).status, 200);
+    channelMembers.delete(9101); // leaves the channels: the key is switched off and nothing is paid
     await step();
     assert.equal(status(9101), 'pending'); // still not in the channel
+    assert.equal((await ask(key)).status, 401);
     channelMembers.add(9101);
     const [inviterBefore, invitedBefore] = [await balance(9100), await balance(9101)];
     await step();
@@ -1413,4 +1413,28 @@ test('one public model on several records (providers): they take turns, a failin
     reject('multi-gone#2', 'UP-G2');
     await admin('PATCH', `/groups/${group.id}`, { items: ['multi-gone#1'].map((modelId) => ({ provider: 'codex', modelId })) });
     for (let i = 0; i < 3; i++) assert.equal((await ask('multi-gone')).json.auth, 'Bearer UP-G2');
+});
+
+test('bot: the required channels hold always: no bot without them, and the key is switched off when they are left', async () => {
+    const w = world({ REQUIRED_CHANNELS: '@news' });
+    await w.bot.prepare();
+    assert.match(await w.say(9300, '/key'), /подпишись[\s\S]*@news/);
+    assert.equal(await w.account(9300), undefined); // no key for someone who is not in the channel
+    assert.match(await w.say(9300, '/me'), /подпишись/);
+    assert.match(await w.press(9300, 'sub:ok'), /подпишись/); // pressing the button without joining changes nothing
+    channelMembers.add(9300);
+    assert.match(await w.press(9300, 'sub:ok'), /Подписка есть/);
+    const key = w.keyOf(await w.say(9300, '/key'));
+    const ask = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'sol-test', messages: [{ role: 'user', content: 'hi' }] } });
+    assert.equal((await ask()).status, 200);
+    channelMembers.delete(9300);
+    w.state.clock += 11 * 60_000;
+    await w.bot.tick();
+    assert.equal((await ask()).status, 401); // left: the key stops
+    assert.match(w.last(9300), /Ключ отключён/);
+    channelMembers.add(9300);
+    w.state.clock += 11 * 60_000;
+    await w.bot.tick();
+    assert.equal((await ask()).status, 200);
+    assert.match(w.last(9300), /ключ снова работает/);
 });

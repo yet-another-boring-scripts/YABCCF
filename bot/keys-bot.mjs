@@ -335,6 +335,36 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         return missing;
     }
 
+    // The required channels hold always: the bot and the key work only for people who stay subscribed. A check that cannot be made
+    // (the bot is not an admin there, Telegram is down) locks nobody out.
+    const subCache = new Map(); // tg_id -> { at, missing }
+    const chatInfo = new Map(); // channel -> { title, url }
+    async function missingChannels(id, fresh = false) {
+        const hit = subCache.get(id);
+        if (!fresh && hit && now() - hit.at < 300_000) return hit.missing;
+        const missing = (await subscriptions(id)).filter((name) => !name.includes('не удалось проверить'));
+        subCache.set(id, { at: now(), missing });
+        return missing;
+    }
+    async function channelLine(channel) {
+        if (!chatInfo.has(channel)) {
+            const chat = await tg('getChat', { chat_id: channel }).catch(() => null);
+            chatInfo.set(channel, { title: chat?.title || channel, url: chat?.username ? `https://t.me/${chat.username}` : chat?.invite_link || (channel.startsWith('@') ? `https://t.me/${channel.slice(1)}` : null) });
+        }
+        return chatInfo.get(channel);
+    }
+    async function subscribePrompt(id, missing, intro = 'Чтобы пользоваться ботом и ключом, подпишись:') {
+        const infos = await Promise.all(missing.map(channelLine));
+        return say(id, `${intro}\n${infos.map((info) => `• ${esc(info.title)}`).join('\n')}\n\nПосле подписки нажми кнопку.`, [...infos.filter((info) => info.url).map((info) => [{ text: `📢 ${info.title}`, url: info.url }]), [button('✅ Я подписался', 'sub:ok')]]);
+    }
+    async function mustSubscribe(p) {
+        if (!config.channels.length || admin.isAdmin(p.tg_id)) return false;
+        const missing = await missingChannels(p.tg_id);
+        if (!missing.length) return false;
+        await subscribePrompt(p.tg_id, missing);
+        return true;
+    }
+
     async function tier2(p) {
         if (p.base_tier >= 2) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
         if (p.base_tier === 0) return say(p.tg_id, 'Сначала возьми пробный ключ: /key.', menu);
@@ -627,6 +657,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
         const p = touch(query.from);
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
+        if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, '✅ Подписка есть, можно пользоваться.', menu); }
+        if (await mustSubscribe(p)) return;
         if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p) }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'up' && a === '2') return tier2(p);
@@ -642,6 +674,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const invited = !known && command === '/start' && registerReferral(p, text.split(/\s+/)[1]);
         const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
+        if (command !== '/owner' && command !== '/cancel' && await mustSubscribe(p)) return;
         if (command === '/cancel') {
             admin.clearAwait(p.tg_id);
             store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
@@ -693,6 +726,22 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             }
         };
         await each(store.all('SELECT tg_id FROM people WHERE account_id IS NOT NULL AND (pending_add > 0 OR pending_set IS NOT NULL)'), (row) => flush(row.tg_id));
+        // Whoever left the required channels loses the key until they are back; 20 people a tick, the longest unchecked first.
+        if (config.channels.length) await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL ORDER BY COALESCE(sub_checked, 0) LIMIT 20'), async (p) => {
+            store.run('UPDATE people SET sub_checked = ? WHERE tg_id = ?', now(), p.tg_id);
+            if (admin.isAdmin(p.tg_id)) return;
+            const missing = await missingChannels(p.tg_id, true);
+            if (missing.length && !p.unsub) {
+                store.run('UPDATE people SET unsub = 1 WHERE tg_id = ?', p.tg_id);
+                await api('PATCH', `/users/${p.account_id}`, { active: false });
+                await subscribePrompt(p.tg_id, missing, 'Ключ отключён: ты не подписан на обязательные каналы. Подпишись, и он заработает снова:').catch((error) => log.warn?.(`cannot message ${p.tg_id}: ${error.message}`));
+            }
+            else if (!missing.length && p.unsub) {
+                store.run('UPDATE people SET unsub = 0 WHERE tg_id = ?', p.tg_id);
+                await api('PATCH', `/users/${p.account_id}`, { active: !p.banned });
+                await notify(p.tg_id, 'Подписка на месте, ключ снова работает.');
+            }
+        });
         await each(store.all('SELECT tg_id FROM people WHERE base_tier = 4 AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
             queueTokens(row.tg_id, { set: TIERS[4].weekly });

@@ -251,7 +251,7 @@ export function createAdmin(ctx) {
             const mine = Object.keys(FIELDS).filter((id) => id.startsWith(`t${tier}_`));
             rows.push(mine.map((id) => button(`Т${tier} ${id.split('_')[1] === 'grant' ? 'награда' : id.split('_')[1] === 'checkin' ? 'чекин' : id.split('_')[1] === 'weekly' ? 'неделя' : id.split('_')[1] === 'extra' ? 'доп. модели' : 'потоки'}`, `adm:set:${id}`)));
         }
-        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Каналы тира 2 (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models'), button(`Фронтир, тир 4+ (${config.frontierModels.length})`, 'adm:set:frontier_models')]);
+        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Обязательные каналы (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models'), button(`Фронтир, тир 4+ (${config.frontierModels.length})`, 'adm:set:frontier_models')]);
         rows.push(back());
         return { text: `⚙️ <b>Тиры и лимиты</b>\n\n${lines.join('\n')}\n\nИзменение «потоков» сразу уходит в группу на сервере. Награды и чекины действуют на следующие выдачи, у тех, кто уже получил, ничего не меняется.`, rows };
     }
@@ -378,7 +378,7 @@ export function createAdmin(ctx) {
     async function ban(adminId, tgId, on) {
         const p = person(tgId);
         store.run('UPDATE people SET banned = ? WHERE tg_id = ?', on ? 1 : 0, tgId);
-        if (p.account_id) await api('PATCH', `/users/${p.account_id}`, { active: !on });
+        if (p.account_id) await api('PATCH', `/users/${p.account_id}`, { active: !on && !p.unsub });
         audit(adminId, on ? 'ban' : 'unban', tgId);
         await notify(tgId, on ? 'Доступ к боту и ключу закрыт администратором.' : 'Доступ снова открыт.');
     }
