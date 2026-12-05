@@ -7,7 +7,7 @@ import { authenticateToken } from '../auth/auth.middleware.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import {
     MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listGroups, listKeys, listUsers,
-    poolUsageToday, saveGroup, setPasswordHash, setProductionMode, updateUser, usageToday, usersInGroup,
+    poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, updateUser, usageToday, usersInGroup,
 } from './production.db.js';
 
 const bcrypt = createRequire(import.meta.url)('bcrypt');
@@ -117,7 +117,7 @@ export function createAdminRouter({ instances }) {
         const user = userOr404(req);
         const limits = limitsFor(user.id);
         res.json({ day: new Date().toISOString().slice(0, 10), ...usageToday(user.id), limits: limits && { dailyTokens: limits.dailyTokens, poolTokens: limits.poolTokens, perMinute: limits.perMinute, concurrent: limits.concurrent, useBalance: limits.useBalance },
-            extraConcurrent: user.extraConcurrent, balance: balanceOf(user.id), poolTokens: limits ? poolUsageToday(limits.groupId) : null });
+            extraConcurrent: user.extraConcurrent, balance: balanceOf(user.id), totalRequests: requestsTotal(user.id), poolTokens: limits ? poolUsageToday(limits.groupId) : null });
     }));
 
     // The token balance that groups with useBalance spend: {add: n} adds (negative takes away), {set: n} replaces.

@@ -663,6 +663,7 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
     const restarts = [];
     const tg = async (method, params) => {
         calls.push({ method, params });
+        if (method === 'getMe') return { username: 'KeysTestBot' };
         if (method === 'getChatMember') {
             if (params.chat_id === '@broken') throw new Error('chat not found');
             return { status: channelMembers.has(params.user_id) ? 'member' : 'left' };
@@ -1247,4 +1248,64 @@ test('tier 6: only the owner hands it out, it never ends or is bought, and it ne
     assert.ok(!w.texts(8002).some((text) => /Безлимит закончился/.test(text)));
     await w.press(900, 'adm:tier:8002:3'); // the owner can take it back
     assert.equal((await w.account(8002)).groupId, w.bot.groupIds[3]);
+});
+
+test('referrals: both are paid after the wait, a request and the channels; once, with a cap, never for self, old users or a banned inviter', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(9000, '/owner letmein');
+    await w.say(9100, '/key');
+    assert.match(await w.say(9100, '/ref'), /https:\/\/t\.me\/KeysTestBot\?start=ref9100/);
+
+    assert.doesNotMatch(await w.say(9102, '/start ref9102') ?? '', /пригласил друг/); // nobody invites themselves
+    assert.match(await w.say(9101, '/start ref9100'), /Тебя пригласил друг[\s\S]*\+50 млн/);
+    await w.say(9100, '/start ref9101'); // an old user cannot be re-linked
+    assert.equal(w.bot.store.one('SELECT referrer FROM people WHERE tg_id = 9100').referrer, null);
+    const key = w.keyOf(await w.say(9101, '/key'));
+    const balance = async (id) => (await w.usage(id)).balance;
+    const step = async (minutes = 11) => { w.state.clock += minutes * 60_000; await w.bot.tick(); };
+    const status = (id) => w.bot.store.one('SELECT ref_status AS s FROM people WHERE tg_id = ?', id).s;
+
+    await step(30); // not an hour yet
+    assert.equal(status(9101), 'pending');
+    await step(31); // an hour, but no request and not in the channel
+    assert.equal(status(9101), 'pending');
+    assert.equal((await ask(key)).status, 200);
+    await step();
+    assert.equal(status(9101), 'pending'); // still not in the channel
+    channelMembers.add(9101);
+    const [inviterBefore, invitedBefore] = [await balance(9100), await balance(9101)];
+    await step();
+    assert.equal(status(9101), 'paid');
+    assert.deepEqual([await balance(9100) - inviterBefore, await balance(9101) - invitedBefore], [100_000_000, 50_000_000]);
+    assert.match(w.last(9100), /\+100 млн/);
+    await step();
+    await step();
+    assert.deepEqual([await balance(9100) - inviterBefore, await balance(9101) - invitedBefore], [100_000_000, 50_000_000]); // paid once
+
+    // the cap: friends beyond it get their bonus, the inviter does not
+    await w.press(9000, 'adm:ref');
+    assert.match(w.last(9000), /Рефералка[\s\S]*100 млн[\s\S]*засчитано: 1/);
+    await w.press(9000, 'adm:set:ref_max');
+    await w.say(9000, '1');
+    await w.say(9103, '/start ref9100');
+    const key3 = w.keyOf(await w.say(9103, '/key'));
+    channelMembers.add(9103);
+    assert.equal((await ask(key3)).status, 200);
+    const [afterCapInviter, afterCapInvited] = [await balance(9100), await balance(9103)];
+    await step(61);
+    assert.equal(status(9103), 'capped');
+    assert.deepEqual([await balance(9100) - afterCapInviter, await balance(9103) - afterCapInvited], [0, 50_000_000]);
+
+    // a banned inviter cancels it; a switched-off program starts nothing
+    await w.say(9110, '/key');
+    w.bot.store.run('UPDATE people SET banned = 1 WHERE tg_id = 9110');
+    await w.say(9111, '/start ref9110');
+    await w.say(9111, '/key');
+    await step(61);
+    assert.equal(status(9111), 'void');
+    await w.press(9000, 'adm:set:ref_on');
+    await w.say(9112, '/start ref9100');
+    assert.equal(w.bot.store.one('SELECT referrer FROM people WHERE tg_id = 9112').referrer, null);
+    assert.match(await w.say(9100, '/ref'), /выключена/);
 });

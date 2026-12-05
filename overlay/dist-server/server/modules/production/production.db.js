@@ -256,6 +256,8 @@ export function addUsage(userId, tokens) {
     db().prepare('INSERT INTO usage_daily (user_id, day, tokens, requests) VALUES (?, ?, ?, 1) ON CONFLICT (user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens, requests = requests + 1').run(userId, today(), Math.max(0, Math.round(tokens)));
 }
 export const usageToday = (userId) => db().prepare('SELECT tokens, requests FROM usage_daily WHERE user_id = ? AND day = ?').get(userId, today()) ?? { tokens: 0, requests: 0 };
+/** Successful requests of the user, all days (the bot's referral check asks for it). */
+export const requestsTotal = (userId) => db().prepare('SELECT COALESCE(SUM(requests), 0) AS n FROM usage_daily WHERE user_id = ?').get(userId).n;
 export const poolUsageToday = (groupId) => db().prepare('SELECT COALESCE(SUM(d.tokens), 0) AS tokens FROM usage_daily d JOIN users u ON u.id = d.user_id WHERE u.group_id = ? AND d.day = ?').get(groupId, today()).tokens;
 
 // ---- what a user may run -------------------------------------------------------------------------------------------

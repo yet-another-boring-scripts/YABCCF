@@ -52,6 +52,11 @@ export function createAdmin(ctx) {
         parse: (text) => { if (text.length > 8000) throw new Error('не длиннее 8000 символов'); return text; }, write: (value) => { config.systemPrompt = value; }, after: () => pushPrompt(),
     });
     field('prompt_on', { title: 'Системный промпт включён', toggle: true, read: () => config.promptOn, write: (value) => { config.promptOn = value; }, after: () => pushPrompt() });
+    field('ref_on', { title: 'Реферальная программа', toggle: true, read: () => config.refOn, write: (value) => { config.refOn = value; } });
+    field('ref_inviter', { title: 'Рефералка: награда пригласившему, токенов', read: () => config.refInviter, parse: whole, write: (value) => { config.refInviter = value; } });
+    field('ref_invited', { title: 'Рефералка: награда приглашённому, токенов', read: () => config.refInvited, parse: whole, write: (value) => { config.refInvited = value; } });
+    field('ref_hours', { title: 'Рефералка: часов в группе и канале до награды', read: () => config.refHours, parse: (text) => { const value = Number(text.replace(',', '.')); if (!Number.isFinite(value) || value < 0 || value > 720) throw new Error('нужно число часов от 0 до 720'); return value; }, write: (value) => { config.refHours = value; } });
+    field('ref_max', { title: 'Рефералка: максимум засчитанных друзей на человека', read: () => config.refMax, parse: whole, write: (value) => { config.refMax = value; } });
     field('signups', { title: 'Выдача новых ключей', toggle: true, read: () => config.signups, write: (value) => { config.signups = value; } });
     for (const [tier, spec] of Object.entries(TIERS)) {
         const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, optional: key === 'concurrent' && spec.concurrent === null, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : undefined });
@@ -101,6 +106,7 @@ export function createAdmin(ctx) {
     };
     const people = (filter) => store.all('SELECT * FROM people ORDER BY first_seen DESC').filter(FILTERS[filter]?.[1] ?? FILTERS.all[1]);
     const nameOf = (p) => esc(p.name || p.username || p.tg_id);
+    const who = (id) => { const found = person(id); return found ? nameOf(found) : id; };
     const back = (to = 'home', text = '⬅️ Меню') => [button(text, `adm:${to}`)];
 
     function home() {
@@ -114,7 +120,8 @@ export function createAdmin(ctx) {
             [button('📊 Статистика', 'adm:stats'), button('⚙️ Тиры и лимиты', 'adm:tiers')],
             [button('💵 Цены и оплата', 'adm:prices'), button('🔐 Настройки / ENV', 'adm:env')],
             [button('📣 Рассылка', 'adm:bc'), button('🛠 Сервер', 'adm:server')],
-            [button('🧠 Системный промпт', 'adm:prompt'), button('🧾 Журнал', 'adm:log')],
+            [button('🧠 Системный промпт', 'adm:prompt'), button('🤝 Рефералка', 'adm:ref')],
+            [button('🧾 Журнал', 'adm:log')],
             ...(ownerOnly ? [[button('👑 Админы', 'adm:admins')]] : []),
         ];
         return { text, rows };
@@ -149,6 +156,7 @@ export function createAdmin(ctx) {
         const tier = tierOf(p);
         const slots = slotsOf(tgId);
         const apps = store.one('SELECT COUNT(*) AS n FROM applications WHERE tg_id = ?', tgId).n;
+        const invitedCount = store.one('SELECT COUNT(*) AS n FROM people WHERE referrer = ?', tgId).n;
         const paid = store.all("SELECT product, provider, amount FROM payments WHERE tg_id = ? AND status = 'paid'", tgId);
         const text = [
             `${p.banned ? '🚫 ' : '👤 '}<b>${nameOf(p)}</b>${p.username ? ` @${esc(p.username)}` : ''}`,
@@ -160,6 +168,8 @@ export function createAdmin(ctx) {
             `Запросов одновременно: ${TIERS[tier].concurrent === null ? 'без ограничений' : TIERS[tier].concurrent + slots}${slots ? ` (докуплено ${slots})` : ''}`,
             `Ключ: ${keys.length ? `<code>${esc(keys[0].preview)}</code>` : 'не выдан'} · чекин: ${p.last_checkin ?? '—'}`,
             `В боте с ${day(p.first_seen)} · заявок ${apps} · оплат ${paid.length}`,
+            p.referrer ? `Пригласил: ${who(p.referrer)} (<code>${p.referrer}</code>) · награда: ${p.ref_status}` : null,
+            invitedCount ? `Пригласил друзей: ${invitedCount}` : null,
         ].filter(Boolean).join('\n');
         const id = p.tg_id;
         const rows = [
@@ -290,6 +300,27 @@ export function createAdmin(ctx) {
         };
     }
 
+    function refScreen() {
+        const count = (status) => store.one('SELECT COUNT(*) AS n FROM people WHERE ref_status = ?', status).n;
+        const top = store.all("SELECT referrer, COUNT(*) AS n FROM people WHERE ref_status IN ('paid', 'capped') GROUP BY referrer ORDER BY n DESC LIMIT 5");
+        const text = [
+            `🤝 <b>Рефералка</b>: ${config.refOn ? 'включена' : '<b>выключена</b>'}`,
+            `Награда: пригласившему <b>${fmt(config.refInviter)}</b>, приглашённому <b>${fmt(config.refInvited)}</b> токенов`,
+            `Условие: ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте (каналы тира 2 не заданы, членство не проверяется)'} и хотя бы один запрос. Максимум ${config.refMax} друзей на человека.`,
+            `Ждут условий: ${count('pending')} · засчитано: ${count('paid')} · сверх лимита: ${count('capped')} · отменено: ${count('void')} · истекло: ${count('expired')}`,
+            top.length ? `Топ: ${top.map((row) => `${who(row.referrer)} — ${row.n}`).join(', ')}` : null,
+        ].filter(Boolean).join('\n');
+        return {
+            text,
+            rows: [
+                [button(config.refOn ? '⏸ Выключить' : '▶️ Включить', 'adm:set:ref_on')],
+                [button(`Пригласившему: ${fmt(config.refInviter)}`, 'adm:set:ref_inviter'), button(`Приглашённому: ${fmt(config.refInvited)}`, 'adm:set:ref_invited')],
+                [button(`Часов: ${config.refHours}`, 'adm:set:ref_hours'), button(`Лимит друзей: ${config.refMax}`, 'adm:set:ref_max')],
+                back(),
+            ],
+        };
+    }
+
     function logScreen() {
         const rows = store.all('SELECT * FROM audit ORDER BY id DESC LIMIT 15');
         const text = rows.length ? rows.map((row) => `${new Date(row.at).toISOString().slice(5, 16).replace('T', ' ')} · ${row.admin} · ${esc(row.action)} ${esc(row.detail)}`).join('\n') : 'Журнал пуст.';
@@ -410,6 +441,7 @@ export function createAdmin(ctx) {
             case 'server': return to(await serverScreen());
             case 'log': return to(logScreen());
             case 'prompt': return to(promptScreen());
+            case 'ref': return to(refScreen());
             case 'promptdel': await change(adminId, 'system_prompt', null); return to(promptScreen());
             case 'bc': return to(bcScreen());
             case 'find': return ask(adminId, { kind: 'find' }, '🔎 Пришли id, @username или кусок имени.');
@@ -428,7 +460,7 @@ export function createAdmin(ctx) {
                 if (!spec) return;
                 if (spec.toggle) {
                     await change(adminId, a, !spec.read());
-                    return to(a === 'signups' ? home() : a === 'prompt_on' ? promptScreen() : envScreen());
+                    return to(a === 'signups' ? home() : a === 'prompt_on' ? promptScreen() : a === 'ref_on' ? refScreen() : envScreen());
                 }
                 return ask(adminId, { kind: 'set', field: a }, SETTING_HELP(spec));
             }
@@ -511,7 +543,7 @@ export function createAdmin(ctx) {
                 const spec = FIELDS[wait.field];
                 if (spec.secret) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
                 await change(adminId, wait.field, spec.optional && text === '-' ? null : spec.parse(text));
-                return reply(wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
+                return reply(wait.field.startsWith('ref_') ? refScreen() : wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
             }
             if (wait.kind === 'addadmin') {
                 const id = Number(text);

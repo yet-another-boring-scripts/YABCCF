@@ -82,6 +82,8 @@ export function configFromEnv(env = process.env) {
         cryptoUrl: env.CRYPTO_PAY_URL || 'https://pay.crypt.bot/api',
         cooldownMs: 3000, // between two requests of one person that touch the server
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
+        // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
+        refOn: true, refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
         signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
@@ -235,7 +237,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const menu = [
         [button('🔑 Мой ключ', 'menu:key'), button('📊 Баланс', 'menu:me')],
         [button('✅ Чекин', 'menu:checkin'), button('⬆️ Тиры', 'menu:tiers')],
-        [button('💎 Безлимит', 'menu:buy')],
+        [button('💎 Безлимит', 'menu:buy'), button('🤝 Пригласить', 'menu:ref')],
     ];
     const tierLines = () => [
         `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
@@ -406,6 +408,51 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         return notify(app.tg_id, `Заявка №${id} одобрена: у тебя тир <b>${label(app.tier)}</b>. Подробности в /me.`, menu);
     }
 
+    // ---- referrals -------------------------------------------------------------------------------------------------
+    const botName = async () => {
+        let name = store.kv.get('botname') || config.botUsername;
+        if (!name) { name = (await tg('getMe').catch(() => null))?.username; if (name) store.kv.set('botname', name); }
+        return name;
+    };
+    /** A new person who came through a link "?start=ref<id>" is tied to the inviter; the reward comes later (checkReferral). */
+    function registerReferral(p, payload) {
+        const refId = Number(/^ref(\d+)$/.exec(payload ?? '')?.[1]);
+        if (!config.refOn || !refId || refId === p.tg_id || !person(refId)) return false;
+        return store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = 'pending' WHERE tg_id = ? AND referrer IS NULL", refId, now(), p.tg_id).changes > 0;
+    }
+    const refTerms = () => `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.`;
+    async function refCommand(p) {
+        if (!config.refOn) return say(p.tg_id, 'Реферальная программа сейчас выключена.', menu);
+        const name = await botName();
+        const mine = store.all('SELECT ref_status FROM people WHERE referrer = ?', p.tg_id);
+        const count = (status) => mine.filter((row) => row.ref_status === status).length;
+        return say(p.tg_id, [
+            '🤝 <b>Пригласи друга</b>', name ? `Твоя ссылка: <code>https://t.me/${esc(name)}?start=ref${p.tg_id}</code>` : 'Ссылка пока недоступна, попробуй позже.', '', refTerms(),
+            `Больше ${config.refMax} засчитанных друзей награда тебе не начисляется (другу она всё равно придёт).`, '',
+            `Приглашено: ${mine.length} · засчитано: ${count('paid') + count('capped')} · ждут условий: ${count('pending')}`,
+        ].join('\n'), menu);
+    }
+    async function checkReferral(p) {
+        const hours = config.refHours * 3600_000;
+        store.run('UPDATE people SET ref_checked = ? WHERE tg_id = ?', now(), p.tg_id);
+        const inviter = person(p.referrer);
+        const settleStatus = (status) => store.run("UPDATE people SET ref_status = ? WHERE tg_id = ? AND ref_status = 'pending'", status, p.tg_id).changes > 0;
+        if (p.banned || !inviter || inviter.banned) return void settleStatus('void');
+        if (now() - p.ref_at > 14 * DAY) return void settleStatus('expired');
+        if (!p.account_id) return;
+        if ((((u) => u.totalRequests ?? u.requests ?? 0)(await api('GET', `/users/${p.account_id}/usage`))) < 1) return;
+        if ((await subscriptions(p.tg_id)).length) return;
+        if (!settleStatus('paid')) return;
+        const capped = store.one("SELECT COUNT(*) AS n FROM people WHERE referrer = ? AND ref_status = 'paid' AND tg_id <> ?", inviter.tg_id, p.tg_id).n >= config.refMax;
+        if (capped) store.run("UPDATE people SET ref_status = 'capped' WHERE tg_id = ?", p.tg_id);
+        queueTokens(p.tg_id, { add: config.refInvited });
+        if (!capped) queueTokens(inviter.tg_id, { add: config.refInviter });
+        await ensureAccount(inviter).catch(() => {});
+        for (const id of capped ? [p.tg_id] : [p.tg_id, inviter.tg_id]) await flush(id).catch((error) => log.error?.(`referral flush ${id}: ${error.message}`)); // the tick retries what failed
+        await notify(p.tg_id, `🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`);
+        if (!capped) await notify(inviter.tg_id, `🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`);
+    }
+
     // ---- payments --------------------------------------------------------------------------------------------------------
     const offers = () => Object.entries(config.prices).flatMap(([product, price]) => [
         price.stars ? { product, provider: 'stars', amount: price.stars } : null,
@@ -476,7 +523,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '/checkin': (p) => checkinCommand(p),
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
-        '/buy': (p) => buyCommand(p),
+        '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p),
         '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
     };
 
@@ -491,16 +538,18 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
         const p = touch(query.from);
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p) }[a]?.();
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
         if (kind === 'buy') return startPayment(p, a, b);
     }
 
     async function onMessage(message) {
+        const known = Boolean(person(message.from.id));
         const p = touch(message.from);
         const text = (message.text ?? '').trim();
         const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
+        const invited = !known && command === '/start' && registerReferral(p, text.split(/\s+/)[1]);
         const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
         if (command === '/cancel') {
@@ -518,7 +567,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (command && commands[command]) {
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
             admin.clearAwait(p.tg_id);
-            return commands[command](p);
+            await commands[command](p);
+            if (invited) await say(p.tg_id, `🤝 Тебя пригласил друг. ${refTerms()}`);
+            return;
         }
         if (!command && admin.waiting(p.tg_id)) return admin.input(p.tg_id, message);
         if (session && !command) return formInput(p, message, session);
@@ -555,6 +606,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             await flush(row.tg_id);
             await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
         });
+        await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
             const slots = slotsOf(p.tg_id);
             if (p.synced_group === groupIds[tierOf(p)] && p.synced_slots === slots) return;

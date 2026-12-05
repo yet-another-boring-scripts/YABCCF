@@ -91,3 +91,10 @@ Values set in the panel are stored in the bot's SQLite file and win over the env
 values come back after a restart). The Telegram token, the server login, the model and the state file stay in the env file.
 At start the bot puts each tier's simultaneous-request limit on the server group, so a value changed by hand in the web `/admin`
 is overwritten by the bot's own. The SQLite file holds the Crypto Pay token when it was set from the panel: keep it private (0600).
+
+## Referrals (`/ref`)
+
+Everyone gets a link `https://t.me/<bot>?start=ref<their id>`. A person who opens the bot for the first time through it is tied to the inviter.
+After `refHours` (1 h), once the friend has made at least one request to the model and is a member of the tier-2 channels (`REQUIRED_CHANNELS`, checked at that moment; the bot must be an admin there), the inviter gets 100M tokens and the friend 50M. Paid once per friend; an inviter is paid for at most `refMax` (50) friends, the friend still gets the bonus; pending links expire after 14 days; a banned inviter or friend cancels it.
+Amounts, hours, the cap and the on/off switch are edited in `/admin` → 🤝 Рефералка (saved in the bot's database, not in env). The server's `/users/:id/usage` reports `totalRequests` for this (round 38 or later).
+Limits: it cannot tell one person with several Telegram accounts from several people; the conditions (an hour, channels, a request, the cap) only make farming slower.
