@@ -575,11 +575,14 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (session && !command) return formInput(p, message, session);
     }
 
+    const seenChats = new Set();
     async function handleNow(update) {
         try {
             if (update.pre_checkout_query) return await preCheckout(update.pre_checkout_query);
             if (update.callback_query) return await onCallback(update.callback_query);
             const message = update.message;
+            const chat = message?.chat ?? update.my_chat_member?.chat ?? update.channel_post?.chat;
+            if (chat && chat.type !== 'private' && !seenChats.has(chat.id)) { seenChats.add(chat.id); log.info?.(`chat ${chat.id} (${chat.type}) ${chat.title ?? ''}`); } // how an admin finds the id of a private channel
             if (!message?.from || message.chat?.type !== 'private') return;
             if (message.successful_payment) return await starsPaid(message);
             return await onMessage(message);
@@ -649,7 +652,7 @@ async function main() {
     for (;;) {
         let updates;
         try {
-            updates = await call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'pre_checkout_query'] }, 65_000);
+            updates = await call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member', 'channel_post'] }, 65_000);
         }
         catch (error) {
             console.error(error.message);
