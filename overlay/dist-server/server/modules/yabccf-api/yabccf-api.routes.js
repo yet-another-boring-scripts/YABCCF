@@ -2,7 +2,7 @@ import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
-import { addUsage, allowanceFor, balanceOf, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
+import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
@@ -112,8 +112,9 @@ function hold(userId) {
 function refusalFor(req) {
     const limits = req.limited;
     if (!limits) return null;
-    if (limits.useBalance && balanceOf(req.userId) <= 0) return [null, 'The token balance is empty. Top it up or upgrade the plan.', 'insufficient_quota'];
+    if (limits.useBalance && !req.quota && balanceOf(req.userId) <= 0) return [null, 'The token balance is empty. Top it up or upgrade the plan.', 'insufficient_quota'];
     if ((running.get(req.userId) ?? 0) >= allowedAtOnce(limits)) return [5, `Too many requests at once: this plan runs ${allowedAtOnce(limits)} at a time. Wait for one to finish.`, 'rate_limit_error'];
+    if (req.quota && extraUsageToday(req.userId) >= req.quota) return [secondsToUtcMidnight(), 'The daily quota of this model is used up. It resets at 00:00 UTC.', 'rate_limit_error'];
     if (limits.dailyTokens && usageToday(req.userId).tokens >= limits.dailyTokens) return [secondsToUtcMidnight(), 'Daily token limit reached. It resets at 00:00 UTC.', 'rate_limit_error'];
     if (limits.poolTokens && poolUsageToday(limits.groupId) >= limits.poolTokens) return [secondsToUtcMidnight(), 'The shared daily pool of this group is used up. It resets at 00:00 UTC.', 'rate_limit_error'];
     if (limits.perMinute && tooMany(req.userId, limits.perMinute)) return [60, `Too many requests: at most ${limits.perMinute} per minute.`, 'rate_limit_error'];
@@ -212,7 +213,8 @@ const relay = async (req, res, url, headersFor, body, allKeys, record) => {
     if (meter) {
         const tokens = meter.tokens(); // also when the client left early: the upstream still ran
         addUsage(req.userId, tokens);
-        if (req.limited?.useBalance) spendBalance(req.userId, tokens);
+        if (req.quota) addExtraUsage(req.userId, tokens);
+        else if (req.limited?.useBalance) spendBalance(req.userId, tokens);
     }
 };
 
@@ -233,6 +235,8 @@ const handle = (protocol) => (req, res) => {
     if (!record) {
         return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
+    // A model with its own daily quota in the group is paid from that quota, not from the balance.
+    req.quota = req.allowance?.find((item) => item.provider === protocol.provider && item.modelId === record.modelId)?.dailyTokens ?? null;
     const refusal = refusalFor(req);
     if (refusal) {
         if (refusal[0] !== null) res.setHeader('retry-after', String(refusal[0]));
@@ -241,7 +245,7 @@ const handle = (protocol) => (req, res) => {
     const body = { ...req.body, model: record.config.upstreamId || record.modelId };
     if (req.limited?.systemPrompt) withPrompt(protocol, body, req.limited.systemPrompt);
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
-    if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance)) body.stream_options = { ...body.stream_options, include_usage: true };
+    if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance || req.quota)) body.stream_options = { ...body.stream_options, include_usage: true };
     const release = req.limited ? hold(req.userId) : () => {};
     return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), (apiKey) => ({ ...identityOf(req), ...protocol.headers({ ...record.config, apiKey }, req) }), body, keysToTry(record.config.apiKey), record).finally(release);
 };

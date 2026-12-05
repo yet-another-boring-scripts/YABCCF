@@ -14,12 +14,13 @@ const WEEK = 7 * DAY;
 const KEY_NAME = 'bot';
 
 // grant: tokens credited once when the tier is reached. checkin: tokens a day for /checkin. weekly: the balance is set to this every week.
+// extra: tokens a day on the extra models (config.extraModels), a quota apart from the balance; no `extra` = no limit.
 // concurrent: requests that may run at once (parallel sub-agents count). unlimited: the group does not spend the balance.
 const DEFAULT_TIERS = {
-    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 10_000_000 },
-    2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 100_000_000, checkin: 5_000_000 },
-    3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000 },
-    4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000 },
+    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 10_000_000, extra: 50_000_000 },
+    2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 100_000_000, checkin: 5_000_000, extra: 400_000_000 },
+    3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000, extra: 1_500_000_000 },
+    4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000, extra: 3_000_000_000 },
     5: { name: 'Безлимит', group: 'Tier 5 Paid', concurrent: 5, unlimited: true },
     6: { name: 'Безлимитище', group: 'Tier 6 Elite', concurrent: null, unlimited: true }, // not for sale and not on the list of tiers: the owner hands it to a few people
 };
@@ -84,6 +85,10 @@ export function configFromEnv(env = process.env) {
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
         // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
         refOn: true, refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
+        // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
+        extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
+        statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
+        statusRefreshMs: 300_000, probeTimeoutMs: 30_000,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
         signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
@@ -146,6 +151,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             groupIds[tier] = group.id;
         }
         if (config.ownerId) store.kv.set('owner', config.ownerId);
+        await pushModels();
         await admin.pushPrompt(); // the panel's system prompt goes on the tier groups (after a restart too)
     }
 
@@ -238,6 +244,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         [button('🔑 Мой ключ', 'menu:key'), button('📊 Баланс', 'menu:me')],
         [button('✅ Чекин', 'menu:checkin'), button('⬆️ Тиры', 'menu:tiers')],
         [button('💎 Безлимит', 'menu:buy'), button('🤝 Пригласить', 'menu:ref')],
+        [button('📡 Статус API', 'menu:status')],
     ];
     const tierLines = () => [
         `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
@@ -270,7 +277,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const model = esc(publicName(config.modelId));
         return say(p.tg_id, [
             'Твой ключ (показан один раз, сохрани):', `<code>${esc(made)}</code>`, '',
-            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, '',
+            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${config.extraModels.map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
             `Пример: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","input":"Привет"}'</code>`, 'API: OpenAI Responses (/responses), как в Codex CLI.', '',
             'Баланс и лимиты: /me',
         ].join('\n'), menu);
@@ -287,6 +294,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         lines.push(spec.unlimited ? `Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}` : `Баланс: <b>${fmt(usage.balance)}</b> токенов`);
         if (spec.unlimited && usage.balance > 0) lines.push(`Остаток на обычных тирах: ${fmt(usage.balance)}`);
         lines.push(`Сегодня (UTC): потрачено ${fmt(usage.tokens)} токенов, запросов ${usage.requests}`);
+        if (config.extraModels.length) lines.push(spec.extra ? `Доп. модели: сегодня ${fmt(usage.extraTokens ?? 0)} из ${fmt(spec.extra)} токенов` : 'Доп. модели: без лимита');
         lines.push(spec.concurrent === null ? 'Запросов одновременно: без ограничений' : `Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`);
         const base = TIERS[p.base_tier];
         if (base?.checkin) lines.push(p.last_checkin === day(now()) ? 'Чекин сегодня уже получен.' : `Чекин доступен: /checkin (+${fmt(base.checkin)})`);
@@ -408,6 +416,77 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         return notify(app.tg_id, `Заявка №${id} одобрена: у тебя тир <b>${label(app.tier)}</b>. Подробности в /me.`, menu);
     }
 
+    // ---- extra models and the API status ----------------------------------------------------------------------------
+    /** Puts the extra models, each with its tier's daily quota, in every tier group (what the group held before stays). */
+    async function pushModels() {
+        const groups = (await api('GET', '/groups')).groups;
+        const shape = (items) => JSON.stringify(items.map((item) => [item.provider, item.modelId, item.dailyTokens ?? null]).sort());
+        for (const [tier, id] of Object.entries(groupIds)) {
+            const group = groups.find((item) => item.id === id);
+            if (!group) continue;
+            const keep = group.items.filter((item) => !item.dailyTokens && !config.extraModels.includes(item.modelId));
+            const want = [...keep, ...config.extraModels.map((modelId) => ({ provider: config.provider, modelId, ...(TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {}) }))];
+            if (shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor
+        }
+    }
+    // The status is measured through the real gateway with a key of the bot's own admin account, one tiny request per model.
+    async function probeKey() {
+        const saved = store.kv.get('probekey');
+        if (saved) return saved;
+        const me = (await api('GET', '/users')).users.find((user) => user.username === config.adminUser);
+        if (!me) throw new Error('the bot\'s admin account is not in the user list');
+        const made = (await api('POST', `/users/${me.id}/api-keys`, { name: 'bot-status' })).key.key;
+        store.kv.set('probekey', made);
+        return made;
+    }
+    async function probe(modelId, key) {
+        const started = Date.now();
+        const ask = async (route, body) => {
+            const res = await fetchImpl(`${config.serverUrl}/v1/${route}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(config.probeTimeoutMs) });
+            await res.text().catch(() => '');
+            return res.status;
+        };
+        let code = 0;
+        try {
+            code = await ask('chat/completions', { model: modelId, messages: [{ role: 'user', content: 'Reply with one word: ok' }], max_tokens: 16 });
+            if (code < 200 || code >= 300) code = (await ask('responses', { model: modelId, input: 'Reply with one word: ok', max_output_tokens: 16 })) || code; // some upstreams have chat switched off
+        }
+        catch { code = 0; }
+        return { model: publicName(modelId), ok: code >= 200 && code < 300, code, ms: Date.now() - started };
+    }
+    let scanning = null;
+    function scan() {
+        scanning ??= (async () => {
+            try {
+                const key = await probeKey();
+                const rows = await Promise.all([config.modelId, ...config.extraModels].map((modelId) => probe(modelId, key)));
+                if (rows.some((row) => row.code === 401)) store.kv.set('probekey', ''); // the key was removed: make a new one next time
+                store.kv.set('status', JSON.stringify({ at: now(), rows }));
+            }
+            catch (error) { log.error?.(`status scan: ${error.message}`); }
+            finally { scanning = null; }
+        })();
+        return scanning;
+    }
+    const lastStatus = () => { try { return JSON.parse(store.kv.get('status')); } catch { return null; } };
+    const statusScreen = (saved) => {
+        const rows = saved.rows.map((row) => `${row.ok ? '🟢' : '🔴'} <code>${esc(row.model)}</code> · ${row.ok ? `${row.ms} мс` : 'не отвечает'}`);
+        const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
+        return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}. Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 10} мин.`].join('\n');
+    };
+    /** Shows the last scan; the button asks for a new one, but not more often than every statusRefreshMs. */
+    async function statusCommand(p, refresh = false) {
+        const refreshButton = [[button('🔄 Обновить', 'st:go')]];
+        let saved = lastStatus();
+        const wait = saved ? saved.at + config.statusRefreshMs - now() : 0;
+        if (!saved || (refresh && wait <= 0)) {
+            await say(p.tg_id, 'Проверяю, это займёт до полуминуты…');
+            scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus()) : 'Проверить не удалось, попробуй позже.', refreshButton)).catch(() => {}); // not awaited: the bot keeps answering others
+            return;
+        }
+        return say(p.tg_id, `${statusScreen(saved)}${refresh ? `\nОбновлять можно раз в ${Math.round(config.statusRefreshMs / 60_000)} минут, следующий раз через ${Math.ceil(wait / 60_000)} мин.` : ''}`, refreshButton);
+    }
+
     // ---- referrals -------------------------------------------------------------------------------------------------
     const botName = async () => {
         let name = store.kv.get('botname') || config.botUsername;
@@ -512,7 +591,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
-    const admin = createAdmin({ config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
+    const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
 
     // ---- dispatch ------------------------------------------------------------------------------------------------------
@@ -523,7 +602,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '/checkin': (p) => checkinCommand(p),
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
-        '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p),
+        '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
         '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
     };
 
@@ -538,7 +617,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
         const p = touch(query.from);
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p) }[a]?.();
+        if (kind === 'st') return statusCommand(p, true);
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
         if (kind === 'buy') return startPayment(p, a, b);
@@ -609,6 +689,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             await flush(row.tg_id);
             await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
         });
+        if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
         await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
             const slots = slotsOf(p.tg_id);

@@ -19,7 +19,7 @@ export function parseTokens(text) {
 }
 
 export function createAdmin(ctx) {
-    const { config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName } = ctx;
+    const { pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName } = ctx;
     const startedAt = now();
     let sending = null; // the broadcast that is running, if any
 
@@ -57,12 +57,18 @@ export function createAdmin(ctx) {
     field('ref_invited', { title: 'Рефералка: награда приглашённому, токенов', read: () => config.refInvited, parse: whole, write: (value) => { config.refInvited = value; } });
     field('ref_hours', { title: 'Рефералка: часов в группе и канале до награды', read: () => config.refHours, parse: (text) => { const value = Number(text.replace(',', '.')); if (!Number.isFinite(value) || value < 0 || value > 720) throw new Error('нужно число часов от 0 до 720'); return value; }, write: (value) => { config.refHours = value; } });
     field('ref_max', { title: 'Рефералка: максимум засчитанных друзей на человека', read: () => config.refMax, parse: whole, write: (value) => { config.refMax = value; } });
+    field('extra_models', {
+        title: 'Доп. модели (id как на сервере)', optional: true, read: () => (config.extraModels.length ? config.extraModels.join(', ') : null),
+        parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^[\w.#:-]{1,100}$/.test(name))) throw new Error('нужны id моделей через запятую'); return list; },
+        write: (value) => { config.extraModels = value ?? []; }, after: () => pushModels(),
+    });
     field('signups', { title: 'Выдача новых ключей', toggle: true, read: () => config.signups, write: (value) => { config.signups = value; } });
     for (const [tier, spec] of Object.entries(TIERS)) {
-        const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, optional: key === 'concurrent' && spec.concurrent === null, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : undefined });
+        const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, optional: key === 'concurrent' && spec.concurrent === null, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : key === 'extra' ? () => pushModels() : undefined });
         if (spec.grant) tierField('grant', 'награда при получении, токенов');
         if (spec.checkin) tierField('checkin', 'токенов за чекин в день');
         if (spec.weekly) tierField('weekly', 'токенов на неделю');
+        if (spec.extra) tierField('extra', 'токенов в день на доп. модели');
         tierField('concurrent', 'запросов одновременно');
     }
 
@@ -235,12 +241,12 @@ export function createAdmin(ctx) {
         const lines = [];
         const rows = [];
         for (const [tier, spec] of Object.entries(TIERS)) {
-            const parts = [spec.grant ? `награда ${fmt(spec.grant)}` : null, spec.checkin ? `чекин ${fmt(spec.checkin)}/день` : null, spec.weekly ? `${fmt(spec.weekly)}/неделя` : null, spec.unlimited ? 'без лимита токенов' : null, `одновременно ${spec.concurrent ?? 'без ограничений'}`].filter(Boolean);
+            const parts = [spec.grant ? `награда ${fmt(spec.grant)}` : null, spec.checkin ? `чекин ${fmt(spec.checkin)}/день` : null, spec.weekly ? `${fmt(spec.weekly)}/неделя` : null, spec.extra && config.extraModels.length ? `доп. модели ${fmt(spec.extra)}/день` : null, spec.unlimited ? 'без лимита токенов' : null, `одновременно ${spec.concurrent ?? 'без ограничений'}`].filter(Boolean);
             lines.push(`<b>${tier} · ${esc(spec.name)}</b>: ${parts.join(', ')}`);
             const mine = Object.keys(FIELDS).filter((id) => id.startsWith(`t${tier}_`));
-            rows.push(mine.map((id) => button(`Т${tier} ${id.split('_')[1] === 'grant' ? 'награда' : id.split('_')[1] === 'checkin' ? 'чекин' : id.split('_')[1] === 'weekly' ? 'неделя' : 'потоки'}`, `adm:set:${id}`)));
+            rows.push(mine.map((id) => button(`Т${tier} ${id.split('_')[1] === 'grant' ? 'награда' : id.split('_')[1] === 'checkin' ? 'чекин' : id.split('_')[1] === 'weekly' ? 'неделя' : id.split('_')[1] === 'extra' ? 'доп. модели' : 'потоки'}`, `adm:set:${id}`)));
         }
-        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Каналы тира 2 (${config.channels.length})`, 'adm:set:channels')]);
+        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Каналы тира 2 (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models')]);
         rows.push(back());
         return { text: `⚙️ <b>Тиры и лимиты</b>\n\n${lines.join('\n')}\n\nИзменение «потоков» сразу уходит в группу на сервере. Награды и чекины действуют на следующие выдачи, у тех, кто уже получил, ничего не меняется.`, rows };
     }
@@ -543,7 +549,7 @@ export function createAdmin(ctx) {
                 const spec = FIELDS[wait.field];
                 if (spec.secret) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
                 await change(adminId, wait.field, spec.optional && text === '-' ? null : spec.parse(text));
-                return reply(wait.field.startsWith('ref_') ? refScreen() : wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
+                return reply(wait.field.startsWith('ref_') ? refScreen() : wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' || wait.field === 'extra_models' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
             }
             if (wait.kind === 'addadmin') {
                 const id = Number(text);

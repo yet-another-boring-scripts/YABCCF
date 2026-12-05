@@ -657,7 +657,7 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
-            MODEL_ID: 'sol-test#2', REQUIRED_CHANNELS: '@news', OWNER_CLAIM_CODE: 'letmein', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
+            MODEL_ID: 'sol-test#2', REQUIRED_CHANNELS: '@news', OWNER_CLAIM_CODE: 'letmein', STATUS_EVERY_MS: '0', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
         }),
         stateDb: extraEnv.STATE_DB ?? ':memory:', cooldownMs: 0, broadcastDelayMs: 0,
     };
@@ -1327,4 +1327,50 @@ test('a gateway plugin can kill a key for an error text: the key leaves the mode
         assert.deepEqual([left.apiKey, left.upstreamId], ['UP-K2', 'sol-test']); // the dead key is gone, the rest stays
     }
     finally { delete process.env.YABCCF_PLUGINS; }
+});
+
+test('a model with its own daily quota in a group is not paid from the balance and stops at its quota', async () => {
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'quota-m', model: 'quota-m', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-Q' } });
+    const group = (await admin('POST', '/groups', { name: 'Quota', items: [{ provider: 'codex', modelId: 'sol-test#2' }, { provider: 'codex', modelId: 'quota-m', dailyTokens: 800 }], limits: { useBalance: true } })).json.group;
+    assert.equal(group.items.find((item) => item.modelId === 'quota-m').dailyTokens, 800);
+    assert.equal((await admin('POST', '/groups', { name: 'Bad', items: [{ provider: 'codex', modelId: 'quota-m', dailyTokens: 0 }] })).status, 400);
+    const user = (await admin('POST', '/users', { username: 'quota-user', password: 'quota-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    await admin('POST', `/users/${user.id}/balance`, { set: 0 });
+    const post = (model) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model, messages: [{ role: 'user', content: 'tokens:500' }] } });
+    assert.equal((await post('sol-test')).status, 429); // the paid model needs a balance
+    assert.equal((await post('quota-m')).status, 200); // the quota model does not
+    assert.equal((await post('quota-m')).status, 200);
+    assert.equal((await post('quota-m')).status, 429); // 1000 tokens used, the quota is 800
+    const usage = (await admin('GET', `/users/${user.id}/usage`)).json;
+    assert.deepEqual([usage.balance, usage.extraTokens >= 800], [0, true]);
+});
+
+test('bot: extra models get each tier\'s quota, /me shows it, and /status scans through the gateway and limits refreshing', async () => {
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'extra-a', model: 'extra-a', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-X' } });
+    const w = world({ EXTRA_MODELS: 'extra-a', STATUS_EVERY_MS: '600000' });
+    await w.bot.prepare();
+    const groups = (await admin('GET', '/groups')).json.groups;
+    const quota = (name) => groups.find((group) => group.name === name).items.find((item) => item.modelId === 'extra-a')?.dailyTokens ?? null;
+    assert.deepEqual(['Tier 1 Trial', 'Tier 2 Member', 'Tier 3 Approved', 'Tier 4 Verified', 'Tier 5 Paid', 'Tier 6 Elite'].map(quota), [50_000_000, 400_000_000, 1_500_000_000, 3_000_000_000, null, null]);
+    assert.ok(groups.find((group) => group.name === 'Tier 5 Paid').items.some((item) => item.modelId === 'extra-a')); // unlimited tiers have the model without a quota
+    await w.say(9200, '/key');
+    assert.match(await w.say(9200, '/me'), /Доп\. модели: сегодня 0 из 50 млн/);
+
+    const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+    const shown = () => w.texts(9200).findLast((text) => text.includes('Статус API'));
+    await w.say(9200, '/status');
+    await until(shown);
+    assert.match(shown(), /🟢 <code>sol-test<\/code>[\s\S]*🟢 <code>extra-a<\/code>/);
+    const count = w.texts(9200).length;
+    assert.match(await w.press(9200, 'st:go'), /раз в 5 минут/); // too soon: the last result is shown again
+    assert.equal(w.texts(9200).length, count + 1);
+    w.state.clock += 6 * 60_000;
+    await w.press(9200, 'st:go');
+    await until(() => w.texts(9200).filter((text) => text.includes('Статус API')).length >= 3);
+    assert.match(shown(), /только что/);
+    w.state.clock += 11 * 60_000;
+    await w.bot.tick(); // the background scan
+    await until(() => JSON.parse(w.bot.store.kv.get('status')).at === w.state.clock);
+    assert.equal(JSON.parse(w.bot.store.kv.get('status')).at, w.state.clock);
 });

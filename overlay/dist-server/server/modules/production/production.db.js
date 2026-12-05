@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS model_group_items (
         conn.exec('CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)');
         const groupColumns = new Set(conn.prepare('PRAGMA table_info(model_groups)').all().map((column) => column.name));
         for (const column of ['daily_tokens', 'pool_tokens', 'per_minute', 'concurrent', 'use_balance']) if (!groupColumns.has(column)) conn.exec(`ALTER TABLE model_groups ADD COLUMN ${column} INTEGER`);
+        conn.exec('CREATE TABLE IF NOT EXISTS usage_extra_daily (user_id INTEGER NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))');
+        if (!conn.prepare('PRAGMA table_info(model_group_items)').all().some((column) => column.name === 'daily_tokens')) conn.exec('ALTER TABLE model_group_items ADD COLUMN daily_tokens INTEGER');
         if (!groupColumns.has('system_prompt')) conn.exec('ALTER TABLE model_groups ADD COLUMN system_prompt TEXT');
         const columns = new Set(conn.prepare('PRAGMA table_info(users)').all().map((column) => column.name));
         if (!columns.has('role')) conn.exec("ALTER TABLE users ADD COLUMN role TEXT NOT NULL DEFAULT 'user'");
@@ -120,7 +122,7 @@ export function deleteUser(id, actingUserId) {
     if (user.role === 'admin' && user.active && activeAdmins() <= 1) throw new ProductionError(409, 'The last active admin cannot be deleted', 'LAST_ADMIN');
     // Explicit deletes: the schema has no ON DELETE CASCADE for these.
     conn.transaction(() => {
-        for (const table of ['api_keys', 'user_credentials', 'user_notification_preferences', 'user_preferences', 'usage_daily', 'balances']) {
+        for (const table of ['api_keys', 'user_credentials', 'user_notification_preferences', 'user_preferences', 'usage_daily', 'usage_extra_daily', 'balances']) {
             try { conn.prepare(`DELETE FROM ${table} WHERE user_id = ?`).run(id); } catch { /* table absent in this build */ }
         }
         conn.prepare('DELETE FROM users WHERE id = ?').run(id);
@@ -134,7 +136,7 @@ export const listKeys = (userId) => db().prepare('SELECT id, key_name AS name, a
 // ---- model groups --------------------------------------------------------------------------------------------------
 const PROVIDER = /^[a-z][a-z0-9_-]{0,31}$/;
 
-/** [{provider, modelId}] with modelId "*" meaning every model of that provider. */
+/** [{provider, modelId, dailyTokens?}] (dailyTokens: the model has its own daily quota shared by all such models, not paid from the balance) with modelId "*" meaning every model of that provider. */
 export function normalizeItems(items) {
     if (!Array.isArray(items)) throw new ProductionError(400, 'items must be an array of {provider, modelId}');
     const unique = new Map();
@@ -142,12 +144,14 @@ export function normalizeItems(items) {
         const provider = typeof item?.provider === 'string' ? item.provider.trim() : '';
         const modelId = typeof item?.modelId === 'string' ? item.modelId.trim() : '';
         if (!PROVIDER.test(provider) || !modelId || modelId.length > 200) throw new ProductionError(400, 'Each item needs a provider and a modelId ("*" for all models of the provider)');
-        unique.set(`${provider}\n${modelId}`, { provider, modelId });
+        const dailyTokens = item.dailyTokens ?? null;
+        if (dailyTokens !== null && (!Number.isInteger(dailyTokens) || dailyTokens < 1 || dailyTokens > LIMIT_MAX)) throw new ProductionError(400, 'dailyTokens of an item must be a whole number from 1');
+        unique.set(`${provider}\n${modelId}`, dailyTokens === null ? { provider, modelId } : { provider, modelId, dailyTokens });
     }
     return [...unique.values()];
 }
 
-const groupItems = (id) => db().prepare('SELECT provider, model_id AS modelId FROM model_group_items WHERE group_id = ? ORDER BY provider, model_id').all(id);
+const groupItems = (id) => db().prepare('SELECT provider, model_id AS modelId, daily_tokens AS dailyTokens FROM model_group_items WHERE group_id = ? ORDER BY provider, model_id').all(id).map(({ dailyTokens, ...item }) => (dailyTokens ? { ...item, dailyTokens } : item));
 const withItems = (row) => row && { ...row, items: groupItems(row.id) };
 
 const GROUP_SELECT = `SELECT g.id, g.name, g.daily_tokens AS dailyTokens, g.pool_tokens AS poolTokens, g.per_minute AS perMinute, g.concurrent AS concurrent, g.use_balance AS useBalance, g.system_prompt AS systemPrompt,
@@ -203,8 +207,8 @@ export function saveGroup(id, { name, items, limits, systemPrompt }) {
             if (cleanPrompt !== undefined) conn.prepare('UPDATE model_groups SET system_prompt = ? WHERE id = ?').run(cleanPrompt, groupId);
             if (cleanItems) {
                 conn.prepare('DELETE FROM model_group_items WHERE group_id = ?').run(groupId);
-                const insert = conn.prepare('INSERT INTO model_group_items (group_id, provider, model_id) VALUES (?, ?, ?)');
-                for (const item of cleanItems) insert.run(groupId, item.provider, item.modelId);
+                const insert = conn.prepare('INSERT INTO model_group_items (group_id, provider, model_id, daily_tokens) VALUES (?, ?, ?, ?)');
+                for (const item of cleanItems) insert.run(groupId, item.provider, item.modelId, item.dailyTokens ?? null);
             }
         })();
     }
@@ -255,6 +259,10 @@ export const spendBalance = (userId, tokens) => db().prepare('UPDATE balances SE
 export function addUsage(userId, tokens) {
     db().prepare('INSERT INTO usage_daily (user_id, day, tokens, requests) VALUES (?, ?, ?, 1) ON CONFLICT (user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens, requests = requests + 1').run(userId, today(), Math.max(0, Math.round(tokens)));
 }
+export function addExtraUsage(userId, tokens) {
+    db().prepare('INSERT INTO usage_extra_daily (user_id, day, tokens) VALUES (?, ?, ?) ON CONFLICT (user_id, day) DO UPDATE SET tokens = tokens + excluded.tokens').run(userId, today(), Math.max(0, Math.round(tokens)));
+}
+export const extraUsageToday = (userId) => db().prepare('SELECT tokens FROM usage_extra_daily WHERE user_id = ? AND day = ?').get(userId, today())?.tokens ?? 0;
 export const usageToday = (userId) => db().prepare('SELECT tokens, requests FROM usage_daily WHERE user_id = ? AND day = ?').get(userId, today()) ?? { tokens: 0, requests: 0 };
 /** Successful requests of the user, all days (the bot's referral check asks for it). */
 export const requestsTotal = (userId) => db().prepare('SELECT COALESCE(SUM(requests), 0) AS n FROM usage_daily WHERE user_id = ?').get(userId).n;
@@ -264,7 +272,7 @@ export const poolUsageToday = (groupId) => db().prepare('SELECT COALESCE(SUM(d.t
 /** null = everything (admins). Otherwise the items of the user's group; a user without a group may run nothing. */
 export function allowanceFor(userId) {
     if (isAdmin(userId)) return null;
-    return db().prepare('SELECT i.provider, i.model_id AS modelId FROM users u JOIN model_group_items i ON i.group_id = u.group_id WHERE u.id = ?').all(userId);
+    return db().prepare('SELECT i.provider, i.model_id AS modelId, i.daily_tokens AS dailyTokens FROM users u JOIN model_group_items i ON i.group_id = u.group_id WHERE u.id = ?').all(userId);
 }
 
 /** A run without an explicit model uses the provider default, so it needs provider-wide access ("*"). */
