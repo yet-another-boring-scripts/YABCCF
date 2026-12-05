@@ -515,7 +515,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const statusScreen = (saved) => {
         const rows = saved.rows.map((row) => `${row.ok ? '🟢' : '🔴'} <code>${esc(row.model)}</code> · ${row.ok ? `${row.ms} мс` : 'не отвечает'}`);
         const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
-        return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}. Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 10} мин.`].join('\n');
+        return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 1} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`].join('\n');
     };
     /** Shows the last scan; the button asks for a new one, but not more often than every statusRefreshMs. */
     async function statusCommand(p, refresh = false) {
