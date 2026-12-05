@@ -171,6 +171,17 @@ const meterOf = (stream, requestBytes) => {
 const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
 const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
+// A record whose endpoint fails (5xx, no answer) is out for everyone for 120 s: requests go to the other records of the model without
+// waiting for it. After that one request is let through to check it; when that one works the record is back, when not it is out again.
+const DOWN_FOR = 120_000;
+const TRIAL_WAIT = 60_000; // a check that never reports back (the client left) frees the next one after this
+const down = new Map(); // record id -> { until, trial }
+const isOut = (record) => {
+    const entry = down.get(record.recordId);
+    return Boolean(entry) && (Date.now() < entry.until || (entry.trial > 0 && Date.now() - entry.trial < TRIAL_WAIT));
+};
+const checking = (record) => { const entry = down.get(record.recordId); if (entry && Date.now() >= entry.until) entry.trial = Date.now(); };
+const chill = (record) => { if (!down.has(record.recordId) || Date.now() >= down.get(record.recordId).until) console.warn(`[yabccf-api] ${record.modelId} is out for ${DOWN_FOR / 1000} s`); down.set(record.recordId, { until: Date.now() + DOWN_FOR, trial: 0 }); };
 const rejected = (status) => status >= 400 && status < 500; // the request, endpoint or model was refused, not the key (the key statuses are handled before): only another provider is worth trying
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
@@ -190,17 +201,21 @@ const relay = async (req, res, build, body, attempts) => {
         controller.signal.addEventListener('abort', giveUp, { once: true });
         const timer = index < keys.length - 1 ? setTimeout(giveUp, HEADER_WAIT) : null;
         try {
+            checking(record);
             const sent = build(record, key);
             upstream = await fetch(sent.url, { method: 'POST', headers: sent.headers, body: JSON.stringify(sent.body), signal: attempt.signal });
         }
         catch (error) {
             if (controller.signal.aborted) return;
             console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
+            chill(record);
             coolDown(key, 30_000);
             if (index < keys.length - 1) continue; // another key or provider of the model may answer
             return apiError(res, 502, 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
         }
         finally { clearTimeout(timer); }
+        if (upstream.status >= 500) chill(record);
+        else down.delete(record.recordId); // it answered: back in
         let refused = false;
         if (!upstream.ok) {
             errorText = await upstream.text().catch(() => '');
@@ -273,7 +288,8 @@ const handle = (protocol) => (req, res) => {
     // The first key of every record, then the second of every record, and so on (each record's own order kept): a record that
     // cannot take this request (another endpoint, say) must not use up the tries before the next provider is reached.
     // The ones cooling down after a refusal go last.
-    const lists = records.map((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
+    const live = records.filter((record) => !isOut(record));
+    const lists = (live.length ? live : records).map((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
     const attempts = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, round) => lists.map((list) => list[round]).filter(Boolean)).flat();
     const ordered = [...attempts.filter(({ key }) => !isCooling(key)), ...attempts.filter(({ key }) => isCooling(key))];
     const build = (record, key) => ({ url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers: { ...identityOf(req), ...protocol.headers({ ...record.config, apiKey: key }, req) }, body: { ...body, model: record.config.upstreamId || record.modelId } });

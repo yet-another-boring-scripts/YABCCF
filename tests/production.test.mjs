@@ -187,6 +187,7 @@ const upstream = http.createServer((req, res) => {
         upstreamSeen.push(body);
         upstreamHeaders.push(req.headers);
         if ((req.headers.authorization || '').includes('DEAD')) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"error":"upstream account xyz is out of quota"}'); }
+        if ((req.headers.authorization || '').includes('SICK')) { res.writeHead(503, { 'content-type': 'application/json' }); return res.end('{"error":"overloaded"}'); }
         if ((req.headers.authorization || '').includes('GONE')) { res.writeHead(410, { 'content-type': 'application/json' }); return res.end('{"error":"retired"}'); }
         if ((req.headers.authorization || '').includes('REJECT')) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":"this model does not take that"}'); }
         const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? body.input ?? '')?.[1] ?? 0);
@@ -1410,6 +1411,27 @@ test('bot: /status puts the models of one family together, Claude from smaller t
     const order = [...shown().matchAll(/<code>([^<]+)<\/code>/g)].map((match) => match[1]);
     assert.deepEqual(order, ['sol-test', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-v4.1-flash', 'kimi-k3']);
     assert.match(shown(), /claude-opus-5-5<\/code>[^\n]*\n\n🔴 <code>deepseek-v4-pro/); // a blank line between families
+});
+
+test('a failing record is out for 120 s for everyone; then one request checks it', async () => {
+    const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'warm-up' } });
+    make('warm#1', 'SICK-1 SICK-2');
+    make('warm#2', 'UP-W');
+    const group = (await admin('POST', '/groups', { name: 'Warm', items: [{ provider: 'codex', modelId: 'warm#1' }] })).json.group;
+    const user = (await admin('POST', '/users', { username: 'warm', password: 'warm-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    const ask = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'warm', messages: [{ role: 'user', content: 'hi' }] } });
+    const sick = () => upstreamHeaders.filter((h) => (h.authorization ?? '').includes('SICK')).length;
+    const before = sick();
+    for (let i = 0; i < 4; i++) assert.equal((await ask()).status, 200);
+    assert.equal(sick() - before, 1); // the first request found it down; the other three did not touch it
+    const real = Date.now;
+    Date.now = () => real() + 121_000;
+    try {
+        for (let i = 0; i < 3; i++) assert.equal((await ask()).status, 200);
+        assert.equal(sick() - before, 2); // after 120 s exactly one request went to check it, and it is out again
+    }
+    finally { Date.now = real; }
 });
 
 test('one public model on several records (providers): they take turns, a failing one is skipped, an exact "#N" id uses only its record', async () => {
