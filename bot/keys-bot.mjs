@@ -88,7 +88,7 @@ export function configFromEnv(env = process.env) {
         // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
         extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
-        statusRefreshMs: 300_000, probeTimeoutMs: 30_000,
+        statusRefreshMs: 300_000, probeTimeoutMs: 120_000,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
         signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)

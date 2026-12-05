@@ -168,6 +168,7 @@ const meterOf = (stream, requestBytes) => {
 };
 
 // A key that the upstream refuses (out of quota, revoked, rate limited) is left alone for a while and the next key of the model is tried.
+const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
 const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
 
@@ -181,9 +182,13 @@ const relay = async (req, res, build, body, attempts) => {
     let upstream;
     let errorText = '';
     for (const [index, { record, key }] of keys.entries()) {
+        const attempt = new AbortController();
+        const giveUp = () => attempt.abort();
+        controller.signal.addEventListener('abort', giveUp, { once: true });
+        const timer = index < keys.length - 1 ? setTimeout(giveUp, HEADER_WAIT) : null;
         try {
             const sent = build(record, key);
-            upstream = await fetch(sent.url, { method: 'POST', headers: sent.headers, body: JSON.stringify(sent.body), signal: controller.signal });
+            upstream = await fetch(sent.url, { method: 'POST', headers: sent.headers, body: JSON.stringify(sent.body), signal: attempt.signal });
         }
         catch (error) {
             if (controller.signal.aborted) return;
@@ -192,6 +197,7 @@ const relay = async (req, res, build, body, attempts) => {
             if (index < keys.length - 1) continue; // another key or provider of the model may answer
             return apiError(res, 502, 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
         }
+        finally { clearTimeout(timer); }
         let refused = false;
         if (!upstream.ok) {
             errorText = await upstream.text().catch(() => '');
