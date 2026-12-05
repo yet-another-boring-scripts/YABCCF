@@ -87,6 +87,8 @@ export function configFromEnv(env = process.env) {
         refOn: true, refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
         // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
         extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
+        // Frontier models: on the list above, but only tiers from frontierFrom up get them
+        frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
         statusRefreshMs: 300_000, probeTimeoutMs: 120_000,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
@@ -277,7 +279,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const model = esc(publicName(config.modelId));
         return say(p.tg_id, [
             'Твой ключ (показан один раз, сохрани):', `<code>${esc(made)}</code>`, '',
-            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${[...new Set(config.extraModels.map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
+            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
             `Пример: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","input":"Привет"}'</code>`, 'API: OpenAI Responses (/responses), как в Codex CLI.', '',
             'Баланс и лимиты: /me',
         ].join('\n'), menu);
@@ -417,6 +419,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     // ---- extra models and the API status ----------------------------------------------------------------------------
+    const modelsFor = (tier) => config.extraModels.filter((modelId) => tier >= config.frontierFrom || !config.frontierModels.includes(modelId));
+
     /** Puts the extra models, each with its tier's daily quota, in every tier group (what the group held before stays). */
     async function pushModels() {
         const groups = (await api('GET', '/groups')).groups;
@@ -425,7 +429,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             const group = groups.find((item) => item.id === id);
             if (!group) continue;
             const keep = group.items.filter((item) => !item.dailyTokens && !config.extraModels.includes(item.modelId));
-            const want = [...keep, ...config.extraModels.map((modelId) => ({ provider: config.provider, modelId, ...(TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {}) }))];
+            const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...(TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {}) }))];
             if (shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor
         }
     }

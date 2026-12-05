@@ -62,6 +62,11 @@ export function createAdmin(ctx) {
         parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^[\w.#:-]{1,100}$/.test(name))) throw new Error('нужны id моделей через запятую'); return list; },
         write: (value) => { config.extraModels = value ?? []; }, after: () => pushModels(),
     });
+    field('frontier_models', {
+        title: 'Фронтир-модели: только с тира 4 (id из списка доп. моделей)', optional: true, read: () => (config.frontierModels.length ? config.frontierModels.join(', ') : null),
+        parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^[\w.#:-]{1,100}$/.test(name))) throw new Error('нужны id моделей через запятую'); return list; },
+        write: (value) => { config.frontierModels = value ?? []; }, after: () => pushModels(),
+    });
     field('signups', { title: 'Выдача новых ключей', toggle: true, read: () => config.signups, write: (value) => { config.signups = value; } });
     for (const [tier, spec] of Object.entries(TIERS)) {
         const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, optional: key === 'concurrent' && spec.concurrent === null, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : key === 'extra' ? () => pushModels() : undefined });
@@ -246,7 +251,7 @@ export function createAdmin(ctx) {
             const mine = Object.keys(FIELDS).filter((id) => id.startsWith(`t${tier}_`));
             rows.push(mine.map((id) => button(`Т${tier} ${id.split('_')[1] === 'grant' ? 'награда' : id.split('_')[1] === 'checkin' ? 'чекин' : id.split('_')[1] === 'weekly' ? 'неделя' : id.split('_')[1] === 'extra' ? 'доп. модели' : 'потоки'}`, `adm:set:${id}`)));
         }
-        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Каналы тира 2 (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models')]);
+        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Каналы тира 2 (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models'), button(`Фронтир, тир 4+ (${config.frontierModels.length})`, 'adm:set:frontier_models')]);
         rows.push(back());
         return { text: `⚙️ <b>Тиры и лимиты</b>\n\n${lines.join('\n')}\n\nИзменение «потоков» сразу уходит в группу на сервере. Награды и чекины действуют на следующие выдачи, у тех, кто уже получил, ничего не меняется.`, rows };
     }
