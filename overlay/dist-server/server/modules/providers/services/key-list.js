@@ -5,6 +5,7 @@ export const splitKeys = (value) => [...new Set(String(value ?? '').split(/[\s,;
 const turns = new Map(); // the field's text -> how many times it was asked
 const coolingUntil = new Map(); // key -> time it may be used again
 
+export const isCooling = (key) => (coolingUntil.get(key) ?? 0) > Date.now();
 export const coolDown = (key, ms) => coolingUntil.set(key, Date.now() + ms);
 
 /** The keys in the order to try: rotated for an even spread, keys that are cooling down last (never dropped: all may be fine again). */

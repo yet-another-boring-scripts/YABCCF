@@ -1,6 +1,6 @@
 import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
-import { coolDown, keysToTry, splitKeys } from '../providers/services/key-list.js';
+import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
 import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
@@ -42,10 +42,16 @@ const usable = (record) => Boolean(record?.config?.baseUrl && splitKeys(record.c
 const publicId = (modelId) => modelId.replace(/#\d+$/, '');
 const reachable = (record, provider, allowance) => usable(record) && modelAllowed(allowance, provider, record.modelId);
 // The exact id wins; otherwise the first reachable model whose public name matches.
-const findModel = (provider, name, allowance) => {
+// One public name may stand on several records ("name#1", "name#2": other providers or accounts of the same model); a request then
+// tries them in turn and falls over to the next when one fails. An exact id (also a plain "name" that exists) uses that record only.
+const turns = new Map(); // public name -> how many times it was asked
+const findModels = (provider, name, allowance) => {
     const exact = providerModelsDb.findCustomProviderModelByModelId(provider, name);
-    if (reachable(exact, provider, allowance)) return exact;
-    return providerModelsDb.listCustomProviderModels(provider).find((record) => publicId(record.modelId) === name && reachable(record, provider, allowance));
+    if (reachable(exact, provider, allowance)) return [exact];
+    const all = providerModelsDb.listCustomProviderModels(provider).filter((record) => publicId(record.modelId) === name && reachable(record, provider, allowance));
+    const turn = turns.get(name) ?? 0;
+    turns.set(name, turn + 1);
+    return [...all.slice(turn % (all.length || 1)), ...all.slice(0, turn % (all.length || 1))];
 };
 
 // Some upstreams accept only known coding clients and look at who is asking. The client's own identity headers go through
@@ -164,20 +170,23 @@ const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
-const relay = async (req, res, url, headersFor, body, allKeys, record) => {
-    const keys = allKeys.slice(0, KEY_TRIES);
+const relay = async (req, res, build, body, attempts) => {
+    const keys = attempts.slice(0, KEY_TRIES);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     const hidden = req.userId !== undefined; // admins see the real errors
     let upstream;
     let errorText = '';
-    for (const [index, key] of keys.entries()) {
+    for (const [index, { record, key }] of keys.entries()) {
         try {
-            upstream = await fetch(url, { method: 'POST', headers: headersFor(key), body: JSON.stringify(body), signal: controller.signal });
+            const sent = build(record, key);
+            upstream = await fetch(sent.url, { method: 'POST', headers: sent.headers, body: JSON.stringify(sent.body), signal: controller.signal });
         }
         catch (error) {
             if (controller.signal.aborted) return;
             console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
+            coolDown(key, 30_000);
+            if (index < keys.length - 1) continue; // another key or provider of the model may answer
             return apiError(res, 502, 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
         }
         let refused = false;
@@ -187,6 +196,7 @@ const relay = async (req, res, url, headersFor, body, allKeys, record) => {
             if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; }
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
             else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; }
+            else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
         }
         if (!refused || index === keys.length - 1) break;
     }
@@ -231,23 +241,27 @@ function withPrompt(protocol, body, text) {
 
 const handle = (protocol) => (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
-    const record = findModel(protocol.provider, model, req.allowance);
-    if (!record) {
+    const records = findModels(protocol.provider, model, req.allowance);
+    if (!records.length) {
         return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
     // A model with its own daily quota in the group is paid from that quota, not from the balance.
-    req.quota = req.allowance?.find((item) => item.provider === protocol.provider && item.modelId === record.modelId)?.dailyTokens ?? null;
+    req.quota = req.allowance?.find((item) => item.provider === protocol.provider && records.some((record) => record.modelId === item.modelId))?.dailyTokens ?? null;
     const refusal = refusalFor(req);
     if (refusal) {
         if (refusal[0] !== null) res.setHeader('retry-after', String(refusal[0]));
         return apiError(res, 429, refusal[2], refusal[1]);
     }
-    const body = { ...req.body, model: record.config.upstreamId || record.modelId };
+    const body = { ...req.body };
     if (req.limited?.systemPrompt) withPrompt(protocol, body, req.limited.systemPrompt);
     // An OpenAI stream carries no usage unless asked; a token cap needs it.
     if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance || req.quota)) body.stream_options = { ...body.stream_options, include_usage: true };
     const release = req.limited ? hold(req.userId) : () => {};
-    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), (apiKey) => ({ ...identityOf(req), ...protocol.headers({ ...record.config, apiKey }, req) }), body, keysToTry(record.config.apiKey), record).finally(release);
+    // Every record's keys in turn, the ones cooling down after a refusal last.
+    const attempts = records.flatMap((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
+    const ordered = [...attempts.filter(({ key }) => !isCooling(key)), ...attempts.filter(({ key }) => isCooling(key))];
+    const build = (record, key) => ({ url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers: { ...identityOf(req), ...protocol.headers({ ...record.config, apiKey: key }, req) }, body: { ...body, model: record.config.upstreamId || record.modelId } });
+    return relay(req, res, build, body, ordered).finally(release);
 };
 
 router.get('/models', (req, res) => {

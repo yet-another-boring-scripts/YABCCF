@@ -1374,3 +1374,22 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     await until(() => JSON.parse(w.bot.store.kv.get('status')).at === w.state.clock);
     assert.equal(JSON.parse(w.bot.store.kv.get('status')).at, w.state.clock);
 });
+
+test('one public model on several records (providers): they take turns, a failing one is skipped, an exact "#N" id uses only its record', async () => {
+    const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'multi-prov' } });
+    make('multi-prov#1', 'UP-P1');
+    make('multi-prov#2', 'UP-P2');
+    make('multi-dead#1', 'DEAD-P1');
+    make('multi-dead#2', 'UP-P3');
+    const group = (await admin('POST', '/groups', { name: 'Providers', items: ['multi-prov#1', 'multi-prov#2', 'multi-dead#1', 'multi-dead#2'].map((modelId) => ({ provider: 'codex', modelId })) })).json.group;
+    const user = (await admin('POST', '/users', { username: 'providers', password: 'providers-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    const ask = (model) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model, messages: [] } });
+    const used = [];
+    for (let i = 0; i < 4; i++) used.push((await ask('multi-prov')).json.auth);
+    assert.deepEqual([...new Set(used)].sort(), ['Bearer UP-P1', 'Bearer UP-P2']); // both providers take turns
+    for (let i = 0; i < 4; i++) assert.equal((await ask('multi-dead')).json.auth, 'Bearer UP-P3'); // the dead one never reaches the user
+    assert.equal((await ask('multi-prov#2')).json.auth, 'Bearer UP-P2');
+    const models = (await call('GET', '/v1/models', { headers: { 'x-api-key': key } })).json.data.map((item) => item.id);
+    assert.deepEqual(models.filter((id) => id.startsWith('multi-')).sort(), ['multi-dead', 'multi-prov']); // one entry per public name
+});

@@ -277,7 +277,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const model = esc(publicName(config.modelId));
         return say(p.tg_id, [
             'Твой ключ (показан один раз, сохрани):', `<code>${esc(made)}</code>`, '',
-            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${config.extraModels.map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
+            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${[...new Set(config.extraModels.map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
             `Пример: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","input":"Привет"}'</code>`, 'API: OpenAI Responses (/responses), как в Codex CLI.', '',
             'Баланс и лимиты: /me',
         ].join('\n'), menu);
@@ -460,7 +460,12 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         scanning ??= (async () => {
             try {
                 const key = await probeKey();
-                const rows = await Promise.all([config.modelId, ...config.extraModels].map((modelId) => probe(modelId, key)));
+                const names = [...new Set([config.modelId, ...config.extraModels].map(publicName))]; // "name#2" records stand behind the public "name"
+                const queue = [...names];
+                const results = new Map();
+                // a few at a time: dozens of probes at once trip the upstreams' own rate limits and show false reds
+                await Promise.all(Array.from({ length: 3 }, async () => { for (let modelId = queue.shift(); modelId; modelId = queue.shift()) results.set(modelId, await probe(modelId, key)); }));
+                const rows = names.map((name) => results.get(name));
                 if (rows.some((row) => row.code === 401)) store.kv.set('probekey', ''); // the key was removed: make a new one next time
                 store.kv.set('status', JSON.stringify({ at: now(), rows }));
             }
