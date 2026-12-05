@@ -512,8 +512,16 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         return scanning;
     }
     const lastStatus = () => { try { return JSON.parse(store.kv.get('status')); } catch { return null; } };
+    // Models of one family stand together (families in the order they first appear), the main model first, then smaller to bigger Claude, then by name.
+    const family = (model) => model.split(/[-\d]/)[0]; // "claude-opus-5-5" -> "claude", "qwen3.8-max" -> "qwen"
+    const sizeOf = (model) => ['haiku', 'sonnet', 'opus', 'fable'].findIndex((size) => model.includes(size));
+    const grouped = (rows) => {
+        const order = [...new Set(rows.map((row) => family(row.model)))];
+        const main = publicName(config.modelId);
+        return rows.toSorted((a, b) => order.indexOf(family(a.model)) - order.indexOf(family(b.model)) || (b.model === main) - (a.model === main) || sizeOf(a.model) - sizeOf(b.model) || a.model.localeCompare(b.model, 'en', { numeric: true }));
+    };
     const statusScreen = (saved) => {
-        const rows = saved.rows.map((row) => `${row.ok ? '🟢' : '🔴'} <code>${esc(row.model)}</code> · ${row.ok ? `${row.ms} мс` : 'не отвечает'}`);
+        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? '🟢' : '🔴'} <code>${esc(row.model)}</code> · ${row.ok ? `${row.ms} мс` : 'не отвечает'}`]);
         const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
         return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 1} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`].join('\n');
     };

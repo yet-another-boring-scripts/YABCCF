@@ -1400,6 +1400,18 @@ test('a record with a coefficient counts its tokens times that coefficient again
     assert.equal((await admin('GET', `/users/${user.id}/usage`)).json.tokens, 350);
 });
 
+test('bot: /status puts the models of one family together, Claude from smaller to bigger', async () => {
+    const w = world({ EXTRA_MODELS: 'claude-opus-5-5#1,deepseek-v4.1-flash,claude-haiku-5-5,deepseek-v4-pro#2,claude-sonnet-5-5#1,claude-opus-5-5#2,kimi-k3', STATUS_EVERY_MS: '600000' });
+    await w.bot.prepare();
+    await w.say(9300, '/status');
+    const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
+    const shown = () => w.texts(9300).findLast((text) => text.includes('Статус API'));
+    await until(shown);
+    const order = [...shown().matchAll(/<code>([^<]+)<\/code>/g)].map((match) => match[1]);
+    assert.deepEqual(order, ['sol-test', 'claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'deepseek-v4-pro', 'deepseek-v4.1-flash', 'kimi-k3']);
+    assert.match(shown(), /claude-opus-5-5<\/code>[^\n]*\n\n🔴 <code>deepseek-v4-pro/); // a blank line between families
+});
+
 test('one public model on several records (providers): they take turns, a failing one is skipped, an exact "#N" id uses only its record', async () => {
     const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'multi-prov' } });
     make('multi-prov#1', 'UP-P1');
