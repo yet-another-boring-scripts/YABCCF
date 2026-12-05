@@ -112,7 +112,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     let token = null;
     let chain = Promise.resolve();
 
-    // Everything that changes state runs one at a time: a timer tick never overlaps a command.
+    // Everything that changes state runs one at a time; the timer tick takes the lock one row at a time, so it never holds up a command for long.
     const exclusive = (job) => {
         const next = chain.then(job);
         chain = next.catch(() => {});
@@ -729,10 +729,17 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     // ---- the clock: retries, weekly refills, expiry, crypto invoices ------------------------------------------------
+    let ticking = false;
     async function tickNow() {
+        if (ticking) return;
+        ticking = true;
+        try { await tickBody(); }
+        finally { ticking = false; }
+    }
+    async function tickBody() {
         const each = async (rows, job) => {
             for (const row of rows) {
-                try { await job(row); }
+                try { await exclusive(() => job(row)); } // one row at a time under the lock, so a message waits for one row, not the whole tick
                 catch (error) { log.error?.(`tick ${row.tg_id ?? row.id}: ${error.message}`); }
             }
         };
@@ -781,7 +788,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         }
     }
 
-    return { prepare, store, admin, handle: (update) => exclusive(() => handleNow(update)), tick: () => exclusive(tickNow), groupIds };
+    return { prepare, store, admin, handle: (update) => exclusive(() => handleNow(update)), tick: tickNow, groupIds };
 }
 
 // ---- Telegram long polling -----------------------------------------------------------------------------------------------

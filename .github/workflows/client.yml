@@ -56,6 +56,7 @@ jobs:
           M=src-tauri/gen/android/app/src/main/AndroidManifest.xml
           sed -i 's/android:usesCleartextTraffic="[^"]*"//; s/<application/<application android:usesCleartextTraffic="true"/' "$M"
           grep -c 'usesCleartextTraffic="true"' "$M"
+          python3 tools/android-insets.py
           npx tauri android build --apk
       - uses: actions/upload-artifact@v4
         with:

@@ -32,6 +32,10 @@ const BOT_COMMANDS = [
     ['chat', 'Текущий чат'],
     ['history', 'История текущего чата'],
     ['new', 'Новый чат'],
+    ['last', 'Последний ответ текущего чата'],
+    ['continue', 'Сказать чату «продолжай»'],
+    ['compact', 'Сжать контекст текущего чата'],
+    ['context', 'Сколько занято в окне контекста'],
     ['stop', 'Остановить текущий чат'],
     ['status', 'Лимиты, ПК, комбо, агенты'],
     ['pc', 'Состояние ПК и скриншот'],
@@ -72,6 +76,10 @@ const HELP_TEXT = [
     '/chat — текущий чат',
     '/history — история текущего чата (по страницам)',
     '/new [текст] — новый чат (с текстом — сразу отправить)',
+    '/last — последний ответ текущего чата ещё раз',
+    '/continue — сказать текущему чату «продолжай»',
+    '/compact — сжать контекст текущего чата',
+    '/context — сколько занято в окне контекста',
     '/stop — остановить текущий ответ',
     '/run /команда — отправить Claude слэш-команду (например /run /compact)',
     '/status — лимиты, ПК, комбо, агенты',
@@ -477,7 +485,7 @@ async function historyView(sessionId, page) {
 }
 
 function projectsView() {
-    const projects = projectsDb.getProjectPaths().filter((p) => p.project_path).slice(0, 8);
+    const projects = projectsDb.getProjectPaths().filter((p) => p.project_path).slice(0, 12);
     return {
         text: '➕ Новый чат. В каком проекте?',
         markup: {
@@ -591,13 +599,21 @@ async function sendToSession(cfg, chatId, sessionId, text) {
     const mark = { t: Date.now() };
     tgTurns.set(sessionId, mark);
     await say(`🚀 Отправлено в «${title}»…`);
-    const result = await runDetachedChatTurn({ sessionId, userId, content: text, options }, { runtime: providerRuntimeService });
+    const turn = runDetachedChatTurn({ sessionId, userId, content: text, options }, { runtime: providerRuntimeService })
+        .catch((error) => ({ started: false, error: error.message }));
+    let ended = false;
     // The run's own "complete" normally reports (notifyTaskComplete). When it
     // ended without one (refused, or crashed before it), say so here.
-    if (tgTurns.get(sessionId) === mark) {
-        tgTurns.delete(sessionId);
-        await sendText(cfg, chatId, result.error ? `❌ Не получилось: ${clip(result.error, 600)}` : '✅ Готово (ответа текстом нет).', { reply_markup: chatButtons(sessionId) });
-    }
+    turn.then(async (result) => {
+        ended = true;
+        if (tgTurns.get(sessionId) === mark) {
+            tgTurns.delete(sessionId);
+            await sendText(cfg, chatId, result.error ? `❌ Не получилось: ${clip(result.error, 600)}` : '✅ Готово (ответа текстом нет).', { reply_markup: chatButtons(sessionId) });
+        }
+    }).catch((error) => console.error('[Telegram] Turn report error:', error?.message || error));
+    // Do not wait for the whole turn: the poll loop must keep reading /stop, buttons and the next message while it runs.
+    for (const began = Date.now(); !ended && chatState(sessionId) === 'idle' && Date.now() - began < 3000;)
+        await sleep(50);
 }
 
 async function stopSession(cfg, chatId, sessionId) {
@@ -698,6 +714,9 @@ async function handleCallback(cfg, cq) {
             const updated = modelRouterService.switchComboStep(arg, extra, 'telegram');
             const step = updated.steps.find((s) => s.id === extra);
             await ack(`Переключено → ${step?.label || extra}`);
+            // Move the ✅ to the chosen step, so the buttons show what is on now.
+            if (messageId)
+                await tgApi(cfg.botToken, 'editMessageReplyMarkup', { chat_id: chatId, message_id: messageId, reply_markup: comboMarkup({ ...updated, state: { activeStepId: extra } }) }).catch(() => { });
         }
         catch (err) {
             await ack(String(err?.message || err));
@@ -754,14 +773,16 @@ async function sendCombos(cfg, chatId) {
         await sendText(cfg, chatId, 'Комбо моделей ещё не настроены.');
         return;
     }
-    for (const c of combos.slice(0, 5)) {
-        const buttons = c.steps.map((s) => ([{
-                text: `${s.id === c.state?.activeStepId ? '✅ ' : ''}${s.label || s.modelId}`,
-                callback_data: `combo:switch:${c.id}:${s.id}`.slice(0, 64),
-            }]));
-        await sendText(cfg, chatId, `⚡ Комбо: ${c.name}`, { reply_markup: { inline_keyboard: buttons } });
-    }
+    for (const c of combos.slice(0, 8))
+        await sendText(cfg, chatId, `⚡ Комбо: ${c.name}`, { reply_markup: comboMarkup(c) });
 }
+
+const comboMarkup = (c) => ({
+    inline_keyboard: c.steps.map((s) => ([{
+            text: `${s.id === c.state?.activeStepId ? '✅ ' : ''}${s.label || s.modelId}`,
+            callback_data: `combo:switch:${c.id}:${s.id}`.slice(0, 64),
+        }])),
+});
 
 async function sendAgents(cfg, chatId) {
     const agents = autonomousAgentService.listAgents();
@@ -848,6 +869,35 @@ async function handleIncomingUpdate(upd) {
         await (cfg.activeSessionId ? openSession(cfg, chatId, cfg.activeSessionId) : showView(cfg, chatId, await chatsView(cfg, 0)));
     else if (name === 'history')
         await showView(cfg, chatId, cfg.activeSessionId ? await historyView(cfg.activeSessionId, 0) : { text: 'Сначала откройте чат: /chats' });
+    else if (name === 'last') {
+        const messages = cfg.activeSessionId ? await readHistory(cfg.activeSessionId, 200).catch(() => []) : [];
+        const answer = messages.findLast((message) => isText(message, 'assistant'));
+        await sendText(cfg, chatId, answer ? clip(answer.content.trim(), 3900) : (cfg.activeSessionId ? 'В этом чате ещё нет ответа.' : 'Сначала откройте чат: /chats'));
+    }
+    else if (name === 'compact') {
+        if (cfg.activeSessionId)
+            await sendToActive(cfg, chatId, '/compact');
+        else
+            await sendText(cfg, chatId, 'Сначала откройте чат: /chats');
+    }
+    else if (name === 'context') {
+        const usage = cfg.activeSessionId ? (await sessionsService.fetchHistory(cfg.activeSessionId, { limit: 1, offset: 0 }).catch(() => null))?.tokenUsage : null;
+        if (!cfg.activeSessionId)
+            await sendText(cfg, chatId, 'Сначала откройте чат: /chats');
+        else if (!usage?.total)
+            await sendText(cfg, chatId, 'Пока нет данных: в этом чате ещё не было ответа.');
+        else {
+            const share = Math.min(100, Math.round((usage.used / usage.total) * 100));
+            const bar = '█'.repeat(Math.round(share / 10)) + '░'.repeat(10 - Math.round(share / 10));
+            await sendText(cfg, chatId, `🧠 «${titleOf(cfg.activeSessionId)}»\n${bar} ${share}%\n${usage.used.toLocaleString('ru-RU')} из ${usage.total.toLocaleString('ru-RU')} токенов${share >= 80 ? '\n⚠️ Скоро заполнится: /compact' : ''}`);
+        }
+    }
+    else if (name === 'continue') {
+        if (cfg.activeSessionId)
+            await sendToActive(cfg, chatId, 'Продолжай.');
+        else
+            await sendText(cfg, chatId, 'Сначала откройте чат: /chats');
+    }
     else if (name === 'stop')
         await stopSession(cfg, chatId, cfg.activeSessionId);
     else if (name === 'new') {
