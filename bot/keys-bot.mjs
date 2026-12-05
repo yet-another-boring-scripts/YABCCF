@@ -443,8 +443,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const started = Date.now();
         const ask = async (route, body) => {
             const res = await fetchImpl(`${config.serverUrl}/v1/${route}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(config.probeTimeoutMs) });
-            await res.text().catch(() => '');
-            return res.status;
+            const text = await res.text().catch(() => '');
+            // an upstream that serves coding clients only answers a probe with this: it is up, the probe is just not a coding client
+            return res.status === 403 && text.includes('client_not_allowed') ? 200 : res.status;
         };
         let code = 0;
         try {
