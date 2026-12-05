@@ -1,11 +1,12 @@
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::net::{TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::net::TcpListener;
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+mod tunnel;
+
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewWindow};
 
 // The launcher page inside the app, per platform (Tauri's own origin scheme).
@@ -231,7 +232,7 @@ fn install_with(app: &AppHandle, req: &InstallRequest, scratch: &Path) -> Result
     }
 }
 
-// ---- tunnel: the app keeps `ssh -L` to the server's 127.0.0.1:3001 and opens the UI through it ----
+// ---- tunnel: the app keeps an SSH forward to the server's 127.0.0.1:3001 (built in, so it works on phones too) and opens the UI through it ----
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct TunnelRequest {
@@ -243,14 +244,9 @@ struct TunnelRequest {
     remote_port: Option<u16>,
 }
 
-struct Tunnel {
-    stop: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<Child>>>,
-    scratch: PathBuf,
-}
-
+// Flipping the sender to true stops the running tunnel.
 #[derive(Default)]
-struct TunnelState(Mutex<Option<Tunnel>>);
+struct TunnelState(Mutex<Option<tokio::sync::watch::Sender<bool>>>);
 
 // The same local port for the same server, so the page keeps its origin (and its saved login) between starts.
 fn local_port(host: &str) -> u16 {
@@ -264,116 +260,69 @@ fn local_port(host: &str) -> u16 {
     TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port()).unwrap_or(preferred)
 }
 
-fn tunnel_command(req: &TunnelRequest, scratch: &Path, local: u16, remote: u16) -> Result<Command, String> {
-    let mut ssh = Command::new("ssh");
-    ssh.args([
-        "-N",
-        "-o", "ExitOnForwardFailure=yes",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "ConnectTimeout=20",
-        "-o", "ServerAliveInterval=15",
-        "-o", "ServerAliveCountMax=3",
-        "-p", &req.port.to_string(),
-        "-L", &format!("127.0.0.1:{local}:127.0.0.1:{remote}"),
-    ]);
-    apply_auth(&mut ssh, req.key.as_deref().unwrap_or(""), req.password.as_deref().unwrap_or(""), scratch)?;
-    ssh.arg(format!("{}@{}", req.user, req.host));
-    ssh.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        ssh.creation_flags(0x0800_0000);
-    }
-    Ok(ssh)
-}
-
 fn stop_tunnel(app: &AppHandle) {
-    let Some(tunnel) = app.state::<TunnelState>().0.lock().unwrap().take() else { return };
-    tunnel.stop.store(true, Ordering::SeqCst);
-    if let Some(child) = tunnel.child.lock().unwrap().as_mut() {
-        let _ = child.kill();
+    if let Some(stop) = app.state::<TunnelState>().0.lock().unwrap().take() {
+        let _ = stop.send(true);
     }
-    let _ = std::fs::remove_dir_all(&tunnel.scratch);
 }
 
-fn start_tunnel(app: &AppHandle, req: TunnelRequest) -> Result<String, String> {
+// The server's key is remembered at the first connection; a different one later is refused.
+fn hostkey_path(app: &AppHandle, host: &str) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("hostkeys");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(host.replace(':', "_")))
+}
+
+#[tauri::command]
+async fn tunnel_start(app: AppHandle, req: TunnelRequest) -> Result<String, String> {
     if !only(&req.host, ".:-_") || req.host.starts_with('-') {
         return Err("адрес сервера: IP или имя хоста".into());
     }
     if !only(&req.user, "._-") || req.user.starts_with('-') {
         return Err("имя пользователя SSH: буквы, цифры, . _ -".into());
     }
-    if req.password.as_deref().unwrap_or("").is_empty() && req.key.as_deref().unwrap_or("").is_empty() {
-        return Err("нужен пароль SSH или ключ".into());
-    }
-    stop_tunnel(app);
-    let scratch = scratch_dir()?;
+    stop_tunnel(&app);
+    let remote_port = req.remote_port.unwrap_or(3001);
+    let hostkey = hostkey_path(&app, &req.host)?;
+    let cfg = tunnel::Config {
+        host: req.host.clone(),
+        port: req.port,
+        user: req.user,
+        password: req.password.filter(|p| !p.is_empty()),
+        key: req.key.filter(|k| !k.trim().is_empty()),
+        remote_port,
+        known_host: std::fs::read_to_string(&hostkey).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
+    };
     let local = local_port(&req.host);
-    let remote = req.remote_port.unwrap_or(3001);
-    let stop = Arc::new(AtomicBool::new(false));
-    let child: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
-    let (early, failed) = std::sync::mpsc::channel::<String>();
-    {
-        let (stop, child, scratch) = (stop.clone(), child.clone(), scratch.clone());
-        std::thread::spawn(move || {
-            let mut first = true;
-            // ssh is started again whenever it ends (network change, sleep), until the tunnel is stopped
-            while !stop.load(Ordering::SeqCst) {
-                let spawned = tunnel_command(&req, &scratch, local, remote).and_then(|mut c| c.spawn().map_err(|e| format!("не удалось запустить ssh: {e}")));
-                match spawned {
-                    Ok(mut process) => {
-                        let stderr = process.stderr.take();
-                        *child.lock().unwrap() = Some(process);
-                        loop {
-                            std::thread::sleep(Duration::from_millis(400));
-                            if stop.load(Ordering::SeqCst) {
-                                return;
-                            }
-                            let mut slot = child.lock().unwrap();
-                            if !matches!(slot.as_mut().map(|p| p.try_wait()), Some(Ok(None))) {
-                                break;
-                            }
-                        }
-                        if first {
-                            let mut text = String::new();
-                            if let Some(mut e) = stderr {
-                                use std::io::Read;
-                                let _ = e.read_to_string(&mut text);
-                            }
-                            let _ = early.send(text.trim().to_string());
-                        }
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", local)).await.map_err(|e| format!("порт {local} занят: {e}"))?;
+    let (session, print) = tunnel::connect(&cfg).await?;
+    if cfg.known_host.is_none() && !print.is_empty() {
+        write_private(&hostkey, &print)?;
+    }
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    app.state::<TunnelState>().0.lock().unwrap().replace(stop);
+    // When the connection drops (network change, sleep) it is made again until the tunnel is stopped.
+    tauri::async_runtime::spawn(async move {
+        let mut session = Some(session);
+        loop {
+            let live = match session.take() {
+                Some(live) => live,
+                None => loop {
+                    tokio::select! {
+                        _ = stopped.changed() => return,
+                        _ = tokio::time::sleep(Duration::from_secs(3)) => {}
                     }
-                    Err(e) => {
-                        let _ = early.send(e);
-                        return;
+                    if let Ok((live, _)) = tunnel::connect(&cfg).await {
+                        break live;
                     }
-                }
-                first = false;
-                std::thread::sleep(Duration::from_secs(3));
+                },
+            };
+            if tunnel::serve(live, &listener, remote_port, &mut stopped).await.is_ok() {
+                return;
             }
-        });
-    }
-    app.state::<TunnelState>().0.lock().unwrap().replace(Tunnel { stop, child, scratch });
-    let deadline = Instant::now() + Duration::from_secs(40);
-    loop {
-        if TcpStream::connect_timeout(&([127, 0, 0, 1], local).into(), Duration::from_millis(300)).is_ok() {
-            return Ok(format!("http://127.0.0.1:{local}"));
         }
-        if let Ok(reason) = failed.try_recv() {
-            stop_tunnel(app);
-            return Err(if reason.is_empty() { "ssh завершился без сообщения".into() } else { reason });
-        }
-        if Instant::now() > deadline {
-            stop_tunnel(app);
-            return Err("сервер не ответил за 40 секунд".into());
-        }
-        std::thread::sleep(Duration::from_millis(300));
-    }
-}
-
-#[tauri::command]
-async fn tunnel_start(app: AppHandle, req: TunnelRequest) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || start_tunnel(&app, req)).await.map_err(|e| e.to_string())?
+    });
+    Ok(format!("http://127.0.0.1:{local}"))
 }
 
 #[tauri::command]

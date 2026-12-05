@@ -374,7 +374,7 @@
     renderServers();
     const events = window.__TAURI__.event;
     if (events) events.listen('install-log', (e) => addLog(String(e.payload)));
-    invoke('ssh_available').then((ok) => { if (!ok) { $('nav-install').hidden = true; $('nav-connect').hidden = true; if (location.hash === '#install' || location.hash === '#connect') show('servers'); } }, () => {});
+    invoke('ssh_available').then((ok) => { if (!ok) { $('nav-install').hidden = true; if (location.hash === '#install') show('servers'); } }, () => {});
     invoke('app_version').then((v) => { $('version').textContent = 'v' + v; }, () => {});
 
     // A plain start goes straight to the last server; the menu opens this page with a #section instead.
