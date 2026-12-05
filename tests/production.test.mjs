@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFile, cp, mkdtemp, readFile, rm, symlink } from 'node:fs/promises';
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -1308,4 +1309,22 @@ test('referrals: both are paid after the wait, a request and the channels; once,
     await w.say(9112, '/start ref9100');
     assert.equal(w.bot.store.one('SELECT referrer FROM people WHERE tg_id = 9112').referrer, null);
     assert.match(await w.say(9100, '/ref'), /выключена/);
+});
+
+test('a gateway plugin can kill a key for an error text: the key leaves the model and the next key answers', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-plugins-'));
+    fs.writeFileSync(path.join(dir, 'dead.mjs'), "export default { onUpstreamError: ({ text }) => (/out of quota/.test(text) ? 'kill' : null) };");
+    process.env.YABCCF_PLUGINS = dir;
+    try {
+        const record = db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-kill', model: 'gpt-kill', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'DEAD-K1 UP-K2', upstreamId: 'sol-test' } });
+        const group = (await admin('POST', '/groups', { name: 'Kill', items: [{ provider: 'codex', modelId: 'gpt-kill' }] })).json.group;
+        const user = (await admin('POST', '/users', { username: 'killer', password: 'killer-password-1', role: 'api', groupId: group.id })).json.user;
+        const userKey = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+        const ask = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': userKey }, body: { model: 'gpt-kill', messages: [] } });
+        const answers = [(await ask()).json.auth, (await ask()).json.auth];
+        assert.deepEqual(answers, ['Bearer UP-K2', 'Bearer UP-K2']);
+        const left = db.providerModelsDb.getCustomProviderModel('codex', record.recordId).config;
+        assert.deepEqual([left.apiKey, left.upstreamId], ['UP-K2', 'sol-test']); // the dead key is gone, the rest stays
+    }
+    finally { delete process.env.YABCCF_PLUGINS; }
 });
