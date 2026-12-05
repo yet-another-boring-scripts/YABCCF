@@ -92,7 +92,7 @@ export function configFromEnv(env = process.env) {
         claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
-        statusRefreshMs: 300_000, probeTimeoutMs: 120_000,
+        statusRefreshMs: 60_000, probeTimeoutMs: 120_000,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
         signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
@@ -527,7 +527,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus()) : 'Проверить не удалось, попробуй позже.', refreshButton)).catch(() => {}); // not awaited: the bot keeps answering others
             return;
         }
-        return say(p.tg_id, `${statusScreen(saved)}${refresh ? `\nОбновлять можно раз в ${Math.round(config.statusRefreshMs / 60_000)} минут, следующий раз через ${Math.ceil(wait / 60_000)} мин.` : ''}`, refreshButton);
+        return say(p.tg_id, `${statusScreen(saved)}${refresh ? `\nОбновлять можно раз в минуту, статус один на всех. Следующий раз через ${Math.ceil(wait / 1000)} сек.` : ''}`, refreshButton);
     }
 
     // ---- referrals -------------------------------------------------------------------------------------------------

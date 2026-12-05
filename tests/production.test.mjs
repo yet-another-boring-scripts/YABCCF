@@ -1371,8 +1371,12 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     await until(shown);
     assert.match(shown(), /🟢 <code>sol-test<\/code>[\s\S]*🟢 <code>extra-a<\/code>/);
     const count = w.texts(9200).length;
-    assert.match(await w.press(9200, 'st:go'), /раз в 5 минут/); // too soon: the last result is shown again
+    assert.match(await w.press(9200, 'st:go'), /через 60 сек/); // too soon: the last result is shown again
     assert.equal(w.texts(9200).length, count + 1);
+    const first = JSON.parse(w.bot.store.kv.get('status')).at;
+    w.state.clock += 20_000;
+    assert.match(await w.press(9201, 'st:go'), /Статус API[\s\S]*через 40 сек/); // another person: the same cached status, no new scan
+    assert.equal(JSON.parse(w.bot.store.kv.get('status')).at, first);
     w.state.clock += 6 * 60_000;
     await w.press(9200, 'st:go');
     await until(() => w.texts(9200).filter((text) => text.includes('Статус API')).length >= 3);
