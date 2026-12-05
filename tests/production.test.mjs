@@ -187,6 +187,7 @@ const upstream = http.createServer((req, res) => {
         upstreamSeen.push(body);
         upstreamHeaders.push(req.headers);
         if ((req.headers.authorization || '').includes('DEAD')) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"error":"upstream account xyz is out of quota"}'); }
+        if ((req.headers.authorization || '').includes('REJECT')) { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":"this model does not take that"}'); }
         const tokens = Number(/^tokens:(\d+)$/.exec(body.messages?.[0]?.content ?? body.input ?? '')?.[1] ?? 0);
         const delay = Number(/^slow:(\d+)$/.exec(body.messages?.[0]?.content ?? '')?.[1] ?? 0); // "slow:300" answers after 300 ms
         if (req.url.endsWith('/responses')) {
@@ -1393,4 +1394,14 @@ test('one public model on several records (providers): they take turns, a failin
     assert.equal((await ask('multi-prov#2')).json.auth, 'Bearer UP-P2');
     const models = (await call('GET', '/v1/models', { headers: { 'x-api-key': key } })).json.data.map((item) => item.id);
     assert.deepEqual(models.filter((id) => id.startsWith('multi-')).sort(), ['multi-dead', 'multi-prov']); // one entry per public name
+
+    // A provider that rejects the request (400) hands it to the next provider; with no other provider the user gets the 400.
+    const reject = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'multi-bad' } });
+    reject('multi-bad#1', 'REJECT-1');
+    reject('multi-bad#2', 'UP-B2');
+    reject('multi-only#1', 'REJECT-2');
+    const all = (await admin('PATCH', `/groups/${group.id}`, { items: ['multi-prov#1', 'multi-bad#1', 'multi-bad#2', 'multi-only#1'].map((modelId) => ({ provider: 'codex', modelId })) })).status;
+    assert.equal(all, 200);
+    for (let i = 0; i < 4; i++) assert.equal((await ask('multi-bad')).json.auth, 'Bearer UP-B2'); // whichever record comes first
+    assert.equal((await ask('multi-only')).status, 400);
 });

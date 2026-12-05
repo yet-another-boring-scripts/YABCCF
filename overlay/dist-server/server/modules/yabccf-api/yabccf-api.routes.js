@@ -171,6 +171,7 @@ const meterOf = (stream, requestBytes) => {
 const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
 const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
+const REJECTED = [400, 404, 422]; // the request or the model was refused, not the key: only another provider is worth trying
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
@@ -206,6 +207,7 @@ const relay = async (req, res, build, body, attempts) => {
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
             else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; }
             else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
+            else if (REJECTED.includes(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) refused = true; // the key is fine, but another provider of the model may take what this one rejects
         }
         if (!refused || index === keys.length - 1) break;
     }
