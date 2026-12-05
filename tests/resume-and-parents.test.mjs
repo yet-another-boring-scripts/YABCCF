@@ -45,3 +45,16 @@ test('a subagent is linked to its chat until the chat is compacted', () => {
     assert.deepEqual(subagentParents.childrenOf('chat-1'), []);
     assert.deepEqual(subagentParents.childrenOf('chat-2'), ['sub-3']);
 });
+
+test('a turn started without a client (resume, schedule, Telegram) keeps the permission mode the chat ran with', async () => {
+    const { initializeDatabase, sessionsDb } = await import(`${APP}/dist-server/server/modules/database/index.js`);
+    const { runDetachedChatTurn } = await import(`${APP}/dist-server/server/modules/websocket/services/chat-websocket.service.js`);
+    await initializeDatabase();
+    sessionsDb.createAppSession('mode-chat', 'claude', process.env.HOME);
+    sessionsDb.setSessionPermissionMode('mode-chat', 'bypassPermissions');
+    const seen = [];
+    const runtime = { hasRuntime: () => true, run: async (provider, command, options) => { seen.push(options.permissionMode); } };
+    await runDetachedChatTurn({ sessionId: 'mode-chat', userId: 1, content: 'go', options: {} }, { runtime });
+    await runDetachedChatTurn({ sessionId: 'mode-chat', userId: 1, content: 'go', options: { permissionMode: 'plan' } }, { runtime });
+    assert.deepEqual(seen, ['bypassPermissions', 'plan']);
+});

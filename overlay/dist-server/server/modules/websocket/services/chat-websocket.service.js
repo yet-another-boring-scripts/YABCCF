@@ -160,6 +160,8 @@ async function dispatchRun(ws, userId, sessionId, session, data, dependencies, e
     const runtimeOptions = {
         ...clientOptions,
         ...extraRuntimeOptions,
+        // Turns with no client (scheduled, resumed after a restart, Telegram) carry no options: they keep the mode the chat last ran with.
+        permissionMode: extraRuntimeOptions.permissionMode ?? clientOptions.permissionMode ?? session.permission_mode ?? undefined,
         // Attachments are re-validated server-side: only direct children of the
         // global upload store may reach provider runtimes or their file tools.
         attachments: uniqueAttachments,
