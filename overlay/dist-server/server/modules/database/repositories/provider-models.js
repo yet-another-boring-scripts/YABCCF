@@ -41,6 +41,8 @@ const readStoredConfig = (row) => {
             out.authType = parsed.authType;
         if (typeof parsed.upstreamId === 'string' && parsed.upstreamId.trim())
             out.upstreamId = parsed.upstreamId.trim();
+        if (Number.isFinite(parsed.coefficient) && parsed.coefficient > 0)
+            out.coefficient = parsed.coefficient;
         return Object.keys(out).length > 0 ? out : null;
     }
     catch {
@@ -68,6 +70,8 @@ const toStoredConfigColumn = (config) => {
         out.authType = config.authType;
     if (typeof config.upstreamId === 'string' && config.upstreamId.trim())
         out.upstreamId = config.upstreamId.trim();
+    if (Number.isFinite(config.coefficient) && config.coefficient > 0)
+        out.coefficient = config.coefficient;
     return Object.keys(out).length > 0 ? JSON.stringify(out) : null;
 };
 const toCustomProviderModelRecord = (row) => ({
@@ -156,6 +160,7 @@ export const providerModelsDb = {
                     baseUrl: input.config.baseUrl !== undefined ? input.config.baseUrl : prevConfig.baseUrl,
                     apiKey: input.config.apiKey !== undefined ? input.config.apiKey : prevConfig.apiKey,
                     authType: input.config.authType !== undefined ? input.config.authType : prevConfig.authType,
+                    coefficient: prevConfig.coefficient,
                 };
                 db.prepare(`
           UPDATE provider_models

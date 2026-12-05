@@ -47,7 +47,9 @@
           <input name="username" placeholder="Username" required minlength="3" maxlength="64" autocomplete="off">
           <input name="password" type="password" placeholder="Password (8+)" required minlength="8" autocomplete="new-password">
           <select name="groupId"></select>
-          <label class="row dim"><input type="checkbox" name="admin"> admin</label>
+          <select name="role" title="user: own workspace and API. api: the API only, no workspace. admin: the whole server.">
+            <option value="user">user</option><option value="api">api only</option><option value="admin">admin</option>
+          </select>
           <button class="primary">Create user</button>
         </form>
       </section>
@@ -112,24 +114,38 @@ function groupSelect(value, onchange) {
   sel.value = value == null ? '' : String(value); return sel;
 }
 
+function roleSelect(u) {
+  const sel = h('select', { onchange: act((e) => patchUser(u, { role: e.target.value })) }, ['admin', 'user', 'api'].map((r) => h('option', { value: r }, r === 'api' ? 'api only' : r)));
+  sel.value = u.role; return sel;
+}
+
 function renderUsers() {
   const sel = document.querySelector('#newUser [name=groupId]'); sel.replaceChildren(h('option', { value: '' }, '— no models —'), ...state.groups.map((g) => h('option', { value: g.id }, g.name)));
   $('users').replaceChildren(h('table', {},
-    h('thead', {}, h('tr', {}, ['User', 'Role', 'Model group', 'Workspace', ''].map((t) => h('th', {}, t)))),
+    h('thead', {}, h('tr', {}, ['User', 'Role', 'Model group', 'Token balance', 'Extra slots', 'Workspace', ''].map((t) => h('th', {}, t)))),
     h('tbody', {}, state.users.map((u) => h('tr', {},
       h('td', {}, u.username, u.active ? '' : h('span', { class: 'tag bad' }, 'disabled')),
-      h('td', {}, u.role),
+      h('td', {}, roleSelect(u)),
       h('td', {}, u.role === 'admin' ? h('span', { class: 'dim' }, 'all models') : groupSelect(u.groupId, act((e) => patchUser(u, { groupId: e.target.value === '' ? null : Number(e.target.value) })))),
-      h('td', {}, u.instance === 'main' ? h('span', { class: 'dim' }, 'main') : [h('span', { class: u.instance === 'running' ? 'ok' : 'dim' }, u.instance), ' ', u.instance === 'running' ? h('button', { onclick: act(() => stopInstance(u)) }, 'Stop') : null]),
+      h('td', {}, u.role === 'admin' ? h('span', { class: 'dim' }, 'unlimited') : [h('span', {}, u.balance.toLocaleString('en-US')), ' ', h('button', { onclick: act(() => changeBalance(u)) }, 'Change')]),
+      h('td', {}, u.role === 'admin' ? h('span', { class: 'dim' }, '–') : h('input', { type: 'number', min: 0, max: 100, step: 1, style: 'width:4.5em', value: u.extraConcurrent, title: 'Requests this user may run at once on top of the group limit', onchange: act((e) => patchUser(u, { extraConcurrent: Number(e.target.value) })) })),
+      h('td', {}, u.instance === 'main' || u.instance === 'none' ? h('span', { class: 'dim' }, u.instance) : [h('span', { class: u.instance === 'running' ? 'ok' : 'dim' }, u.instance), ' ', u.instance === 'running' ? h('button', { onclick: act(() => stopInstance(u)) }, 'Stop') : null]),
       h('td', { class: 'row' },
         h('button', { onclick: act(() => keysDialog(u)) }, 'Keys'),
         h('button', { onclick: act(() => resetPassword(u)) }, 'Password'),
-        h('button', { onclick: act(() => patchUser(u, { role: u.role === 'admin' ? 'user' : 'admin' })) }, u.role === 'admin' ? 'Make user' : 'Make admin'),
         h('button', { onclick: act(() => patchUser(u, { active: !u.active })) }, u.active ? 'Disable' : 'Enable'),
         h('button', { class: 'danger', onclick: act(() => removeUser(u)) }, 'Delete')))))));
 }
 
 const patchUser = async (u, patch) => { await api('PATCH', '/users/' + u.id, patch); await load(); };
+// "+500000" adds, "-1000" takes away, "=0" or a bare number sets the exact balance. Only groups with "spend token balance" use it.
+async function changeBalance(u) {
+  const text = prompt('Token balance of ' + u.username + ' is ' + u.balance.toLocaleString('en-US') + '.\nType +N to add, -N to take away, =N (or just N) to set it.'); if (text === null) return;
+  const m = /^\s*([+=-]?)\s*(\d+)\s*$/.exec(text.replace(/[ ,_]/g, '')); if (!m) throw new Error('Type a whole number, optionally with + - or =');
+  const n = Number(m[2]);
+  await api('POST', '/users/' + u.id + '/balance', m[1] === '+' ? { add: n } : m[1] === '-' ? { add: -n } : { set: n });
+  await load();
+}
 const stopInstance = async (u) => { await api('POST', '/users/' + u.id + '/instance/stop'); await load(); };
 async function resetPassword(u) {
   const p = prompt('New password for ' + u.username + ' (8+ characters). Old sign-ins stay valid until they expire (7 days).'); if (!p) return;
@@ -165,8 +181,23 @@ function renderGroups() {
       h('div', { class: 'row', style: 'justify-content:space-between' }, h('strong', {}, g.name, ' ', h('span', { class: 'dim' }, g.userCount + ' user(s)')),
         h('span', { class: 'row' }, h('button', { onclick: act(() => renameGroup(g)) }, 'Rename'), h('button', { class: 'danger', onclick: act(() => dropGroup(g)) }, 'Delete'))),
       h('div', {}, chips),
+      limitsRow(g),
       h('div', { class: 'row', style: 'margin-top:6px' }, providers, models, h('button', { onclick: act(() => saveItems(g, [...g.items, { provider: providers.value, modelId: models.value }])) }, 'Add')));
   }));
+}
+// Empty box = no limit. Tokens are counted from the upstream answers; the day is a UTC day.
+function limitsRow(g) {
+  const field = (label, name, title) => h('label', { class: 'dim', title }, label + ' ', h('input', { name, type: 'number', min: 1, step: 1, style: 'width:9em', placeholder: 'no limit', value: g.limits[name] ?? '' }));
+  const row = h('form', { class: 'row', style: 'margin-top:6px', onsubmit: act(async (e) => {
+    e.preventDefault();
+    const num = (name) => (e.target[name].value === '' ? null : Number(e.target[name].value));
+    await api('PATCH', '/groups/' + g.id, { limits: { dailyTokens: num('dailyTokens'), poolTokens: num('poolTokens'), perMinute: num('perMinute'), concurrent: num('concurrent'), useBalance: e.target.useBalance.checked } });
+    await load(); say('Limits saved');
+  }) },
+  field('tokens per user a day', 'dailyTokens', 'Each user of the group, per UTC day'), field('tokens for the group a day', 'poolTokens', 'All users of the group together, per UTC day'),
+  field('requests per user a minute', 'perMinute', 'Each user of the group'), field('requests at once per user', 'concurrent', 'Running at the same time; a streaming answer counts until it ends. Add more for one user with Extra slots'),
+  h('label', { class: 'dim', title: 'Every answer is paid from the user token balance (see the Token balance column); an empty balance stops the key' }, h('input', { type: 'checkbox', name: 'useBalance', checked: g.limits.useBalance }), ' spend token balance'), h('button', {}, 'Save limits'));
+  return row;
 }
 const saveItems = async (g, items) => { await api('PATCH', '/groups/' + g.id, { items }); await load(); };
 async function renameGroup(g) { const name = prompt('Group name', g.name); if (!name) return; await api('PATCH', '/groups/' + g.id, { name }); await load(); }
@@ -174,7 +205,7 @@ async function dropGroup(g) { if (!confirm('Delete group "' + g.name + '"? Its u
 
 $('newUser').addEventListener('submit', act(async (e) => {
   e.preventDefault(); const f = e.target;
-  await api('POST', '/users', { username: f.username.value, password: f.password.value, role: f.admin.checked ? 'admin' : 'user', groupId: f.groupId.value === '' ? null : Number(f.groupId.value) });
+  await api('POST', '/users', { username: f.username.value, password: f.password.value, role: f.role.value, groupId: f.groupId.value === '' ? null : Number(f.groupId.value) });
   f.reset(); await load(); say('User created');
 }));
 $('newGroup').addEventListener('submit', act(async (e) => { e.preventDefault(); await api('POST', '/groups', { name: e.target.name.value, items: [] }); e.target.reset(); await load(); }));

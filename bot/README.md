@@ -1,0 +1,100 @@
+# Keys bot
+
+A Telegram bot for a YABCCF **Production Server** that hands out and sells API keys (`ck_...`) for one model, in five tiers.
+For every person it creates an `api` account (`tg<id>`) on the server: no workspace, no process, no RAM. The server spends the
+token balance and stops a key at zero; the bot fills the balance and moves the person between model groups.
+
+| Tier | How to get it | Tokens | Requests at once |
+| --- | --- | --- | --- |
+| 1 Trial | `/key`, no application | 10M once | 1 |
+| 2 Member | 3 days in the bot and a subscription to the channels (`/upgrade`) | 100M once, then 5M a day with `/checkin` | 1 |
+| 3 Approved | `/apply`, the owner approves | 500M once, then 50M a day with `/checkin` | 1 |
+| 4 Verified | `/strict`: three answers and a selfie, the owner approves | balance set to 1B every week | 2 |
+| 5 Paid | `/buy` with Telegram Stars or crypto (@CryptoBot / @send) | no limit | 5 |
+
+"Requests at once" are model calls running at the same moment (a sub-agent starts several). An extra simultaneous request is
+sold as a separate product (`/buy`, `SLOT_PRICE_*`), or set by hand in `/admin` (Extra slots). Tokens are counted from the
+upstream `usage` (input plus output), when an answer ends.
+
+Check-ins reset at 00:00 UTC. Tier 4 does not add up: each week the balance is *set* to 1B. Paid time and extra slots expire
+after `PAID_DAYS` (30) and the person falls back to the highest tier they earned, balance untouched.
+
+## Before you start
+
+1. Production Server mode is **on** (`/admin`). The bot refuses to start otherwise.
+2. The model exists in Settings as a custom model, for example `gpt-6.1-sol#2`. A `#N` suffix is hidden from people: they see and
+   send `gpt-6.1-sol`.
+3. `/v1/*` of the server is reachable by the people you give keys to (a domain or a reverse-proxy path). The bot exposes
+   nothing itself; put the address into `PUBLIC_API_URL`.
+4. A bot token from @BotFather, and an admin account of the server for the bot (a dedicated one, not yours).
+5. For tier 2: the bot is an **administrator** of every channel in `REQUIRED_CHANNELS` (Telegram only lets admins check members).
+
+## Run
+
+```bash
+export TELEGRAM_BOT_TOKEN=...   YABCCF_ADMIN_USER=bot-admin   YABCCF_ADMIN_PASS=...
+export PUBLIC_API_URL=https://api.example.com/v1
+export OWNER_CLAIM_CODE=some-secret            # then send "/owner some-secret" to the bot once: you receive the applications
+node bot/keys-bot.mjs                          # Node 22+, no dependencies
+```
+
+On the first start the bot creates the groups `Tier 1 Trial` ... `Tier 5 Paid` (the model, the concurrency, whether the group spends
+the balance). After that `/admin` owns them: change limits, models and names there.
+
+| Variable | Default | |
+| --- | --- | --- |
+| `YABCCF_URL` | `http://127.0.0.1:3001` | where the admin API is |
+| `MODEL_PROVIDER` / `MODEL_ID` | `codex` / `gpt-6.1-sol#2` | the model every tier holds (full id) |
+| `REQUIRED_CHANNELS` | none | `@channel,@other` for tier 2; empty = only the 3 days |
+| `OWNER_ID` / `OWNER_CLAIM_CODE` | none | who receives applications; the claim code works once |
+| `MAX_PEOPLE` | 5000 | accounts the bot may create |
+| `STATE_DB` | `keys-bot.sqlite` | the bot's memory (tiers, applications, payments) |
+| `PAID_DAYS` | 30 | length of a purchase |
+| `PRICE_STARS`, `PRICE_USDT` | none | unlimited tier; a product without a price is not offered |
+| `SLOT_PRICE_STARS`, `SLOT_PRICE_USDT` | none | one extra simultaneous request |
+| `CRYPTO_PAY_TOKEN`, `CRYPTO_PAY_URL` | none, `https://pay.crypt.bot/api` | create the app in @CryptoBot or @send with `/pay` |
+
+Payments: Stars need nothing else. Crypto invoices are polled every 30 s, so no webhook or open port is needed. More providers
+(Platega) plug in next to Stars and Crypto Pay in `keys-bot.mjs` (`offers`, `startPayment`, `tickNow`).
+
+## Honest limits
+
+- Tokens are counted when an answer ends, so one request can run over the balance and parallel ones more. The balance floors at 0.
+- One person can make several Telegram accounts and take the trial and tier 2 each time. `MAX_PEOPLE` and the model group's
+  daily pool (`/admin`) protect the upstream; there is no phone or payment check.
+- The selfie is forwarded to the owner's chat and not kept by the bot (Telegram keeps it in that chat).
+- The bot shows the full key once and does not store it. The server keeps `ck_` keys as CloudCLI does, so protect its database.
+- Tokens decided while the server is unreachable are stored in the bot's memory and credited by the next tick.
+
+## Admin panel (`/admin`)
+
+The owner (and the admins the owner adds) get a button menu inside Telegram. Nothing needs a restart:
+
+- **Users**: list with filters (all, with key, paid, banned, new, by tier), search by id, @username or name. A card shows the tier,
+  balance and today's usage from the server, the key preview, slots and check-in. Buttons: add / subtract / set tokens (`5m`, `500k`,
+  `2,5 млн`, `1b`), change tier (up gives the tier's reward, down only moves), unlimited +7/+30/+90 days or off, extra slot +1/−1,
+  reset check-in, revoke the key, write to the person, ban / unban (also switches the server account off), delete the account.
+- **Applications**: pending tier 3/4 applications with approve / reject (admins may decide, not only the owner).
+- **Payments**: the last 10; a pending one can be accepted by hand or cancelled.
+- **Statistics**, **Server** (connection, groups and their limits, credits waiting, run the clock now, re-check everyone's group,
+  restart the bot) and **Log** of every admin action.
+- **Tiers and limits**: reward, check-in, weekly amount and simultaneous requests per tier (the last goes to the server group at
+  once), days in the bot before tier 2, channels for tier 2.
+- **Prices and payment**: prices in ⭐ and USDT for both products, paid days, the Crypto Pay token (the message with it is deleted).
+- **Settings / ENV**: every setting with its current value (secrets masked); the editable ones are marked ✏️ when the panel
+  overrides the env file. Also the switch for new keys (`SIGNUPS=closed` in the env file does the same at start).
+- **Broadcast**: to everyone or a group (banned people are skipped); a preview first, then it is sent in the background at about
+  20 messages a second.
+- **Admins** (owner only): add or remove admins by Telegram id.
+
+Values set in the panel are stored in the bot's SQLite file and win over the env file; "reset panel changes" clears them (the env
+values come back after a restart). The Telegram token, the server login, the model and the state file stay in the env file.
+At start the bot puts each tier's simultaneous-request limit on the server group, so a value changed by hand in the web `/admin`
+is overwritten by the bot's own. The SQLite file holds the Crypto Pay token when it was set from the panel: keep it private (0600).
+
+## Referrals (`/ref`)
+
+Everyone gets a link `https://t.me/<bot>?start=ref<their id>`. A person who opens the bot for the first time through it is tied to the inviter.
+After `refHours` (1 h), once the friend has made at least one request to the model and is a member of the tier-2 channels (`REQUIRED_CHANNELS`, checked at that moment; the bot must be an admin there), the inviter gets 100M tokens and the friend 50M. Paid once per friend; an inviter is paid for at most `refMax` (50) friends, the friend still gets the bonus; pending links expire after 14 days; a banned inviter or friend cancels it.
+Amounts, hours, the cap and the on/off switch are edited in `/admin` → 🤝 Рефералка (saved in the bot's database, not in env). The server's `/users/:id/usage` reports `totalRequests` for this (round 38 or later).
+Limits: it cannot tell one person with several Telegram accounts from several people; the conditions (an hour, channels, a request, the cap) only make farming slower.

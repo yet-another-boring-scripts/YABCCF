@@ -51,6 +51,7 @@
     <h1>YABCCF</h1>
     <nav>
       <button class="plain" data-view="servers">Серверы</button>
+      <button class="plain" data-view="connect" id="nav-connect">Подключиться</button>
       <button class="plain" data-view="install" id="nav-install">Накатить сервер</button>
       <button class="plain" data-view="about">О программе</button>
     </nav>
@@ -68,6 +69,32 @@
         <button type="submit">Добавить и открыть</button>
       </form>
       <p id="servers-error" class="error" role="alert"></p>
+    </section>
+
+    <section id="view-connect" hidden>
+      <h2>Подключиться по SSH</h2>
+      <p class="hint" style="margin-top:0">Адрес и пароль (или ключ) от своего сервера: приложение само поднимет туннель к YABCCF на сервере (127.0.0.1:3001), держит его живым и откроет окно. Запомнить: в следующий раз всё само.</p>
+      <form id="connect" class="card" autocomplete="off">
+        <div class="row">
+          <div><label for="c-host" style="margin-top:0">Адрес (IP или хост)</label><input id="c-host" required placeholder="203.0.113.5" autocapitalize="off" spellcheck="false"></div>
+          <div><label for="c-port" style="margin-top:0">SSH порт</label><input id="c-port" type="number" min="1" max="65535" value="22" required></div>
+        </div>
+        <label for="c-user">Пользователь SSH</label>
+        <input id="c-user" value="root" required autocapitalize="off" spellcheck="false">
+        <div class="tabs" style="margin-top:12px">
+          <button type="button" class="plain" data-tauth="password" aria-pressed="true">Пароль</button>
+          <button type="button" class="plain" data-tauth="key" aria-pressed="false">SSH ключ</button>
+        </div>
+        <div id="tauth-password"><label for="c-password">Пароль SSH</label><input id="c-password" type="password" autocomplete="off"></div>
+        <div id="tauth-key" hidden>
+          <label for="c-key">Приватный ключ (вставь текст) или путь к файлу</label>
+          <textarea id="c-key" spellcheck="false" placeholder="-----BEGIN OPENSSH PRIVATE KEY-----&#10;…&#10;или ~/.ssh/id_ed25519"></textarea>
+        </div>
+        <label style="display:flex;gap:8px;align-items:center;margin-top:12px"><input id="c-remember" type="checkbox" checked style="width:auto;margin:0">Запомнить и подключаться само при запуске</label>
+        <button id="connect-go" type="submit">Подключиться</button>
+        <button id="connect-forget" type="button" class="plain danger" hidden>Забыть сохранённое и отключиться</button>
+      </form>
+      <p id="connect-state" role="status"></p>
     </section>
 
     <section id="view-install" hidden>
@@ -219,7 +246,7 @@
     });
 
     // --- views ---
-    const VIEWS = ['servers', 'install', 'about'];
+    const VIEWS = ['servers', 'connect', 'install', 'about'];
     function show(view) {
       if (!VIEWS.includes(view)) view = 'servers';
       for (const name of VIEWS) $('view-' + name).hidden = name !== view;
@@ -284,6 +311,65 @@
     });
     $('done-open').addEventListener('click', () => lastInstall && openServer(lastInstall.url));
 
+    // --- tunnel: connect by SSH, remember, reconnect by itself ---
+    const PROFILE = 'yabccf.profile';
+    const SECRET = 'ssh';
+    let tunnelAuth = 'password';
+    document.querySelectorAll('[data-tauth]').forEach((b) => b.addEventListener('click', () => {
+      tunnelAuth = b.dataset.tauth;
+      document.querySelectorAll('[data-tauth]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      $('tauth-password').hidden = tunnelAuth !== 'password';
+      $('tauth-key').hidden = tunnelAuth !== 'key';
+    }));
+    const savedProfile = () => { try { return JSON.parse(localStorage.getItem(PROFILE)); } catch { return null; } };
+    async function openTunnel(req, secretText) {
+      const state = $('connect-state');
+      state.className = 'hint';
+      state.textContent = 'Подключаюсь к ' + req.host + '…';
+      $('connect-go').disabled = true;
+      try {
+        const url = await invoke('tunnel_start', { req });
+        if ($('c-remember').checked) {
+          localStorage.setItem(PROFILE, JSON.stringify({ host: req.host, port: req.port, user: req.user, auth: tunnelAuth }));
+          await invoke('secret_save', { name: SECRET, value: secretText });
+        }
+        await invoke('open_server', { url });
+      } catch (e) {
+        state.className = 'error';
+        state.textContent = 'Не получилось:\n' + String(e);
+        show('connect');
+      } finally {
+        $('connect-go').disabled = false;
+      }
+    }
+    const tunnelRequest = (host, port, user, auth, secretText) => ({ host, port, user, password: auth === 'password' ? secretText : null, key: auth === 'key' ? secretText : null });
+    $('connect').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const secretText = tunnelAuth === 'password' ? $('c-password').value : $('c-key').value.trim();
+      if (!secretText) { $('connect-state').className = 'error'; $('connect-state').textContent = tunnelAuth === 'password' ? 'Введи пароль SSH' : 'Вставь ключ или путь к нему'; return; }
+      openTunnel(tunnelRequest($('c-host').value.trim(), Number($('c-port').value), $('c-user').value.trim(), tunnelAuth, secretText), secretText);
+    });
+    $('connect-forget').addEventListener('click', async () => {
+      localStorage.removeItem(PROFILE);
+      $('connect-forget').hidden = true;
+      await invoke('tunnel_stop').catch(() => {});
+      await invoke('secret_forget', { name: SECRET }).catch(() => {});
+      $('connect-state').className = 'ok';
+      $('connect-state').textContent = 'Сохранённое удалено.';
+    });
+    // The saved server comes up on its own at start; if it does not, the form is there with the reason.
+    async function autoConnect(profile) {
+      $('c-host').value = profile.host;
+      $('c-port').value = profile.port;
+      $('c-user').value = profile.user;
+      $('connect-forget').hidden = false;
+      show('connect');
+      const secretText = await invoke('secret_load', { name: SECRET }).catch(() => null);
+      if (!secretText) { $('connect-state').className = 'error'; $('connect-state').textContent = 'Пароль или ключ не сохранился, введи его заново.'; return; }
+      tunnelAuth = profile.auth === 'key' ? 'key' : 'password';
+      await openTunnel(tunnelRequest(profile.host, profile.port, profile.user, tunnelAuth, secretText), secretText);
+    }
+
     // --- start ---
     renderServers();
     const events = window.__TAURI__.event;
@@ -295,7 +381,9 @@
     const wanted = location.hash.slice(1);
     const last = localStorage.getItem('yabccf.last');
     show(wanted);
-    if (!wanted && servers.some((s) => s.url === last)) openServer(last);
+    const profile = savedProfile();
+    if (!wanted && profile) autoConnect(profile);
+    else if (!wanted && servers.some((s) => s.url === last)) openServer(last);
   </script>
 </body>
 </html>

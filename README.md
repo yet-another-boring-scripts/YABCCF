@@ -132,7 +132,8 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
   (`/api/admin`), closed registration, and a separate workspace per account: every non-admin user gets their own CloudCLI
   process with its own chats, projects and files, behind a gateway on the main server. A group of models decides what an
   account can use, in the app and on `/v1`. Logical isolation only (one OS user, about 130 MB per active user), details in
-  [docs/production-server.md](docs/production-server.md).
+  [docs/production-server.md](docs/production-server.md). Key-only `api` accounts, per-group limits (tokens, requests, requests at once, a spendable balance), and a
+  [Telegram bot](bot/README.md) with five tiers (trial, check-ins, applications, paid) that hands out keys for one model.
 - Services: autonomous agents, Claude accounts and limits, model router (combos), marketplace, PC bridge
   (Windows PCs over an SSH reverse tunnel), a Telegram bot (below).
 - Telegram bot (Russian): control CloudCLI chats from the phone. `/chats` lists chats (⏳ marks running ones), tap one to

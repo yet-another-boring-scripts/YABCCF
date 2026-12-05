@@ -1,8 +1,13 @@
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::net::TcpListener;
 use std::process::{Command, Stdio};
-use tauri::{AppHandle, Emitter, Manager, Url, WebviewWindow};
+use std::sync::Mutex;
+use std::time::Duration;
+mod tunnel;
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewWindow};
 
 // The launcher page inside the app, per platform (Tauri's own origin scheme).
 #[cfg(any(windows, target_os = "android"))]
@@ -115,24 +120,9 @@ fn scratch_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-fn run_install(app: AppHandle, req: InstallRequest) -> Result<String, String> {
-    validate(&req)?;
-    let scratch = scratch_dir()?;
-    let outcome = install_with(&app, &req, &scratch);
-    let _ = std::fs::remove_dir_all(&scratch);
-    outcome
-}
-
-fn install_with(app: &AppHandle, req: &InstallRequest, scratch: &Path) -> Result<String, String> {
-    let mut ssh = Command::new("ssh");
-    ssh.args([
-        "-T",
-        "-o", "StrictHostKeyChecking=accept-new",
-        "-o", "ConnectTimeout=20",
-        "-o", "ServerAliveInterval=15",
-        "-p", &req.port.to_string(),
-    ]);
-    let key = req.key.as_deref().unwrap_or("").trim();
+// Key (PEM text or a path) or password for `ssh`; the password goes through an askpass helper that prints a file.
+fn apply_auth(ssh: &mut Command, key: &str, password: &str, scratch: &Path) -> Result<(), String> {
+    let key = key.trim();
     if !key.is_empty() {
         let key_path = if key.starts_with("-----BEGIN") {
             let file = scratch.join("key");
@@ -145,7 +135,7 @@ fn install_with(app: &AppHandle, req: &InstallRequest, scratch: &Path) -> Result
     } else {
         // ssh asks for the password through a helper program; the helper just prints the password file.
         let secret = scratch.join("pass");
-        write_private(&secret, &format!("{}\n", req.password.as_deref().unwrap_or("")))?;
+        write_private(&secret, &format!("{}\n", password))?;
         let helper = if cfg!(windows) {
             let file = scratch.join("askpass.cmd");
             write_private(&file, &format!("@echo off\r\ntype \"{}\"\r\n", secret.display()))?;
@@ -169,6 +159,27 @@ fn install_with(app: &AppHandle, req: &InstallRequest, scratch: &Path) -> Result
         .env("SSH_ASKPASS_REQUIRE", "force")
         .env("DISPLAY", "yabccf:0");
     }
+    Ok(())
+}
+
+fn run_install(app: AppHandle, req: InstallRequest) -> Result<String, String> {
+    validate(&req)?;
+    let scratch = scratch_dir()?;
+    let outcome = install_with(&app, &req, &scratch);
+    let _ = std::fs::remove_dir_all(&scratch);
+    outcome
+}
+
+fn install_with(app: &AppHandle, req: &InstallRequest, scratch: &Path) -> Result<String, String> {
+    let mut ssh = Command::new("ssh");
+    ssh.args([
+        "-T",
+        "-o", "StrictHostKeyChecking=accept-new",
+        "-o", "ConnectTimeout=20",
+        "-o", "ServerAliveInterval=15",
+        "-p", &req.port.to_string(),
+    ]);
+    apply_auth(&mut ssh, req.key.as_deref().unwrap_or(""), req.password.as_deref().unwrap_or(""), scratch)?;
     // The file is read to the end first, then run with no stdin, so nothing it starts can swallow the rest of it.
     let remote = r#"f=$(mktemp) && cat >"$f" && sh "$f" </dev/null; rc=$?; rm -f "$f"; exit $rc"#;
     ssh.arg(format!("{}@{}", req.user, req.host)).arg(remote);
@@ -221,6 +232,173 @@ fn install_with(app: &AppHandle, req: &InstallRequest, scratch: &Path) -> Result
     }
 }
 
+// ---- tunnel: the app keeps an SSH forward to the server's 127.0.0.1:3001 (built in, so it works on phones too) and opens the UI through it ----
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TunnelRequest {
+    host: String,
+    port: u16,
+    user: String,
+    password: Option<String>,
+    key: Option<String>,
+    remote_port: Option<u16>,
+}
+
+// Flipping the sender to true stops the running tunnel.
+#[derive(Default)]
+struct TunnelState(Mutex<Option<tokio::sync::watch::Sender<bool>>>);
+
+// The same local port for the same server, so the page keeps its origin (and its saved login) between starts.
+fn local_port(host: &str) -> u16 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    host.hash(&mut hasher);
+    let preferred = 41000 + (hasher.finish() % 2000) as u16;
+    if TcpListener::bind(("127.0.0.1", preferred)).is_ok() {
+        return preferred;
+    }
+    TcpListener::bind(("127.0.0.1", 0)).ok().and_then(|l| l.local_addr().ok()).map(|a| a.port()).unwrap_or(preferred)
+}
+
+fn stop_tunnel(app: &AppHandle) {
+    if let Some(stop) = app.state::<TunnelState>().0.lock().unwrap().take() {
+        let _ = stop.send(true);
+    }
+}
+
+// The server's key is remembered at the first connection; a different one later is refused.
+fn hostkey_path(app: &AppHandle, host: &str) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("hostkeys");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(host.replace(':', "_")))
+}
+
+#[tauri::command]
+async fn tunnel_start(app: AppHandle, req: TunnelRequest) -> Result<String, String> {
+    if !only(&req.host, ".:-_") || req.host.starts_with('-') {
+        return Err("адрес сервера: IP или имя хоста".into());
+    }
+    if !only(&req.user, "._-") || req.user.starts_with('-') {
+        return Err("имя пользователя SSH: буквы, цифры, . _ -".into());
+    }
+    stop_tunnel(&app);
+    let remote_port = req.remote_port.unwrap_or(3001);
+    let hostkey = hostkey_path(&app, &req.host)?;
+    let cfg = tunnel::Config {
+        host: req.host.clone(),
+        port: req.port,
+        user: req.user,
+        password: req.password.filter(|p| !p.is_empty()),
+        key: req.key.filter(|k| !k.trim().is_empty()),
+        remote_port,
+        known_host: std::fs::read_to_string(&hostkey).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty()),
+    };
+    let local = local_port(&req.host);
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", local)).await.map_err(|e| format!("порт {local} занят: {e}"))?;
+    let (session, print) = tunnel::connect(&cfg).await?;
+    if cfg.known_host.is_none() && !print.is_empty() {
+        write_private(&hostkey, &print)?;
+    }
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    app.state::<TunnelState>().0.lock().unwrap().replace(stop);
+    // When the connection drops (network change, sleep) it is made again until the tunnel is stopped.
+    tauri::async_runtime::spawn(async move {
+        let mut session = Some(session);
+        loop {
+            let live = match session.take() {
+                Some(live) => live,
+                None => loop {
+                    tokio::select! {
+                        _ = stopped.changed() => return,
+                        _ = tokio::time::sleep(Duration::from_secs(3)) => {}
+                    }
+                    if let Ok((live, _)) = tunnel::connect(&cfg).await {
+                        break live;
+                    }
+                },
+            };
+            if tunnel::serve(live, &listener, remote_port, &mut stopped).await.is_ok() {
+                return;
+            }
+        }
+    });
+    Ok(format!("http://127.0.0.1:{local}"))
+}
+
+#[tauri::command]
+fn tunnel_stop(app: AppHandle) {
+    stop_tunnel(&app);
+}
+
+// ---- remembered secret: the password or key lives in the app's data folder, sealed with Windows DPAPI where there is one ----
+fn secret_path(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+    if !only(name, "-_") {
+        return Err("неверное имя секрета".into());
+    }
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("secrets");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir.join(name))
+}
+
+#[cfg(windows)]
+fn dpapi(script: &str, value: &str) -> Result<String, String> {
+    use std::os::windows::process::CommandExt;
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .env("YABCCF_SECRET", value)
+        .creation_flags(0x0800_0000)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("Windows не смог зашифровать или расшифровать секрет".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim_end_matches(['\r', '\n']).to_string())
+}
+
+#[cfg(windows)]
+fn seal(value: &str) -> Result<String, String> {
+    dpapi("ConvertFrom-SecureString (ConvertTo-SecureString -String $env:YABCCF_SECRET -AsPlainText -Force)", value)
+}
+
+#[cfg(windows)]
+fn unseal(value: &str) -> Result<String, String> {
+    dpapi("[Runtime.InteropServices.Marshal]::PtrToStringBSTR([Runtime.InteropServices.Marshal]::SecureStringToBSTR((ConvertTo-SecureString $env:YABCCF_SECRET)))", value)
+}
+
+// shortcut: outside Windows the secret sits in a 0600 file, not in the system keychain; add one when the app ships on macOS/Linux for real.
+#[cfg(not(windows))]
+fn seal(value: &str) -> Result<String, String> {
+    Ok(value.to_string())
+}
+
+#[cfg(not(windows))]
+fn unseal(value: &str) -> Result<String, String> {
+    Ok(value.to_string())
+}
+
+#[tauri::command]
+fn secret_save(app: AppHandle, name: String, value: String) -> Result<(), String> {
+    write_private(&secret_path(&app, &name)?, &seal(&value)?)
+}
+
+#[tauri::command]
+fn secret_load(app: AppHandle, name: String) -> Result<Option<String>, String> {
+    let path = secret_path(&app, &name)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    unseal(std::fs::read_to_string(path).map_err(|e| e.to_string())?.trim()).map(Some)
+}
+
+#[tauri::command]
+fn secret_forget(app: AppHandle, name: String) -> Result<(), String> {
+    let path = secret_path(&app, &name)?;
+    if path.exists() {
+        std::fs::remove_file(path).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 async fn install_server(app: AppHandle, req: InstallRequest) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || run_install(app, req))
@@ -231,7 +409,8 @@ async fn install_server(app: AppHandle, req: InstallRequest) -> Result<String, S
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![open_server, app_version, ssh_available, install_server])
+        .manage(TunnelState::default())
+        .invoke_handler(tauri::generate_handler![open_server, app_version, ssh_available, install_server, tunnel_start, tunnel_stop, secret_save, secret_load, secret_forget])
         .setup(|app| {
             // Desktop only: phones have no menu bar, the launcher page has the same buttons.
             #[cfg(desktop)]
@@ -296,6 +475,11 @@ pub fn run() {
             }
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running YABCCF client");
+        .build(tauri::generate_context!())
+        .expect("error while building YABCCF client")
+        .run(|app, event| {
+            if let RunEvent::Exit = event {
+                stop_tunnel(app);
+            }
+        });
 }

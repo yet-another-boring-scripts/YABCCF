@@ -1,6 +1,8 @@
 import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
-import { allowanceFor, isAdmin, isProductionMode, modelAllowed } from '../production/production.db.js';
+import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
+import { killKey, onUpstreamError } from './gateway-plugins.js';
+import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
@@ -8,6 +10,7 @@ import { allowanceFor, isAdmin, isProductionMode, modelAllowed } from '../produc
 const router = express.Router();
 const ANTHROPIC_VERSION = '2023-06-01';
 
+const PROVIDER_ERROR = 'Ошибка на стороне провайдера, попробуйте позже';
 const apiError = (res, status, type, message) => res.status(status).json({ type: 'error', error: { type, message } });
 
 const clientKey = (req) => {
@@ -23,14 +26,41 @@ router.use((req, res, next) => {
     if (!user) return apiError(res, 401, 'authentication_error', 'Invalid API key.');
     // Production Server mode: a user's key reaches only the models of their group (admins: all). Off: only admins' keys work.
     req.allowance = null;
+    req.limited = null; // {userId, ...group limits} for a user whose group has limits; admins are never limited
     if (!isAdmin(user.id)) {
         if (!isProductionMode()) return apiError(res, 403, 'permission_error', 'Production mode is off.');
         req.allowance = allowanceFor(user.id);
+        req.userId = user.id;
+        req.limited = limitsFor(user.id);
     }
     next();
 });
 
-const usable = (record) => Boolean(record?.config?.baseUrl && record.config.apiKey);
+const usable = (record) => Boolean(record?.config?.baseUrl && splitKeys(record.config.apiKey).length);
+
+// "gpt-6.1-sol#2" is a second account for the model "gpt-6.1-sol": clients see and ask for the name without "#N".
+const publicId = (modelId) => modelId.replace(/#\d+$/, '');
+// A group that holds "name#2" also holds its siblings "name#3"... (other providers of the same model).
+const sibling = (item, record) => /#\d+$/.test(item.modelId) && /#\d+$/.test(record.modelId) && publicId(item.modelId) === publicId(record.modelId);
+const covers = (allowance, provider, record) => modelAllowed(allowance, provider, record.modelId) || allowance.some((item) => item.provider === provider && sibling(item, record));
+const reachable = (record, provider, allowance) => usable(record) && covers(allowance, provider, record);
+// The exact id wins; otherwise the first reachable model whose public name matches.
+// One public name may stand on several records ("name#1", "name#2": other providers or accounts of the same model); a request then
+// tries them in turn and falls over to the next when one fails. An exact id (also a plain "name" that exists) uses that record only.
+const turns = new Map(); // public name -> how many times it was asked
+const findModels = (provider, name, allowance) => {
+    const exact = providerModelsDb.findCustomProviderModelByModelId(provider, name);
+    if (reachable(exact, provider, allowance)) return [exact];
+    const all = providerModelsDb.listCustomProviderModels(provider).filter((record) => publicId(record.modelId) === name && reachable(record, provider, allowance));
+    const turn = turns.get(name) ?? 0;
+    turns.set(name, turn + 1);
+    return [...all.slice(turn % (all.length || 1)), ...all.slice(0, turn % (all.length || 1))];
+};
+
+// Some upstreams accept only known coding clients and look at who is asking. The client's own identity headers go through
+// unchanged (nothing is invented here); the key and the content headers are always the server's.
+const IDENTITY = /^(user-agent|originator|x-app|version|session[_-]id|openai-beta|x-client-request-id|x-claude-code-session-id|x-stainless-.+)$/i;
+const identityOf = (req) => Object.fromEntries(Object.entries(req.headers).filter(([name]) => IDENTITY.test(name)));
 
 // Accepts the base URL with or without its /v1 suffix.
 const upstreamUrl = (baseUrl, endpoint) => {
@@ -55,46 +85,229 @@ const OPENAI = {
     headers: (config) => ({ 'content-type': 'application/json', authorization: `Bearer ${config.apiKey}` }),
 };
 
-// Streams the upstream answer back as it arrives, status and content type included.
-const relay = async (req, res, url, headers, body) => {
+// OpenAI Responses API (Codex CLI and most new clients); some upstreams have switched chat/completions off. Usage comes in response.usage.
+const RESPONSES = { ...OPENAI, endpoint: 'responses' };
+
+// ---- limits and usage of non-admin keys (the limits belong to the key owner's group) ----------------------------------
+// shortcut: usage is added when an answer ends, so parallel requests can overshoot a cap by their own size; the per-minute limit bounds that.
+const recent = new Map(); // userId -> request times of the last minute
+const tooMany = (userId, perMinute) => {
+    const now = Date.now();
+    const times = (recent.get(userId) ?? []).filter((time) => now - time < 60_000);
+    const over = times.length >= perMinute;
+    if (!over) times.push(now);
+    recent.set(userId, times);
+    return over;
+};
+const secondsToUtcMidnight = () => 86400 - Math.floor((Date.now() / 1000) % 86400); // epoch days are UTC days
+
+// Requests of one user that are running right now (a stream counts until its last byte). A group's `concurrent` plus the
+// user's own extraConcurrent is how many may run at once: one for a plain agent, more when it starts sub-agents.
+const running = new Map();
+const allowedAtOnce = (limits) => (limits.concurrent ? limits.concurrent + limits.extraConcurrent : Infinity);
+function hold(userId) {
+    running.set(userId, (running.get(userId) ?? 0) + 1);
+    let released = false;
+    return () => {
+        if (released) return;
+        released = true;
+        const left = running.get(userId) - 1;
+        if (left > 0) running.set(userId, left);
+        else running.delete(userId);
+    };
+}
+
+/** [seconds to wait or null, message, error type] when the key is over a limit, else null. */
+function refusalFor(req) {
+    const limits = req.limited;
+    if (!limits) return null;
+    if (limits.useBalance && !req.quota && balanceOf(req.userId) <= 0) return [null, 'The token balance is empty. Top it up or upgrade the plan.', 'insufficient_quota'];
+    if ((running.get(req.userId) ?? 0) >= allowedAtOnce(limits)) return [5, `Too many requests at once: this plan runs ${allowedAtOnce(limits)} at a time. Wait for one to finish.`, 'rate_limit_error'];
+    if (req.quota && extraUsageToday(req.userId) >= req.quota) return [secondsToUtcMidnight(), 'The daily quota of this model is used up. It resets at 00:00 UTC.', 'rate_limit_error'];
+    if (limits.dailyTokens && usageToday(req.userId).tokens >= limits.dailyTokens) return [secondsToUtcMidnight(), 'Daily token limit reached. It resets at 00:00 UTC.', 'rate_limit_error'];
+    if (limits.poolTokens && poolUsageToday(limits.groupId) >= limits.poolTokens) return [secondsToUtcMidnight(), 'The shared daily pool of this group is used up. It resets at 00:00 UTC.', 'rate_limit_error'];
+    if (limits.perMinute && tooMany(req.userId, limits.perMinute)) return [60, `Too many requests: at most ${limits.perMinute} per minute.`, 'rate_limit_error'];
+    return null;
+}
+
+// Reads the token usage out of an answer, a whole JSON body or an event stream. Streams repeat cumulative counts, so the
+// largest figure per field wins. No usage at all (some upstreams omit it): about 4 bytes per token of request plus answer.
+const meterOf = (stream, requestBytes) => {
+    const decoder = new TextDecoder();
+    const seen = { input: 0, output: 0, total: 0 };
+    let text = '';
+    let bytes = 0;
+    const take = (event) => {
+        const usage = event?.usage ?? event?.message?.usage ?? event?.response?.usage;
+        if (!usage || typeof usage !== 'object') return;
+        seen.input = Math.max(seen.input, usage.input_tokens ?? usage.prompt_tokens ?? 0);
+        seen.output = Math.max(seen.output, usage.output_tokens ?? usage.completion_tokens ?? 0);
+        seen.total = Math.max(seen.total, usage.total_tokens ?? 0);
+    };
+    const line = (raw) => {
+        if (!raw.startsWith('data:')) return;
+        try { take(JSON.parse(raw.slice(5))); } catch { /* [DONE] and keep-alives are not JSON */ }
+    };
+    return {
+        feed(chunk) {
+            bytes += chunk.length;
+            text += decoder.decode(chunk, { stream: true });
+            if (stream) {
+                const lines = text.split('\n');
+                text = lines.pop();
+                lines.forEach(line);
+            }
+            else if (text.length > 4_000_000) text = ''; // a huge body is estimated, not parsed
+        },
+        tokens() {
+            if (stream) line(text.trim());
+            else try { take(JSON.parse(text)); } catch { /* not JSON: estimated */ }
+            return Math.max(seen.total, seen.input + seen.output) || Math.ceil((requestBytes + bytes) / 4);
+        },
+    };
+};
+
+// A key that the upstream refuses (out of quota, revoked, rate limited) is left alone for a while and the next key of the model is tried.
+const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
+const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
+const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
+// A record whose endpoint fails (5xx, no answer) is out for everyone for 120 s: requests go to the other records of the model without
+// waiting for it. After that one request is let through to check it; when that one works the record is back, when not it is out again.
+const DOWN_FOR = 120_000;
+const TRIAL_WAIT = 60_000; // a check that never reports back (the client left) frees the next one after this
+const down = new Map(); // record id -> { until, trial }
+const isOut = (record) => {
+    const entry = down.get(record.recordId);
+    return Boolean(entry) && (Date.now() < entry.until || (entry.trial > 0 && Date.now() - entry.trial < TRIAL_WAIT));
+};
+const checking = (record) => { const entry = down.get(record.recordId); if (entry && Date.now() >= entry.until) entry.trial = Date.now(); };
+const chill = (record) => { if (!down.has(record.recordId) || Date.now() >= down.get(record.recordId).until) console.warn(`[yabccf-api] ${record.modelId} is out for ${DOWN_FOR / 1000} s`); down.set(record.recordId, { until: Date.now() + DOWN_FOR, trial: 0 }); };
+const rejected = (status) => status >= 400 && status < 500; // the request, endpoint or model was refused, not the key (the key statuses are handled before): only another provider is worth trying
+
+// Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
+// said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
+const relay = async (req, res, build, body, attempts) => {
+    const keys = attempts.slice(0, KEY_TRIES);
     const controller = new AbortController();
     res.on('close', () => controller.abort());
+    const hidden = req.userId !== undefined; // admins see the real errors
     let upstream;
-    try {
-        upstream = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal });
+    let served; // the record whose answer is relayed: its coefficient weighs the tokens
+    let errorText = '';
+    for (const [index, { record, key }] of keys.entries()) {
+        served = record;
+        const attempt = new AbortController();
+        const giveUp = () => attempt.abort();
+        controller.signal.addEventListener('abort', giveUp, { once: true });
+        const timer = index < keys.length - 1 ? setTimeout(giveUp, HEADER_WAIT) : null;
+        try {
+            checking(record);
+            const sent = build(record, key);
+            upstream = await fetch(sent.url, { method: 'POST', headers: sent.headers, body: JSON.stringify(sent.body), signal: attempt.signal });
+        }
+        catch (error) {
+            if (controller.signal.aborted) return;
+            console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
+            chill(record);
+            coolDown(key, 30_000);
+            if (index < keys.length - 1) continue; // another key or provider of the model may answer
+            return apiError(res, 502, 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
+        }
+        finally { clearTimeout(timer); }
+        if (upstream.status >= 500) chill(record);
+        else down.delete(record.recordId); // it answered: back in
+        let refused = false;
+        if (!upstream.ok) {
+            errorText = await upstream.text().catch(() => '');
+            const action = await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
+            if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; }
+            else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
+            else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; }
+            else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
+            else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) refused = true; // the key is fine, but another provider of the model may take what this one rejects
+        }
+        if (!refused || index === keys.length - 1) break;
     }
-    catch (error) {
-        if (controller.signal.aborted) return;
-        return apiError(res, 502, 'api_error', `The model endpoint did not answer: ${error.message}`);
+    if (hidden && !upstream.ok) {
+        console.warn(`[yabccf-api] upstream ${upstream.status}: ${errorText.slice(0, 300)}`);
+        // 401/402/403 are about the server's key, not the user's: a 502 keeps clients from blaming their own key.
+        if (upstream.status === 429) res.setHeader('retry-after', upstream.headers.get('retry-after') || '30');
+        return apiError(res, [401, 402, 403].includes(upstream.status) ? 502 : upstream.status, upstream.status === 429 ? 'rate_limit_error' : 'api_error', PROVIDER_ERROR);
     }
     res.status(upstream.status);
-    res.setHeader('content-type', upstream.headers.get('content-type') || 'application/json');
-    for await (const chunk of upstream.body ?? []) {
-        if (controller.signal.aborted) break;
-        res.write(chunk);
+    const type = upstream.headers.get('content-type') || 'application/json';
+    res.setHeader('content-type', type);
+    if (!upstream.ok) return void res.end(errorText);
+    const meter = req.userId !== undefined && upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
+    try {
+        for await (const chunk of upstream.body ?? []) {
+            if (controller.signal.aborted) break;
+            meter?.feed(chunk);
+            res.write(chunk);
+        }
     }
+    catch { /* the client left or the upstream cut the stream: what arrived is still billed below */ }
     res.end();
+    if (meter) {
+        const tokens = Math.round(meter.tokens() * (served.config.coefficient ?? 1)); // a record may count more (or less) than its real tokens against every limit; also when the client left early: the upstream still ran
+        addUsage(req.userId, tokens);
+        if (req.quota) addExtraUsage(req.userId, tokens);
+        else if (req.limited?.useBalance) spendBalance(req.userId, tokens);
+    }
 };
+
+// A group may carry a system prompt of its own (the Telegram bot uses it); it goes after what the client sent, so the client's
+// own instructions stay first. Admins' keys are never touched.
+function withPrompt(protocol, body, text) {
+    if (protocol === ANTHROPIC) body.system = Array.isArray(body.system) ? [...body.system, { type: 'text', text }] : body.system ? `${body.system}\n\n${text}` : text;
+    else if (protocol === RESPONSES) body.instructions = body.instructions ? `${body.instructions}\n\n${text}` : text;
+    else if (Array.isArray(body.messages)) {
+        const at = body.messages.findIndex((message) => message?.role !== 'system' && message?.role !== 'developer');
+        body.messages = at < 0 ? [...body.messages, { role: 'system', content: text }] : [...body.messages.slice(0, at), { role: 'system', content: text }, ...body.messages.slice(at)];
+    }
+}
 
 const handle = (protocol) => (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
-    const record = providerModelsDb.findCustomProviderModelByModelId(protocol.provider, model);
-    if (!usable(record) || !modelAllowed(req.allowance, protocol.provider, model)) {
+    const records = findModels(protocol.provider, model, req.allowance);
+    if (!records.length) {
         return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
-    const body = { ...req.body, model: record.config.upstreamId || record.modelId };
-    return relay(req, res, upstreamUrl(record.config.baseUrl, protocol.endpoint), protocol.headers(record.config, req), body);
+    // A model with its own daily quota in the group is paid from that quota, not from the balance.
+    req.quota = req.allowance?.find((item) => item.provider === protocol.provider && records.some((record) => record.modelId === item.modelId || sibling(item, record)))?.dailyTokens ?? null;
+    const refusal = refusalFor(req);
+    if (refusal) {
+        if (refusal[0] !== null) res.setHeader('retry-after', String(refusal[0]));
+        return apiError(res, 429, refusal[2], refusal[1]);
+    }
+    const body = { ...req.body };
+    if (req.limited?.systemPrompt) withPrompt(protocol, body, req.limited.systemPrompt);
+    // An OpenAI stream carries no usage unless asked; a token cap needs it.
+    if (protocol === OPENAI && body.stream === true && (req.limited?.dailyTokens || req.limited?.poolTokens || req.limited?.useBalance || req.quota)) body.stream_options = { ...body.stream_options, include_usage: true };
+    const release = req.limited ? hold(req.userId) : () => {};
+    // The first key of every record, then the second of every record, and so on (each record's own order kept): a record that
+    // cannot take this request (another endpoint, say) must not use up the tries before the next provider is reached.
+    // The ones cooling down after a refusal go last.
+    const live = records.filter((record) => !isOut(record));
+    const lists = (live.length ? live : records).map((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
+    const attempts = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, round) => lists.map((list) => list[round]).filter(Boolean)).flat();
+    const ordered = [...attempts.filter(({ key }) => !isCooling(key)), ...attempts.filter(({ key }) => isCooling(key))];
+    const build = (record, key) => ({ url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers: { ...identityOf(req), ...protocol.headers({ ...record.config, apiKey: key }, req) }, body: { ...body, model: record.config.upstreamId || record.modelId } });
+    return relay(req, res, build, body, ordered).finally(release);
 };
 
 router.get('/models', (req, res) => {
     const data = [
         ...providerModelsDb.listCustomProviderModels(ANTHROPIC.provider).map((record) => ({ record, provider: ANTHROPIC.provider })),
         ...providerModelsDb.listCustomProviderModels(OPENAI.provider).map((record) => ({ record, provider: OPENAI.provider })),
-    ].filter(({ record, provider }) => usable(record) && modelAllowed(req.allowance, provider, record.modelId)).map(({ record }) => ({ type: 'model', id: record.modelId, display_name: record.model, object: 'model', created: 0, owned_by: 'yabccf' }));
+    ].filter(({ record, provider }) => reachable(record, provider, req.allowance))
+        .map(({ record }) => ({ type: 'model', id: publicId(record.modelId), display_name: record.model, object: 'model', created: 0, owned_by: 'yabccf' }))
+        .filter((model, index, all) => all.findIndex((other) => other.id === model.id) === index);
     res.json({ object: 'list', data, has_more: false, first_id: data[0]?.id ?? null, last_id: data.at(-1)?.id ?? null });
 });
 
 router.post('/messages', express.json({ limit: '50mb' }), handle(ANTHROPIC));
 router.post('/chat/completions', express.json({ limit: '50mb' }), handle(OPENAI));
+router.post('/responses', express.json({ limit: '50mb' }), handle(RESPONSES));
 
 export default router;

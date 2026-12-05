@@ -1,0 +1,826 @@
+#!/usr/bin/env node
+// Telegram bot that sells and hands out API keys of one model on a YABCCF Production Server, in five tiers (see bot/README.md).
+// Every person becomes an "api" account (tg<id>) on the server. The tier decides the model group (how many requests may run
+// at once) and how the token balance is filled; the server spends the balance and stops a key at zero. The bot talks only to
+// the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
+import { randomBytes } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+import { cryptoPay } from './crypto-pay.mjs';
+import { createAdmin } from './admin.mjs';
+import { openStore } from './store.mjs';
+
+const DAY = 86_400_000;
+const WEEK = 7 * DAY;
+const KEY_NAME = 'bot';
+
+// grant: tokens credited once when the tier is reached. checkin: tokens a day for /checkin. weekly: the balance is set to this every week.
+// extra: tokens a day on the extra models (config.extraModels), a quota apart from the balance; no `extra` = no limit.
+// concurrent: requests that may run at once (parallel sub-agents count). unlimited: the group does not spend the balance.
+const DEFAULT_TIERS = {
+    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 10_000_000, extra: 50_000_000 },
+    2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 100_000_000, checkin: 5_000_000, extra: 400_000_000 },
+    3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000, extra: 1_500_000_000 },
+    4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000, extra: 3_000_000_000 },
+    5: { name: 'Безлимит', group: 'Tier 5 Paid', concurrent: 5, unlimited: true },
+    6: { name: 'Безлимитище', group: 'Tier 6 Elite', concurrent: null, unlimited: true }, // not for sale and not on the list of tiers: the owner hands it to a few people
+};
+export const TIERS = DEFAULT_TIERS;
+
+const PRODUCTS = {
+    unlimited: { title: 'Безлимит (тир 5)', note: 'без лимита токенов, 5 запросов одновременно' },
+    slot: { title: '+1 запрос одновременно', note: 'ещё один параллельный запрос к модели (для суб-агентов)' },
+};
+
+// Application forms: tier -> questions asked one by one, then a selfie when `photo` is set.
+const FORMS = {
+    3: { questions: ['Для чего тебе нужен доступ и что будешь делать с моделью? Одним сообщением.'], photo: false },
+    4: {
+        questions: ['Кто ты и чем занимаешься?', 'Зачем тебе такой объём (1 млрд токенов в неделю): какой проект или задача?', 'Ссылка на твой профиль или проект (GitHub, сайт, канал).'],
+        photo: true,
+    },
+};
+
+const publicName = (modelId) => modelId.replace(/#\d+$/, ''); // "gpt-6.1-sol#2" is shown as "gpt-6.1-sol"
+const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const decimal = (x) => String(Math.round(x * 100) / 100).replace('.', ',');
+const fmt = (n) => (n >= 1e9 ? `${decimal(n / 1e9)} млрд` : n >= 1e6 ? `${decimal(n / 1e6)} млн` : new Intl.NumberFormat('ru-RU').format(n));
+const day = (ms) => new Date(ms).toISOString().slice(0, 10);
+const button = (text, data) => ({ text, callback_data: data });
+
+export function configFromEnv(env = process.env) {
+    const need = (name) => {
+        if (!env[name]) throw new Error(`${name} is not set`);
+        return env[name];
+    };
+    const int = (name, fallback) => {
+        const value = env[name] === undefined || env[name] === '' ? fallback : Number(env[name]);
+        if (!Number.isInteger(value) || value < 1) throw new Error(`${name} must be a whole number from 1`);
+        return value;
+    };
+    const price = (name) => {
+        if (env[name] === undefined || env[name] === '') return null;
+        const value = Number(env[name]);
+        if (!Number.isFinite(value) || value <= 0) throw new Error(`${name} must be a positive number`);
+        return value;
+    };
+    return {
+        telegramToken: need('TELEGRAM_BOT_TOKEN'),
+        serverUrl: (env.YABCCF_URL || 'http://127.0.0.1:3001').replace(/\/+$/, ''),
+        adminUser: need('YABCCF_ADMIN_USER'),
+        adminPassword: need('YABCCF_ADMIN_PASS'),
+        publicApiUrl: need('PUBLIC_API_URL').replace(/\/+$/, ''), // what people put in their client, ends with /v1
+        provider: env.MODEL_PROVIDER || 'codex',
+        modelId: env.MODEL_ID || 'gpt-6.1-sol#2',
+        channels: (env.REQUIRED_CHANNELS || '').split(',').map((name) => name.trim()).filter(Boolean), // for tier 2: "@channel,@other"
+        ownerId: env.OWNER_ID ? int('OWNER_ID', 0) : null,
+        claimCode: env.OWNER_CLAIM_CODE || null, // the first person to send "/owner <code>" becomes the owner (receives applications)
+        maxPeople: int('MAX_PEOPLE', 5000),
+        stateDb: env.STATE_DB || 'keys-bot.sqlite',
+        paidDays: int('PAID_DAYS', 30),
+        // Prices; a product with no price is not offered. Stars are whole numbers, USDT may have decimals.
+        prices: { unlimited: { stars: price('PRICE_STARS'), usdt: price('PRICE_USDT') }, slot: { stars: price('SLOT_PRICE_STARS'), usdt: price('SLOT_PRICE_USDT') } },
+        cryptoToken: env.CRYPTO_PAY_TOKEN || null, // @CryptoBot / @send: create an app there with /pay
+        cryptoUrl: env.CRYPTO_PAY_URL || 'https://pay.crypt.bot/api',
+        cooldownMs: 3000, // between two requests of one person that touch the server
+        tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
+        // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
+        refOn: true, refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
+        // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
+        extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
+        // Frontier models: on the list above, but only tiers from frontierFrom up get them
+        // ids of records on the Anthropic protocol (/v1/messages, Claude Code): they are put in the tiers too, next to the OpenAI ones above
+        claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
+        frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
+        statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
+        statusRefreshMs: 60_000, probeTimeoutMs: 120_000,
+        systemPrompt: null, // set from the admin panel only; it is never kept in the repo
+        promptOn: true,
+        signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
+        broadcastDelayMs: 50, // between two messages of a broadcast (Telegram allows about 30 a second)
+    };
+}
+
+export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, log = console, restart = () => {} } = {}) {
+    const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
+    const TIERS = structuredClone(DEFAULT_TIERS);
+    const store = openStore(config.stateDb);
+    let crypto = null;
+    const setCrypto = (cryptoToken) => { crypto = cryptoToken ? cryptoPay({ token: cryptoToken, baseUrl: config.cryptoUrl, fetchImpl }) : null; };
+    setCrypto(config.cryptoToken);
+    const groupIds = {}; // tier -> group id on the server
+    const lastAsk = new Map();
+    let token = null;
+    let chain = Promise.resolve();
+
+    // Everything that changes state runs one at a time: a timer tick never overlaps a command.
+    const exclusive = (job) => {
+        const next = chain.then(job);
+        chain = next.catch(() => {});
+        return next;
+    };
+
+    // ---- the YABCCF admin API ------------------------------------------------------------------------------------------
+    async function login() {
+        const res = await fetchImpl(`${config.serverUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: config.adminUser, password: config.adminPassword }) });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.token) throw new Error(`admin login failed (HTTP ${res.status})`);
+        return data.token;
+    }
+    async function api(method, route, body, retried = false) {
+        if (!token) token = await login();
+        const res = await fetchImpl(`${config.serverUrl}/api/admin${route}`, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+        if ((res.status === 401 || res.status === 403) && !retried) {
+            token = null;
+            return api(method, route, body, true);
+        }
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw Object.assign(new Error(data.error || `HTTP ${res.status}`), { status: res.status, code: data.code });
+        return data;
+    }
+
+    /** Checks Production mode is on and makes sure there is a group for each tier. Called once at start. */
+    async function prepare() {
+        if (!(await api('GET', '/status')).enabled) throw new Error('Production Server mode is off: switch it on at /admin first');
+        const groups = (await api('GET', '/groups')).groups;
+        for (const [tier, spec] of Object.entries(TIERS)) {
+            let group = groups.find((item) => item.name === spec.group);
+            if (!group) {
+                group = (await api('POST', '/groups', { name: spec.group, items: [{ provider: config.provider, modelId: config.modelId }], limits: { concurrent: spec.concurrent, useBalance: !spec.unlimited } })).group;
+                log.info?.(`created group "${spec.group}"`);
+            }
+            else if (!group.items.some((item) => item.provider === config.provider && (item.modelId === config.modelId || item.modelId === '*'))) {
+                log.warn?.(`group "${spec.group}" does not hold ${config.provider}/${config.modelId}: its users cannot use the model`);
+            }
+            else if (group.limits?.concurrent !== spec.concurrent) await api('PATCH', `/groups/${group.id}`, { limits: { concurrent: spec.concurrent } }); // the panel changed it
+            groupIds[tier] = group.id;
+        }
+        if (config.ownerId) store.kv.set('owner', config.ownerId);
+        await pushModels();
+        await admin.pushPrompt(); // the panel's system prompt goes on the tier groups (after a restart too)
+    }
+
+    // ---- Telegram helpers ----------------------------------------------------------------------------------------------
+    const say = (chat, text, rows) => tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...(rows ? { reply_markup: { inline_keyboard: rows } } : {}) });
+    const notify = (chat, text, rows) => say(chat, text, rows).catch((error) => log.warn?.(`cannot message ${chat}: ${error.message}`));
+    const ownerId = () => Number(store.kv.get('owner')) || null;
+    const tooFast = (id, name = 'ask') => {
+        const key = `${id}:${name}`;
+        const wait = (lastAsk.get(key) ?? 0) + config.cooldownMs - now();
+        if (wait > 0) return true;
+        lastAsk.set(key, now());
+        return false;
+    };
+
+    // ---- people, tiers, tokens -----------------------------------------------------------------------------------------
+    const person = (id) => store.one('SELECT * FROM people WHERE tg_id = ?', id);
+    const touch = (from) => {
+        store.run('INSERT INTO people (tg_id, username, name, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username, name = excluded.name', from.id, from.username ?? null, from.first_name ?? null, now());
+        return person(from.id);
+    };
+    const tierOf = (p) => (p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier));
+    const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
+    const label = (tier) => `${tier} · ${TIERS[tier].name}`;
+
+    /** Records tokens to credit. They stay recorded until the server accepted them, so a failed call is retried by the next tick. */
+    function queueTokens(id, { add = 0, set = null }) {
+        if (set !== null) store.run('UPDATE people SET pending_set = ?, pending_add = 0 WHERE tg_id = ?', set, id); // a set replaces everything older
+        if (add) store.run('UPDATE people SET pending_add = pending_add + ? WHERE tg_id = ?', add, id);
+    }
+    async function flush(id) {
+        const p = person(id);
+        if (!p?.account_id) return;
+        if (p.pending_set !== null) {
+            await api('POST', `/users/${p.account_id}/balance`, { set: p.pending_set });
+            store.run('UPDATE people SET pending_set = NULL WHERE tg_id = ? AND pending_set = ?', id, p.pending_set);
+        }
+        if (p.pending_add > 0) {
+            await api('POST', `/users/${p.account_id}/balance`, { add: p.pending_add });
+            store.run('UPDATE people SET pending_add = pending_add - ? WHERE tg_id = ?', p.pending_add, id);
+        }
+    }
+    /** Tells the server which group (tier) and how many extra simultaneous requests the person has now. */
+    async function sync(id) {
+        const p = person(id);
+        if (!p?.account_id) return;
+        const group = groupIds[tierOf(p)];
+        const slots = slotsOf(id);
+        const patch = {};
+        if (p.synced_group !== group) patch.groupId = group;
+        if (p.synced_slots !== slots) patch.extraConcurrent = slots;
+        if (!Object.keys(patch).length) return;
+        await api('PATCH', `/users/${p.account_id}`, patch);
+        store.run('UPDATE people SET synced_group = ?, synced_slots = ? WHERE tg_id = ?', group, slots, id);
+    }
+    /** The person's account on the server; null when sign-ups are closed (MAX_PEOPLE). */
+    async function ensureAccount(p) {
+        if (p.account_id) return p.account_id;
+        if (!config.signups || store.one('SELECT COUNT(*) AS n FROM people WHERE account_id IS NOT NULL').n >= config.maxPeople) return null;
+        const username = `tg${p.tg_id}`;
+        let accountId;
+        let created = true;
+        try {
+            accountId = (await api('POST', '/users', { username, password: randomBytes(24).toString('hex'), role: 'api', groupId: groupIds[1] })).user.id;
+        }
+        catch (error) {
+            if (error.status !== 409) throw error;
+            created = false; // the account exists already (the bot's memory was lost): adopt it, the group is fixed by the next sync
+            accountId = (await api('GET', '/users')).users.find((user) => user.username === username)?.id;
+            if (!accountId) throw error;
+        }
+        store.run('UPDATE people SET account_id = ?, synced_group = ? WHERE tg_id = ?', accountId, created ? groupIds[1] : null, p.tg_id);
+        return accountId;
+    }
+    /** Moves a person up to `tier` and queues what the tier gives. Never moves down. */
+    function promote(id, tier) {
+        if (!store.run('UPDATE people SET base_tier = ? WHERE tg_id = ? AND base_tier < ?', tier, id, tier).changes) return false;
+        const spec = TIERS[tier];
+        if (spec.weekly) {
+            queueTokens(id, { set: spec.weekly });
+            store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, id);
+        }
+        else if (spec.grant) queueTokens(id, { add: spec.grant });
+        return true;
+    }
+    const settle = async (id) => { await sync(id); await flush(id); };
+
+    // ---- commands ------------------------------------------------------------------------------------------------------
+    const menu = [
+        [button('🔑 Мой ключ', 'menu:key'), button('📊 Баланс', 'menu:me')],
+        [button('✅ Чекин', 'menu:checkin'), button('⬆️ Тиры', 'menu:tiers')],
+        [button('💎 Безлимит', 'menu:buy'), button('🤝 Пригласить', 'menu:ref')],
+        [button('📡 Статус API', 'menu:status')],
+    ];
+    const tierLines = () => [
+        `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
+        `2 · Участник: ${fmt(TIERS[2].grant)} сразу и ${fmt(TIERS[2].checkin)} в день за чекин. Нужно: ${config.tier2Days} дн. в боте${config.channels.length ? ' и подписка на каналы' : ''}`,
+        `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: заявка, решает владелец`,
+        `4 · Проверенный: ${fmt(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`,
+        '5 · Безлимит: без лимита токенов, платный (⭐ Stars или крипта)',
+        '',
+        `Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`,
+        'Запрос = один вызов модели; агент с суб-агентами делает несколько сразу.',
+    ].join('\n');
+
+    async function start(p) {
+        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.', ...(admin.isAdmin(p.tg_id) ? ['', '/admin: панель админа'] : [])].join('\n'), menu);
+    }
+
+    async function keyCommand(p, rotate) {
+        if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        const accountId = await ensureAccount(p);
+        if (!accountId) return say(p.tg_id, 'Набор закрыт: ключи закончились. Попробуй позже.');
+        if (!(await api('GET', `/users/${accountId}`)).user.active) return say(p.tg_id, 'Твой аккаунт отключён администратором.');
+        if (person(p.tg_id).base_tier === 0) promote(p.tg_id, 1); // the trial
+        await settle(p.tg_id);
+        const existing = (await api('GET', `/users/${accountId}/api-keys`)).keys.filter((key) => key.name === KEY_NAME);
+        if (existing.length && !rotate) {
+            return say(p.tg_id, `Ключ уже выдан: <code>${esc(existing[0].preview)}</code>\nПолный ключ показывается один раз. Потерял? /newkey выпустит новый, старый перестанет работать.`, menu);
+        }
+        for (const key of existing) await api('DELETE', `/users/${accountId}/api-keys/${key.id}`);
+        const made = (await api('POST', `/users/${accountId}/api-keys`, { name: KEY_NAME })).key.key;
+        const model = esc(publicName(config.modelId));
+        return say(p.tg_id, [
+            'Твой ключ (показан один раз, сохрани):', `<code>${esc(made)}</code>`, '',
+            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
+            `Пример: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","input":"Привет"}'</code>`, 'API: OpenAI Responses (/responses), как в Codex CLI.', '',
+            'Баланс и лимиты: /me',
+        ].join('\n'), menu);
+    }
+
+    async function meCommand(p) {
+        if (!p.account_id) return say(p.tg_id, 'Ключа ещё нет. Набери /key.', menu);
+        if (tooFast(p.tg_id, 'me')) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        const usage = await api('GET', `/users/${p.account_id}/usage`);
+        const tier = tierOf(p);
+        const spec = TIERS[tier];
+        const slots = slotsOf(p.tg_id);
+        const lines = [`Тир ${label(tier)}`];
+        lines.push(spec.unlimited ? `Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}` : `Баланс: <b>${fmt(usage.balance)}</b> токенов`);
+        if (spec.unlimited && usage.balance > 0) lines.push(`Остаток на обычных тирах: ${fmt(usage.balance)}`);
+        lines.push(`Сегодня (UTC): потрачено ${fmt(usage.tokens)} токенов, запросов ${usage.requests}`);
+        if (config.extraModels.length) lines.push(spec.extra ? `Доп. модели: сегодня ${fmt(usage.extraTokens ?? 0)} из ${fmt(spec.extra)} токенов` : 'Доп. модели: без лимита');
+        lines.push(spec.concurrent === null ? 'Запросов одновременно: без ограничений' : `Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`);
+        const base = TIERS[p.base_tier];
+        if (base?.checkin) lines.push(p.last_checkin === day(now()) ? 'Чекин сегодня уже получен.' : `Чекин доступен: /checkin (+${fmt(base.checkin)})`);
+        if (base?.weekly) lines.push(`Следующее недельное пополнение: ${day(p.weekly_next)}`);
+        if (p.paid_until > now() && spec.unlimited) lines.push(`Безлимит до ${day(p.paid_until)}`);
+        return say(p.tg_id, lines.join('\n'), menu);
+    }
+
+    async function checkinCommand(p) {
+        const spec = TIERS[p.base_tier];
+        if (!spec?.checkin) {
+            const text = spec?.weekly ? `На твоём тире токены пополняются сами раз в неделю (следующий раз ${day(p.weekly_next)}).` : 'Чекин открывается с тира 2: /upgrade.';
+            return say(p.tg_id, text, menu);
+        }
+        if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        if (!store.run('UPDATE people SET last_checkin = ? WHERE tg_id = ? AND (last_checkin IS NULL OR last_checkin <> ?)', day(now()), p.tg_id, day(now())).changes) {
+            return say(p.tg_id, 'Сегодня чекин уже был. Новый откроется в 00:00 UTC.', menu);
+        }
+        queueTokens(p.tg_id, { add: spec.checkin });
+        await flush(p.tg_id);
+        return say(p.tg_id, `Чекин: +${fmt(spec.checkin)} токенов. Баланс смотри в /me.`, menu);
+    }
+
+    async function subscriptions(userId) {
+        const missing = [];
+        for (const channel of config.channels) {
+            try {
+                const member = await tg('getChatMember', { chat_id: channel, user_id: userId });
+                if (!['creator', 'administrator', 'member'].includes(member.status) && !(member.status === 'restricted' && member.is_member)) missing.push(channel);
+            }
+            catch (error) {
+                log.warn?.(`cannot check ${channel}: ${error.message} (is the bot an admin there?)`);
+                missing.push(`${channel} (не удалось проверить)`);
+            }
+        }
+        return missing;
+    }
+
+    // The required channels hold always: the bot and the key work only for people who stay subscribed. A check that cannot be made
+    // (the bot is not an admin there, Telegram is down) locks nobody out.
+    const subCache = new Map(); // tg_id -> { at, missing }
+    const chatInfo = new Map(); // channel -> { title, url }
+    async function missingChannels(id, fresh = false) {
+        const hit = subCache.get(id);
+        if (!fresh && hit && now() - hit.at < 300_000) return hit.missing;
+        const missing = (await subscriptions(id)).filter((name) => !name.includes('не удалось проверить'));
+        subCache.set(id, { at: now(), missing });
+        return missing;
+    }
+    async function channelLine(channel) {
+        if (!chatInfo.has(channel)) {
+            const chat = await tg('getChat', { chat_id: channel }).catch(() => null);
+            chatInfo.set(channel, { title: chat?.title || channel, url: chat?.username ? `https://t.me/${chat.username}` : chat?.invite_link || (channel.startsWith('@') ? `https://t.me/${channel.slice(1)}` : null) });
+        }
+        return chatInfo.get(channel);
+    }
+    async function subscribePrompt(id, missing, intro = 'Чтобы пользоваться ботом и ключом, подпишись:') {
+        const infos = await Promise.all(missing.map(channelLine));
+        return say(id, `${intro}\n${infos.map((info) => `• ${esc(info.title)}`).join('\n')}\n\nПосле подписки нажми кнопку.`, [...infos.filter((info) => info.url).map((info) => [{ text: `📢 ${info.title}`, url: info.url }]), [button('✅ Я подписался', 'sub:ok')]]);
+    }
+    async function mustSubscribe(p) {
+        if (!config.channels.length || admin.isAdmin(p.tg_id)) return false;
+        const missing = await missingChannels(p.tg_id);
+        if (!missing.length) return false;
+        await subscribePrompt(p.tg_id, missing);
+        return true;
+    }
+
+    async function tier2(p) {
+        if (p.base_tier >= 2) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
+        if (p.base_tier === 0) return say(p.tg_id, 'Сначала возьми пробный ключ: /key.', menu);
+        if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        const waitDays = Math.ceil((p.first_seen + config.tier2Days * DAY - now()) / DAY);
+        const missing = await subscriptions(p.tg_id);
+        if (waitDays > 0 || missing.length) {
+            const lines = ['Тир 2 пока недоступен:'];
+            if (waitDays > 0) lines.push(`• в боте нужно побыть ${config.tier2Days} дн., осталось ${waitDays}`);
+            if (missing.length) lines.push(`• подпишись: ${missing.map(esc).join(', ')}`);
+            return say(p.tg_id, lines.join('\n'), [[button('Проверить снова', 'up:2')]]);
+        }
+        promote(p.tg_id, 2);
+        await settle(p.tg_id);
+        return say(p.tg_id, `Тир ${label(2)}: +${fmt(TIERS[2].grant)} токенов. Теперь каждый день /checkin даёт ещё ${fmt(TIERS[2].checkin)}.`, menu);
+    }
+
+    async function tiersCommand(p) {
+        const rows = [];
+        if (p.base_tier < 2) rows.push([button('Тир 2: проверить условия', 'up:2')]);
+        if (p.base_tier < 3) rows.push([button('Тир 3: подать заявку', 'apply:3')]);
+        if (p.base_tier < 4) rows.push([button('Тир 4: строгая заявка с селфи', 'apply:4')]);
+        if (p.base_tier < 6) rows.push([button('Тир 5: купить безлимит', 'menu:buy')]);
+        return say(p.tg_id, `${tierLines()}\n\nТвой тир: <b>${label(tierOf(p))}</b>`, rows);
+    }
+
+    // ---- applications (tier 3 and 4) -------------------------------------------------------------------------------
+    async function startForm(p, tier) {
+        if (!ownerId()) return say(p.tg_id, 'Приём заявок пока не настроен, попробуй позже.');
+        if (p.base_tier >= tier) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
+        const open = store.one("SELECT id FROM applications WHERE tg_id = ? AND status = 'pending'", p.tg_id);
+        if (open) return say(p.tg_id, `Твоя заявка №${open.id} ещё на рассмотрении.`);
+        const refused = store.one("SELECT decided FROM applications WHERE tg_id = ? AND tier = ? AND status = 'rejected' ORDER BY id DESC LIMIT 1", p.tg_id, tier);
+        if (refused && now() - refused.decided < DAY) return say(p.tg_id, 'Заявку отклонили недавно. Подай новую через сутки.');
+        store.run('INSERT INTO sessions (tg_id, tier, step, data) VALUES (?, ?, 0, ?) ON CONFLICT (tg_id) DO UPDATE SET tier = excluded.tier, step = 0, data = excluded.data', p.tg_id, tier, '[]');
+        return say(p.tg_id, `Заявка на тир ${label(tier)}. Отменить: /cancel\n\n${FORMS[tier].questions[0]}`);
+    }
+
+    async function formInput(p, message, session) {
+        const form = FORMS[session.tier];
+        const answers = JSON.parse(session.data);
+        if (session.step < form.questions.length) {
+            const text = (message.text ?? '').trim();
+            if (!text || text.length > 1000) return say(p.tg_id, 'Нужен текст до 1000 символов.');
+            answers.push(text);
+            const step = session.step + 1;
+            store.run('UPDATE sessions SET step = ?, data = ? WHERE tg_id = ?', step, JSON.stringify(answers), p.tg_id);
+            if (step < form.questions.length) return say(p.tg_id, form.questions[step]);
+            if (form.photo) return say(p.tg_id, `Теперь селфи: лицо и листок с твоим @username и сегодняшней датой (${day(now())}). Фото увидит только владелец, бот его не хранит.`);
+            return submit(p, session, answers, null);
+        }
+        const photo = message.photo?.at(-1)?.file_id;
+        if (!photo) return say(p.tg_id, 'Пришли фото (селфи), или /cancel.');
+        return submit(p, session, answers, photo);
+    }
+
+    async function submit(p, session, answers, photo) {
+        const id = Number(store.run('INSERT INTO applications (tg_id, tier, answers, created) VALUES (?, ?, ?, ?)', p.tg_id, session.tier, JSON.stringify(answers), now()).lastInsertRowid);
+        store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
+        const owner = ownerId();
+        const who = `${esc(p.name ?? '')} ${p.username ? `(@${esc(p.username)}, ` : '('}id ${p.tg_id})`;
+        const questions = FORMS[session.tier].questions;
+        const body = [`Заявка №${id} на тир <b>${label(session.tier)}</b>`, `От: ${who}`, `Сейчас: тир ${label(tierOf(p))}, в боте с ${day(p.first_seen)}`, '', ...answers.map((answer, i) => `<b>${esc(questions[i])}</b>\n${esc(answer)}`)].join('\n');
+        if (photo) await tg('sendPhoto', { chat_id: owner, photo, caption: `Селфи к заявке №${id}` });
+        await say(owner, body, [[button('✅ Одобрить', `app:ok:${id}`), button('❌ Отклонить', `app:no:${id}`)]]);
+        return say(p.tg_id, `Заявка №${id} отправлена владельцу. Ответ придёт сюда.`, menu);
+    }
+
+    async function decide(query, verdict, id) {
+        if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Заявки решает владелец.' });
+        const app = store.one('SELECT * FROM applications WHERE id = ?', id);
+        if (!app || !store.run("UPDATE applications SET status = ?, decided = ? WHERE id = ? AND status = 'pending'", verdict === 'ok' ? 'approved' : 'rejected', now(), id).changes) {
+            return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Эта заявка уже решена.' });
+        }
+        await tg('answerCallbackQuery', { callback_query_id: query.id, text: verdict === 'ok' ? 'Одобрено' : 'Отклонено' });
+        if (verdict === 'no') return notify(app.tg_id, `Заявку №${id} на тир ${label(app.tier)} отклонили. Новую можно подать через сутки.`);
+        const p = person(app.tg_id);
+        await ensureAccount(p);
+        promote(app.tg_id, app.tier);
+        await settle(app.tg_id).catch((error) => log.error?.(`settle ${app.tg_id}: ${error.message}`)); // the tick retries what failed
+        return notify(app.tg_id, `Заявка №${id} одобрена: у тебя тир <b>${label(app.tier)}</b>. Подробности в /me.`, menu);
+    }
+
+    // ---- extra models and the API status ----------------------------------------------------------------------------
+    const modelsFor = (tier) => config.extraModels.filter((modelId) => tier >= config.frontierFrom || !config.frontierModels.includes(modelId));
+
+    /** Puts the extra models, each with its tier's daily quota, in every tier group (what the group held before stays). */
+    async function pushModels() {
+        const groups = (await api('GET', '/groups')).groups;
+        const shape = (items) => JSON.stringify(items.map((item) => [item.provider, item.modelId, item.dailyTokens ?? null]).sort());
+        for (const [tier, id] of Object.entries(groupIds)) {
+            const group = groups.find((item) => item.id === id);
+            if (!group) continue;
+            const keep = group.items.filter((item) => !item.dailyTokens && !config.extraModels.includes(item.modelId) && !config.claudeModels.includes(item.modelId));
+            const quota = TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {};
+            const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...quota })), ...config.claudeModels.map((modelId) => ({ provider: 'claude', modelId, ...quota }))];
+            if (shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor
+        }
+    }
+    // The status is measured through the real gateway with a key of the bot's own admin account, one tiny request per model.
+    async function probeKey() {
+        const saved = store.kv.get('probekey');
+        if (saved) return saved;
+        const me = (await api('GET', '/users')).users.find((user) => user.username === config.adminUser);
+        if (!me) throw new Error('the bot\'s admin account is not in the user list');
+        const made = (await api('POST', `/users/${me.id}/api-keys`, { name: 'bot-status' })).key.key;
+        store.kv.set('probekey', made);
+        return made;
+    }
+    async function probe(modelId, key) {
+        const started = Date.now();
+        const ask = async (route, body) => {
+            const res = await fetchImpl(`${config.serverUrl}/v1/${route}`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(config.probeTimeoutMs) });
+            const text = await res.text().catch(() => '');
+            // an upstream that serves coding clients only answers a probe with this: it is up, the probe is just not a coding client
+            return res.status === 403 && text.includes('client_not_allowed') ? 200 : res.status;
+        };
+        let code = 0;
+        try {
+            code = await ask('chat/completions', { model: modelId, messages: [{ role: 'user', content: 'Reply with one word: ok' }], max_tokens: 16 });
+            if (code < 200 || code >= 300) code = (await ask('responses', { model: modelId, input: 'Reply with one word: ok', max_output_tokens: 16 })) || code; // some upstreams have chat switched off
+        }
+        catch { code = 0; }
+        return { model: publicName(modelId), ok: code >= 200 && code < 300, code, ms: Date.now() - started };
+    }
+    let scanning = null;
+    function scan() {
+        scanning ??= (async () => {
+            try {
+                const key = await probeKey();
+                const names = [...new Set([config.modelId, ...config.extraModels].map(publicName))]; // "name#2" records stand behind the public "name"
+                const queue = [...names];
+                const results = new Map();
+                // a few at a time: dozens of probes at once trip the upstreams' own rate limits and show false reds
+                await Promise.all(Array.from({ length: 3 }, async () => { for (let modelId = queue.shift(); modelId; modelId = queue.shift()) results.set(modelId, await probe(modelId, key)); }));
+                const rows = names.map((name) => results.get(name));
+                if (rows.some((row) => row.code === 401)) store.kv.set('probekey', ''); // the key was removed: make a new one next time
+                store.kv.set('status', JSON.stringify({ at: now(), rows }));
+            }
+            catch (error) { log.error?.(`status scan: ${error.message}`); }
+            finally { scanning = null; }
+        })();
+        return scanning;
+    }
+    const lastStatus = () => { try { return JSON.parse(store.kv.get('status')); } catch { return null; } };
+    // Models of one family stand together (families in the order they first appear), the main model first, then smaller to bigger Claude, then by name.
+    const family = (model) => model.split(/[-\d]/)[0]; // "claude-opus-5-5" -> "claude", "qwen3.8-max" -> "qwen"
+    const sizeOf = (model) => ['haiku', 'sonnet', 'opus', 'fable'].findIndex((size) => model.includes(size));
+    const grouped = (rows) => {
+        const order = [...new Set(rows.map((row) => family(row.model)))];
+        const main = publicName(config.modelId);
+        return rows.toSorted((a, b) => order.indexOf(family(a.model)) - order.indexOf(family(b.model)) || (b.model === main) - (a.model === main) || sizeOf(a.model) - sizeOf(b.model) || a.model.localeCompare(b.model, 'en', { numeric: true }));
+    };
+    const statusScreen = (saved) => {
+        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? '🟢' : '🔴'} <code>${esc(row.model)}</code> · ${row.ok ? `${row.ms} мс` : 'не отвечает'}`]);
+        const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
+        return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 1} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`].join('\n');
+    };
+    /** Shows the last scan; the button asks for a new one, but not more often than every statusRefreshMs. */
+    async function statusCommand(p, refresh = false) {
+        const refreshButton = [[button('🔄 Обновить', 'st:go')]];
+        let saved = lastStatus();
+        const wait = saved ? saved.at + config.statusRefreshMs - now() : 0;
+        if (!saved || (refresh && wait <= 0)) {
+            await say(p.tg_id, 'Проверяю, это займёт до полуминуты…');
+            scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus()) : 'Проверить не удалось, попробуй позже.', refreshButton)).catch(() => {}); // not awaited: the bot keeps answering others
+            return;
+        }
+        return say(p.tg_id, `${statusScreen(saved)}${refresh ? `\nОбновлять можно раз в минуту, статус один на всех. Следующий раз через ${Math.ceil(wait / 1000)} сек.` : ''}`, refreshButton);
+    }
+
+    // ---- referrals -------------------------------------------------------------------------------------------------
+    const botName = async () => {
+        let name = store.kv.get('botname') || config.botUsername;
+        if (!name) { name = (await tg('getMe').catch(() => null))?.username; if (name) store.kv.set('botname', name); }
+        return name;
+    };
+    /** A new person who came through a link "?start=ref<id>" is tied to the inviter; the reward comes later (checkReferral). */
+    function registerReferral(p, payload) {
+        const refId = Number(/^ref(\d+)$/.exec(payload ?? '')?.[1]);
+        if (!config.refOn || !refId || refId === p.tg_id || !person(refId)) return false;
+        return store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = 'pending' WHERE tg_id = ? AND referrer IS NULL", refId, now(), p.tg_id).changes > 0;
+    }
+    const refTerms = () => `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.`;
+    async function refCommand(p) {
+        if (!config.refOn) return say(p.tg_id, 'Реферальная программа сейчас выключена.', menu);
+        const name = await botName();
+        const mine = store.all('SELECT ref_status FROM people WHERE referrer = ?', p.tg_id);
+        const count = (status) => mine.filter((row) => row.ref_status === status).length;
+        return say(p.tg_id, [
+            '🤝 <b>Пригласи друга</b>', name ? `Твоя ссылка: <code>https://t.me/${esc(name)}?start=ref${p.tg_id}</code>` : 'Ссылка пока недоступна, попробуй позже.', '', refTerms(),
+            `Больше ${config.refMax} засчитанных друзей награда тебе не начисляется (другу она всё равно придёт).`, '',
+            `Приглашено: ${mine.length} · засчитано: ${count('paid') + count('capped')} · ждут условий: ${count('pending')}`,
+        ].join('\n'), menu);
+    }
+    async function checkReferral(p) {
+        const hours = config.refHours * 3600_000;
+        store.run('UPDATE people SET ref_checked = ? WHERE tg_id = ?', now(), p.tg_id);
+        const inviter = person(p.referrer);
+        const settleStatus = (status) => store.run("UPDATE people SET ref_status = ? WHERE tg_id = ? AND ref_status = 'pending'", status, p.tg_id).changes > 0;
+        if (p.banned || !inviter || inviter.banned) return void settleStatus('void');
+        if (now() - p.ref_at > 14 * DAY) return void settleStatus('expired');
+        if (!p.account_id) return;
+        if ((((u) => u.totalRequests ?? u.requests ?? 0)(await api('GET', `/users/${p.account_id}/usage`))) < 1) return;
+        if ((await subscriptions(p.tg_id)).length) return;
+        if (!settleStatus('paid')) return;
+        const capped = store.one("SELECT COUNT(*) AS n FROM people WHERE referrer = ? AND ref_status = 'paid' AND tg_id <> ?", inviter.tg_id, p.tg_id).n >= config.refMax;
+        if (capped) store.run("UPDATE people SET ref_status = 'capped' WHERE tg_id = ?", p.tg_id);
+        queueTokens(p.tg_id, { add: config.refInvited });
+        if (!capped) queueTokens(inviter.tg_id, { add: config.refInviter });
+        await ensureAccount(inviter).catch(() => {});
+        for (const id of capped ? [p.tg_id] : [p.tg_id, inviter.tg_id]) await flush(id).catch((error) => log.error?.(`referral flush ${id}: ${error.message}`)); // the tick retries what failed
+        await notify(p.tg_id, `🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`);
+        if (!capped) await notify(inviter.tg_id, `🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`);
+    }
+
+    // ---- payments --------------------------------------------------------------------------------------------------------
+    const offers = () => Object.entries(config.prices).flatMap(([product, price]) => [
+        price.stars ? { product, provider: 'stars', amount: price.stars } : null,
+        price.usdt && crypto ? { product, provider: 'crypto', amount: price.usdt } : null,
+    ]).filter(Boolean);
+    const priceText = (offer) => (offer.provider === 'stars' ? `${offer.amount} ⭐` : `${offer.amount} USDT`);
+
+    async function buyCommand(p) {
+        const list = offers();
+        if (!list.length) return say(p.tg_id, 'Оплата пока не подключена. Загляни позже.', menu);
+        const text = Object.entries(PRODUCTS).filter(([product]) => list.some((offer) => offer.product === product))
+            .map(([product, item]) => `<b>${item.title}</b> на ${config.paidDays} дн.: ${item.note}`).join('\n');
+        return say(p.tg_id, `${text}\n\nОплата через ⭐ Telegram Stars или крипту (@CryptoBot, @send).`, list.map((offer) => [button(`${PRODUCTS[offer.product].title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]));
+    }
+
+    async function startPayment(p, product, provider) {
+        const offer = offers().find((item) => item.product === product && item.provider === provider);
+        if (!offer) return say(p.tg_id, 'Этот способ оплаты сейчас недоступен.');
+        if (!(await ensureAccount(p))) return say(p.tg_id, 'Набор закрыт: ключи закончились. Попробуй позже.');
+        const id = Number(store.run('INSERT INTO payments (tg_id, product, provider, amount, created) VALUES (?, ?, ?, ?, ?)', p.tg_id, product, provider, String(offer.amount), now()).lastInsertRowid);
+        const title = `${PRODUCTS[product].title}, ${config.paidDays} дн.`;
+        if (provider === 'stars') {
+            return tg('sendInvoice', { chat_id: p.tg_id, title, description: PRODUCTS[product].note, payload: `pay:${id}`, currency: 'XTR', prices: [{ label: title, amount: offer.amount }] });
+        }
+        const invoice = await crypto.createInvoice({ amount: offer.amount, description: title, payload: `pay:${id}` });
+        store.run('UPDATE payments SET external = ? WHERE id = ?', invoice.id, id);
+        return say(p.tg_id, `Счёт на ${priceText(offer)} (действует час). После оплаты доступ включится сам.`, [[{ text: `Оплатить ${priceText(offer)}`, url: invoice.url }]]);
+    }
+
+    /** Applies a payment once: the status flips from pending to paid in one statement, so a repeat does nothing. */
+    async function applyPayment(id, external) {
+        if (!store.run("UPDATE payments SET status = 'paid', external = COALESCE(?, external) WHERE id = ? AND status = 'pending'", external ?? null, id).changes) return;
+        const payment = store.one('SELECT * FROM payments WHERE id = ?', id);
+        const p = person(payment.tg_id);
+        await ensureAccount(p);
+        if (payment.product === 'unlimited') store.run('UPDATE people SET paid_until = ? WHERE tg_id = ?', Math.max(p.paid_until ?? 0, now()) + config.paidDays * DAY, p.tg_id);
+        else store.run('INSERT INTO slots (tg_id, until) VALUES (?, ?)', p.tg_id, now() + config.paidDays * DAY);
+        await settle(p.tg_id).catch((error) => log.error?.(`settle ${p.tg_id}: ${error.message}`));
+        return notify(p.tg_id, payment.product === 'unlimited' ? `Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.` : `Оплата получена: +1 запрос одновременно до ${day(now() + config.paidDays * DAY)}.`, menu);
+    }
+
+    async function preCheckout(query) {
+        const id = Number(/^pay:(\d+)$/.exec(query.invoice_payload ?? '')?.[1]);
+        const payment = id && store.one('SELECT * FROM payments WHERE id = ?', id);
+        const ok = payment && payment.status === 'pending' && payment.provider === 'stars' && payment.tg_id === query.from.id && String(query.total_amount) === payment.amount && query.currency === 'XTR';
+        return tg('answerPreCheckoutQuery', { pre_checkout_query_id: query.id, ok: Boolean(ok), ...(ok ? {} : { error_message: 'Этот счёт больше недействителен, создай новый в /buy.' }) });
+    }
+
+    async function starsPaid(message) {
+        const paid = message.successful_payment;
+        const id = Number(/^pay:(\d+)$/.exec(paid.invoice_payload ?? '')?.[1]);
+        const payment = id && store.one('SELECT * FROM payments WHERE id = ?', id);
+        if (!payment || payment.provider !== 'stars' || payment.tg_id !== message.from.id || String(paid.total_amount) !== payment.amount) {
+            return log.error?.(`unexpected stars payment ${JSON.stringify(paid)}: check it by hand`);
+        }
+        return applyPayment(id, paid.telegram_payment_charge_id);
+    }
+
+    // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
+    const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
+    admin.applySaved();
+
+    // ---- dispatch ------------------------------------------------------------------------------------------------------
+    const commands = {
+        '/start': (p) => start(p), '/help': (p) => start(p),
+        '/key': (p) => keyCommand(p, false), '/newkey': (p) => keyCommand(p, true),
+        '/me': (p) => meCommand(p), '/usage': (p) => meCommand(p),
+        '/checkin': (p) => checkinCommand(p),
+        '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
+        '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
+        '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
+        '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
+    };
+
+    async function onCallback(query) {
+        const [kind, a, b] = (query.data ?? '').split(':');
+        if (kind === 'app') return decide(query, a, Number(b));
+        if (kind === 'adm') {
+            if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
+            await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+            return admin.callback(query);
+        }
+        await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+        const p = touch(query.from);
+        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
+        if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, '✅ Подписка есть, можно пользоваться.', menu); }
+        if (await mustSubscribe(p)) return;
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p) }[a]?.();
+        if (kind === 'st') return statusCommand(p, true);
+        if (kind === 'up' && a === '2') return tier2(p);
+        if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
+        if (kind === 'buy') return startPayment(p, a, b);
+    }
+
+    async function onMessage(message) {
+        const known = Boolean(person(message.from.id));
+        const p = touch(message.from);
+        const text = (message.text ?? '').trim();
+        const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
+        const invited = !known && command === '/start' && registerReferral(p, text.split(/\s+/)[1]);
+        const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
+        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
+        if (command !== '/owner' && command !== '/cancel' && await mustSubscribe(p)) return;
+        if (command === '/cancel') {
+            admin.clearAwait(p.tg_id);
+            store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
+            return say(p.tg_id, 'Отменено.', menu);
+        }
+        if (command === '/owner') {
+            const code = text.split(/\s+/)[1];
+            if (ownerId() || !config.claimCode || code !== config.claimCode) return;
+            store.kv.set('owner', p.tg_id);
+            tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+            return say(p.tg_id, 'Ты владелец бота: заявки на тиры 3 и 4 будут приходить сюда.');
+        }
+        if (command && commands[command]) {
+            if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
+            admin.clearAwait(p.tg_id);
+            await commands[command](p);
+            if (invited) await say(p.tg_id, `🤝 Тебя пригласил друг. ${refTerms()}`);
+            return;
+        }
+        if (!command && admin.waiting(p.tg_id)) return admin.input(p.tg_id, message);
+        if (session && !command) return formInput(p, message, session);
+    }
+
+    const seenChats = new Set();
+    async function handleNow(update) {
+        try {
+            if (update.pre_checkout_query) return await preCheckout(update.pre_checkout_query);
+            if (update.callback_query) return await onCallback(update.callback_query);
+            const message = update.message;
+            const chat = message?.chat ?? update.my_chat_member?.chat ?? update.channel_post?.chat;
+            if (chat && chat.type !== 'private' && !seenChats.has(chat.id)) { seenChats.add(chat.id); log.info?.(`chat ${chat.id} (${chat.type}) ${chat.title ?? ''}`); } // how an admin finds the id of a private channel
+            if (!message?.from || message.chat?.type !== 'private') return;
+            if (message.successful_payment) return await starsPaid(message);
+            return await onMessage(message);
+        }
+        catch (error) {
+            log.error?.(`update ${update.update_id}: ${error.message}`);
+            const chat = update.message?.chat?.id ?? update.callback_query?.from?.id;
+            if (chat) await say(chat, 'Что-то пошло не так, попробуй через минуту.').catch(() => {});
+        }
+    }
+
+    // ---- the clock: retries, weekly refills, expiry, crypto invoices ------------------------------------------------
+    async function tickNow() {
+        const each = async (rows, job) => {
+            for (const row of rows) {
+                try { await job(row); }
+                catch (error) { log.error?.(`tick ${row.tg_id ?? row.id}: ${error.message}`); }
+            }
+        };
+        await each(store.all('SELECT tg_id FROM people WHERE account_id IS NOT NULL AND (pending_add > 0 OR pending_set IS NOT NULL)'), (row) => flush(row.tg_id));
+        // Whoever left the required channels loses the key until they are back; 20 people a tick, the longest unchecked first.
+        if (config.channels.length) await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL ORDER BY COALESCE(sub_checked, 0) LIMIT 20'), async (p) => {
+            store.run('UPDATE people SET sub_checked = ? WHERE tg_id = ?', now(), p.tg_id);
+            if (admin.isAdmin(p.tg_id)) return;
+            const missing = await missingChannels(p.tg_id, true);
+            if (missing.length && !p.unsub) {
+                store.run('UPDATE people SET unsub = 1 WHERE tg_id = ?', p.tg_id);
+                await api('PATCH', `/users/${p.account_id}`, { active: false });
+                await subscribePrompt(p.tg_id, missing, 'Ключ отключён: ты не подписан на обязательные каналы. Подпишись, и он заработает снова:').catch((error) => log.warn?.(`cannot message ${p.tg_id}: ${error.message}`));
+            }
+            else if (!missing.length && p.unsub) {
+                store.run('UPDATE people SET unsub = 0 WHERE tg_id = ?', p.tg_id);
+                await api('PATCH', `/users/${p.account_id}`, { active: !p.banned });
+                await notify(p.tg_id, 'Подписка на месте, ключ снова работает.');
+            }
+        });
+        await each(store.all('SELECT tg_id FROM people WHERE base_tier = 4 AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
+            store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
+            queueTokens(row.tg_id, { set: TIERS[4].weekly });
+            await flush(row.tg_id);
+            await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
+        });
+        if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
+        await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
+        await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
+            const slots = slotsOf(p.tg_id);
+            if (p.synced_group === groupIds[tierOf(p)] && p.synced_slots === slots) return;
+            const lostPaid = p.synced_group === groupIds[5] && tierOf(p) < 5;
+            const lostSlots = p.synced_slots > slots;
+            await sync(p.tg_id);
+            if (lostPaid) await notify(p.tg_id, `Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`);
+            else if (lostSlots) await notify(p.tg_id, 'Докупленный запрос одновременно закончился. Продлить: /buy');
+        });
+        if (crypto) {
+            const pending = store.all("SELECT * FROM payments WHERE provider = 'crypto' AND status = 'pending' AND external IS NOT NULL");
+            const states = await crypto.statuses(pending.filter((payment) => now() - payment.created < 3 * 3600_000).map((payment) => payment.external)).catch((error) => { log.error?.(error.message); return new Map(); });
+            await each(pending, async (payment) => {
+                const state = states.get(payment.external);
+                if (state === 'paid') await applyPayment(payment.id, null);
+                else if (state === 'expired' || now() - payment.created > 3 * 3600_000) store.run("UPDATE payments SET status = 'expired' WHERE id = ? AND status = 'pending'", payment.id);
+            });
+        }
+    }
+
+    return { prepare, store, admin, handle: (update) => exclusive(() => handleNow(update)), tick: () => exclusive(tickNow), groupIds };
+}
+
+// ---- Telegram long polling -----------------------------------------------------------------------------------------------
+const telegram = (botToken) => async (method, params = {}, timeoutMs = 20_000) => {
+    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(timeoutMs) });
+    const data = await res.json().catch(() => ({}));
+    if (!data.ok) throw new Error(`telegram ${method}: ${data.description || res.status}`);
+    return data.result;
+};
+
+async function main() {
+    const config = configFromEnv();
+    const call = telegram(config.telegramToken);
+    const bot = createBot(config, { tg: call, restart: () => setTimeout(() => process.exit(0), 500) });
+    await bot.prepare();
+    let offset = Number(bot.store.kv.get('offset') ?? 0);
+    setInterval(() => bot.tick().catch((error) => console.error(`tick: ${error.message}`)), 30_000);
+    console.info('keys bot is running');
+    for (;;) {
+        let updates;
+        try {
+            updates = await call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member', 'channel_post'] }, 65_000);
+        }
+        catch (error) {
+            console.error(error.message);
+            await new Promise((resolve) => setTimeout(resolve, 5000));
+            continue;
+        }
+        for (const update of updates) {
+            await bot.handle(update);
+            offset = update.update_id + 1;
+            bot.store.kv.set('offset', offset);
+        }
+    }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+    main().catch((error) => {
+        console.error(error.message);
+        process.exit(1);
+    });
+}

@@ -22,20 +22,51 @@ Stage 2 (page customization) is planned, see the end.
 | `/api/...` | panel and app API (JSON) | login token (JWT) |
 | `/api/admin/...` | users, groups, API keys, mode (admin only) | admin JWT |
 | `/v1/messages`, `/v1/models` | Anthropic-compatible models | `ck_` key |
-| `/v1/chat/completions` | OpenAI-compatible models | `ck_` key |
+| `/v1/chat/completions`, `/v1/responses` | OpenAI-compatible models | `ck_` key |
 | `/admin` | admin panel page | admin login |
 | `/chat` | chat page | login |
 
+On `/v1` a custom model whose id ends in `#N` (for example `gpt-6.1-sol#2`, a second account for `gpt-6.1-sol`) is listed
+and accepted without the suffix. A request for the plain name goes to the first model of that name the key may use; the
+exact id always works too, and an exact match the key may use wins. Group items name the full id (`gpt-6.1-sol#2`).
+
 `/api/admin` is the API of the panel: everything the panel does can be done with it, including creating `ck_` keys
 for `/v1` (`POST /api/admin/users/:id/api-keys`).
+
+## Limits of a group
+
+A group can carry limits (empty = unlimited), set in the panel or with `limits` on `POST`/`PATCH /api/admin/groups`; a limit that
+is not mentioned in a `PATCH` keeps its value:
+
+| Limit | Counts | Resets |
+| --- | --- | --- |
+| `dailyTokens` | tokens (input + output) per user | 00:00 UTC |
+| `poolTokens` | tokens of the whole group | 00:00 UTC |
+| `perMinute` | requests per user (in memory) | sliding minute |
+| `concurrent` | requests per user running at the same moment (a stream counts until it ends), plus the user's `extraConcurrent` | when they finish |
+| `useBalance` | every answer is paid from the user's token balance; an empty balance stops the key | never (the balance is filled by hand or by the bot) |
+
+Over a limit `/v1` answers 429: `rate_limit_error` with `retry-after`, or `insufficient_quota` for an empty balance. Tokens are
+counted when an answer ends, from the `usage` of the upstream reply (JSON or stream; estimated as bytes/4 when the upstream
+sends none), so one request can overshoot a cap and parallel requests overshoot more (shortcut: no reservation). Admins are
+never limited or counted. `GET /api/admin/users/:id/usage` returns today's tokens and requests, the group limits, the balance,
+`extraConcurrent` and the pool total. `POST /api/admin/users/:id/balance` takes `{add: n}` (negative takes away) or `{set: n}`;
+`PATCH /api/admin/users/:id` takes `extraConcurrent` (0 to 100).
+
+## Keys bot
+
+[`bot/keys-bot.mjs`](../bot/README.md) is a Telegram bot with five tiers (a trial, two free tiers earned by time and check-ins,
+one by an application with a selfie, and a paid one). It talks only to `/api/admin`, `/v1` and Telegram.
 
 ## Rules
 
 - Mode off: `/api/admin/*` answers 404 except `GET /api/admin/status` and the switch `PUT /api/admin/mode`
   (allowed for any admin; the only user counts as admin). Nothing else changes. Users with the `user` role cannot sign in,
   use `/api`, `/v1` keys or WebSockets while the mode is off.
-- Mode on: `users.role` is `admin` or `user`. A user without a group has no models (least privilege).
+- Mode on: `users.role` is `admin`, `user` or `api`. A user without a group has no models (least privilege).
   The last active admin cannot be removed, demoted or deactivated.
+- The `api` role is for key holders only: no workspace, no instance process, `/api` answers 403 `API_ONLY` and WebSockets
+  are refused. Such an account costs no RAM, so it is the role for handing keys to many people.
 - A `ck_` key belongs to a user. `/v1` checks the model against the group of the key's owner.
 - Passwords are hashed with the same bcrypt code as the login. A reset forces nothing else; old tokens stay valid
   until they expire (shortcut: no token revocation list yet).
