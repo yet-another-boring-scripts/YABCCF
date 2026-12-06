@@ -17,8 +17,7 @@ export const byokTier = (store, id) => {
 
 export function createByok({ config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner, ownerId, TIERS, WEEK, menu }) {
     const publicName = (modelId) => modelId.replace(/#\d+$/, '');
-    // Only names that already have a "#N" record can take a new record into their pool (a plain name is served by its own record alone).
-    const names = () => [...new Set([config.modelId, ...config.extraModels, ...config.claudeModels].filter((id) => /#\d+$/.test(id)).map(publicName))];
+    const names = () => [...new Set([config.modelId, ...config.extraModels, ...config.claudeModels].map(publicName))];
     const providerOf = (name) => (config.claudeModels.some((id) => publicName(id) === name) && ![config.modelId, ...config.extraModels].some((id) => publicName(id) === name) ? 'claude' : config.provider);
     const stateText = (row) => (!row.alive ? '⚠️ не отвечает, тир отключён' : row.verified ? '✅ проверен: тир 5' : '⏳ на проверке: временный тир 4');
     const form = (id, step, data) => store.run('INSERT INTO sessions (tg_id, tier, step, data) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET tier = excluded.tier, step = excluded.step, data = excluded.data', id, FORM_TIER, step, JSON.stringify(data));
@@ -30,6 +29,7 @@ export function createByok({ config, store, api, tg, say, notify, now, esc, butt
         const rows = active(p.tg_id);
         const lines = ['🔌 <b>Bring Your Key</b>: подключи свой ключ к нашей модели, чтобы сервис работал стабильнее.', '',
             'Пока владелец не проверил, что модель оригинальная, у тебя временный тир 4. После проверки тир 5, пока ключ работает: перестал работать, и тир 5 отключается; заработал снова, и он возвращается.', '',
+            'Твой ключ обслуживает только запросы к имени с суффиксом <code>:ABK</code> (Allow Bring Key), например <code>claude-haiku-5-5:ABK</code>: хозяин эндпоинта видит промпты, поэтому обычные имена на него не идут.', '',
             ...(rows.length ? rows.map((row) => `№${row.id} · <code>${esc(row.model)}</code> · ${esc(row.host)} · ${stateText(row)}`) : ['Ключей пока нет.'])];
         const keyboard = [...rows.map((row) => [button(`🗑 Убрать №${row.id}`, `byok:rm:${row.id}`)]), ...(rows.length < MAX_ENTRIES ? [[button('➕ Добавить ключ', 'byok:add')]] : [])];
         return say(p.tg_id, lines.join('\n'), keyboard.length ? keyboard : undefined);
@@ -85,7 +85,7 @@ export function createByok({ config, store, api, tg, say, notify, now, esc, butt
         await settle(p.tg_id).catch(() => {}); // the tick retries what failed
         await say(p.tg_id, `Ключ работает ✅ Временный тир 4 включён. Владелец проверит, что модель оригинальная, и ты получишь тир 5 (пока ключ работает). Ключи: /byok`, menu);
         const who = `${esc(p.name ?? '')} ${p.username ? `(@${esc(p.username)}, ` : '('}id ${p.tg_id})`;
-        return say(ownerId(), [`🔌 Ключ №${id} от ${who}`, `Модель: <code>${esc(data.model)}</code> (${provider}), у эндпоинта <code>${esc(data.upstream)}</code>`, `Эндпоинт: ${esc(new URL(data.endpoint).hostname)}`, `Ответ на тестовый запрос: ${esc(result.text) || '(пусто)'}`, '', 'Модель пока приватная: до твоего решения её видят только админы (id byok-… в /v1).'].join('\n'),
+        return say(ownerId(), [`🔌 Ключ №${id} от ${who}`, `Модель: <code>${esc(data.model)}</code> (${provider}), у эндпоинта <code>${esc(data.upstream)}</code>`, `Эндпоинт: ${esc(new URL(data.endpoint).hostname)}`, `Ответ на тестовый запрос: ${esc(result.text) || '(пусто)'}`, '', 'Модель пока приватная: до твоего решения её видят только админы (id byok-… в /v1). После «Оригинал» она отвечает только на имя с :ABK.'].join('\n'),
             [[button('✅ Оригинал', `byok:ok:${id}`), button('❌ Подделка', `byok:no:${id}`)], [button('🧪 Спросить модель', `byok:ask:${id}`)]]);
     }
 
@@ -132,7 +132,7 @@ export function createByok({ config, store, api, tg, say, notify, now, esc, butt
             store.run('UPDATE byok SET verified = 1 WHERE id = ?', id);
             await answer('Проверен');
             await settle(row.tg_id).catch(() => {});
-            return notify(row.tg_id, `Ключ №${id} проверен ✅ У тебя тир 5, пока он работает. Спасибо за стабильность!`, menu);
+            return notify(row.tg_id, `Ключ №${id} проверен ✅ У тебя тир 5, пока он работает. Он отвечает на запросы к <code>${esc(row.model)}:ABK</code>. Спасибо за стабильность!`, menu);
         }
         await api('DELETE', `/byok/${row.record_id}`).catch((error) => { if (error.status !== 404) throw error; });
         store.run("UPDATE byok SET status = 'rejected' WHERE id = ?", id);

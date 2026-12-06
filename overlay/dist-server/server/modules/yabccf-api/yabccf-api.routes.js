@@ -42,7 +42,10 @@ const usable = (record) => Boolean(record?.config?.baseUrl && splitKeys(record.c
 const publicId = (modelId) => modelId.replace(/#\d+$/, '');
 // A group that holds "name#2" also holds its siblings "name#3"... (other providers of the same model).
 const sibling = (item, record) => /#\d+$/.test(item.modelId) && /#\d+$/.test(record.modelId) && publicId(item.modelId) === publicId(record.modelId);
-const covers = (allowance, provider, record) => modelAllowed(allowance, provider, record.modelId) || allowance.some((item) => item.provider === provider && sibling(item, record));
+// "name:ABK#N" is a record someone brought with their own key: it is open to whoever may use "name" (any of its records), and is asked for as "name:ABK".
+const broughtFor = (record) => /^(.+):ABK#\d+$/.exec(record.modelId)?.[1] ?? null;
+const covers = (allowance, provider, record) => modelAllowed(allowance, provider, record.modelId) || allowance.some((item) => item.provider === provider && sibling(item, record))
+    || (broughtFor(record) !== null && allowance.some((item) => item.provider === provider && (item.modelId === '*' || publicId(item.modelId) === broughtFor(record))));
 // A group item {provider: 'except-host', modelId: 'api.example.com'} keeps the group off every record that points at that host
 // (a partner's key must not loop back to the partner).
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };

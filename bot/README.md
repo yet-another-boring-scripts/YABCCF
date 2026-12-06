@@ -59,9 +59,9 @@ Payments: Stars need nothing else. Crypto invoices are polled every 30 s, so no 
 
 ## Bring Your Key (`/byok`)
 
-A person brings an https endpoint and a key for one of our models (only names that already have a `#N` record). The server tries the key
+A person brings an https endpoint and a key for one of our models. The server tries the key
 with one small request and keeps it as a **private** custom model (`byok-xxxxxxxx`, reachable by admin keys only). While it is private the
-person has a temporary tier 4; the owner gets buttons: *Оригинал* (the record joins the pool as `name#N` and the person gets tier 5),
+person has a temporary tier 4; the owner gets buttons: *Оригинал* (the record becomes `name:ABK#N`, Allow Bring Key: it serves only requests for `name:ABK`, never the plain name, because the endpoint's owner can read the prompts; the person gets tier 5),
 *Подделка* (the record is deleted), *Спросить модель* (asks it who it is). Every `BYOK_CHECK_MINUTES` (10) the key is tried again: 3 failures
 in a row, or a refused key, switch the person's tier off and take a verified record out of the pool; the next successful check brings both back.
 Endpoints must be https and resolve to public addresses; the key is never stored in the bot (only its hash, to refuse the same key twice).

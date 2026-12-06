@@ -208,7 +208,7 @@ test('byok: the probe tells a working key from a refused one and never returns t
     finally { fake.closeAllConnections(); fake.close(); }
 });
 
-test('byok: a private record is reached by admins only, goes live as "name#N" and can be made private again', async () => {
+test('byok: a private record is reached by admins only, goes live as "name:ABK#N" (asked for as "name:ABK", never as "name") and can be made private again', async () => {
     const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
     const config = { baseUrl: `${upstreamBase}/v1`, apiKey: 'BYOK-KEY', upstreamId: 'byok-real' };
     db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-pool#1', model: 'gpt-pool', config: { ...config, apiKey: 'POOL-1' } });
@@ -224,8 +224,10 @@ test('byok: a private record is reached by admins only, goes live as "name#N" an
         assert.deepEqual(await authsFor(key, record.modelId, 1), ['Bearer BYOK-KEY']); // the admin's check
         assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1'])); // private: nobody else gets it
         const live = byok.setLive(byok.findRecord(record.recordId), true);
-        assert.equal(live.modelId, 'gpt-pool#2');
-        assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1', 'Bearer BYOK-KEY'])); // in the pool of the group's sibling
+        assert.equal(live.modelId, 'gpt-pool:ABK#1');
+        assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1'])); // the plain name never reaches it
+        assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool:ABK', 3)), new Set(['Bearer BYOK-KEY'])); // the member's group holds gpt-pool, so :ABK is open
+        assert.ok((await (await call('/v1/models', { apiKey: memberKey })).json()).data.some((model) => model.id === 'gpt-pool:ABK'));
         assert.match(byok.setLive(byok.findRecord(record.recordId), false).modelId, /^byok-/);
         assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1']));
         byok.removeRecord(byok.findRecord(record.recordId));

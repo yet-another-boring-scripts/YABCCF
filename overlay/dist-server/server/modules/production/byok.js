@@ -1,6 +1,7 @@
 // "Bring your key": a person's own upstream (endpoint + key) becomes a custom model record that the keys bot manages through /api/admin/byok.
 // Until the owner has checked the model, the record is private: its id is "byok-xxxxxxxx" and only admins' keys reach it (see `reachable` in the
-// /v1 gateway). Once checked it is renamed to "<name>#N" and joins the pool of that public name.
+// /v1 gateway). Once checked it is renamed to "<name>:ABK#N": it serves only requests for "<name>:ABK" (Allow Bring Key), never the plain name,
+// because the person who owns the endpoint can read every prompt that reaches it.
 import { randomBytes } from 'node:crypto';
 import dns from 'node:dns/promises';
 import net from 'node:net';
@@ -64,14 +65,15 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
 /** The record with this id, whichever provider it is under. */
 export const findRecord = (recordId) => PROVIDERS.map((provider) => providerModelsDb.getCustomProviderModel(provider, recordId)).find(Boolean) ?? null;
 
+export const ABK = ':ABK';
 const poolNumber = (provider, name) => 1 + Math.max(0, ...providerModelsDb.listCustomProviderModels(provider)
     .map((record) => (record.modelId.startsWith(`${name}#`) ? Number(record.modelId.slice(name.length + 1)) : 0)).filter(Number.isInteger));
 
-/** live = joins the pool of its public name ("name#N"); not live = private again ("byok-xxxxxxxx"). */
+/** live = serves "name:ABK" (id "name:ABK#N"); not live = private again ("byok-xxxxxxxx"). */
 export function setLive(record, live) {
     const isPrivate = record.modelId.startsWith(PRIVATE_PREFIX);
     if (live === isPrivate) {
-        const id = live ? `${record.model}#${poolNumber(record.provider, record.model)}` : `${PRIVATE_PREFIX}${randomBytes(4).toString('hex')}`;
+        const id = live ? `${record.model}${ABK}#${poolNumber(record.provider, `${record.model}${ABK}`)}` : `${PRIVATE_PREFIX}${randomBytes(4).toString('hex')}`;
         return providerModelsDb.updateCustomProviderModel(record.provider, record.recordId, { id, model: record.model });
     }
     return record;
