@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import express from 'express';
 import { authenticateToken } from '../auth/auth.middleware.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
+import { PROVIDERS, checkEndpoint, createPrivate, findRecord, probe, removeRecord, setLive } from './byok.js';
 import {
     MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listGroups, listKeys, listUsers,
     extraUsageToday, poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, updateUser, usageToday, usersInGroup,
@@ -146,6 +147,37 @@ export function createAdminRouter({ instances }) {
         const members = usersInGroup(groupId);
         deleteGroup(groupId);
         resync(members);
+        res.json({ ok: true });
+    }));
+
+    // "Bring your key" (the keys bot): a person's own endpoint + key as a private custom model, checked, then put in the pool or removed.
+    const byokRecord = (req) => {
+        const record = Number.isInteger(id(req.params.recordId)) ? findRecord(id(req.params.recordId)) : null;
+        must(record && PROVIDERS.includes(record.provider), 404, 'No such record', 'NOT_FOUND');
+        return record;
+    };
+    router.post('/byok', wrap(async (req, res) => {
+        const { provider, name, baseUrl, apiKey, upstreamId, authType } = req.body ?? {};
+        must(PROVIDERS.includes(provider), 400, 'provider must be "codex" or "claude"', 'BAD_REQUEST');
+        must(typeof name === 'string' && /^[\w.-]{1,100}$/.test(name), 400, 'name: the public model name', 'BAD_REQUEST');
+        must(typeof apiKey === 'string' && /^\S{8,500}$/.test(apiKey), 400, 'apiKey: 8-500 characters without spaces', 'BAD_REQUEST');
+        must(typeof upstreamId === 'string' && /^\S{1,200}$/.test(upstreamId), 400, 'upstreamId: the model name at the endpoint', 'BAD_REQUEST');
+        const url = await checkEndpoint(baseUrl);
+        const config = { baseUrl: url.href, apiKey, upstreamId, ...(provider === 'claude' ? { authType: authType === 'auth_token' ? 'auth_token' : 'api_key' } : {}) };
+        const result = await probe({ provider, ...config });
+        if (!result.ok) return res.json(result);
+        res.status(201).json({ ...result, recordId: createPrivate(provider, name, config).recordId });
+    }));
+    router.post('/byok/:recordId/probe', wrap(async (req, res) => {
+        const record = byokRecord(req);
+        res.json(await probe({ provider: record.provider, ...record.config }, typeof req.body?.prompt === 'string' ? req.body.prompt.slice(0, 500) : undefined));
+    }));
+    router.patch('/byok/:recordId', wrap((req, res) => {
+        must(typeof req.body?.live === 'boolean', 400, 'live must be true or false', 'BAD_REQUEST');
+        res.json({ modelId: setLive(byokRecord(req), req.body.live).modelId });
+    }));
+    router.delete('/byok/:recordId', wrap((req, res) => {
+        removeRecord(byokRecord(req));
         res.json({ ok: true });
     }));
 

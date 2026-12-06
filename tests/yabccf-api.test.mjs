@@ -181,3 +181,55 @@ test('a group with an except-host item never reaches the records of that host', 
     }
     finally { production.setProductionMode(false); }
 });
+
+// ---- bring your key: bot-managed private records (production/byok.js) ------------------------------------------------
+const byok = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'byok.js')).href);
+
+test('byok: an endpoint must be https, carry no login and not point into a private network', async () => {
+    for (const bad of ['http://example.com/v1', 'https://127.0.0.1/v1', 'https://10.1.2.3/v1', 'https://[::1]/v1', 'https://[::ffff:127.0.0.1]/v1', 'https://localhost/v1', 'https://user:pw@1.1.1.1/v1', 'nonsense']) {
+        await assert.rejects(byok.checkEndpoint(bad), (error) => error.code === 'BAD_ENDPOINT', bad);
+    }
+    assert.equal((await byok.checkEndpoint('https://1.1.1.1/v1')).hostname, '1.1.1.1');
+});
+
+test('byok: the probe tells a working key from a refused one and never returns the upstream error text', async () => {
+    const fake = http.createServer((req, res) => {
+        res.writeHead(req.headers.authorization === 'Bearer GOOD-KEY' ? 200 : 401, { 'content-type': 'application/json' });
+        res.end(req.headers.authorization === 'Bearer GOOD-KEY' ? '{"choices":[{"message":{"content":"ok"}}]}' : '{"error":"bad key SECRET-ECHO"}');
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${fake.address().port}`;
+    try {
+        assert.deepEqual(await byok.probe({ provider: 'codex', baseUrl, apiKey: 'GOOD-KEY', upstreamId: 'm' }), { ok: true, status: 200, text: 'ok' });
+        const bad = await byok.probe({ provider: 'codex', baseUrl, apiKey: 'BAD-KEY', upstreamId: 'm' });
+        assert.deepEqual(bad, { ok: false, status: 401, text: '' });
+        assert.equal((await byok.probe({ provider: 'codex', baseUrl: 'http://127.0.0.1:1', apiKey: 'x', upstreamId: 'm' })).ok, false);
+    }
+    finally { fake.closeAllConnections(); fake.close(); }
+});
+
+test('byok: a private record is reached by admins only, goes live as "name#N" and can be made private again', async () => {
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    const config = { baseUrl: `${upstreamBase}/v1`, apiKey: 'BYOK-KEY', upstreamId: 'byok-real' };
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-pool#1', model: 'gpt-pool', config: { ...config, apiKey: 'POOL-1' } });
+    const record = byok.createPrivate('codex', 'gpt-pool', config);
+    assert.match(record.modelId, /^byok-[0-9a-f]{8}$/);
+    const group = production.saveGroup(null, { name: 'Pool users', items: [{ provider: 'codex', modelId: 'gpt-pool#1' }], limits: { useBalance: false } });
+    const member = production.createUser({ username: 'poolmember', passwordHash: 'x', role: 'api', groupId: group.id });
+    const memberKey = db.apiKeysDb.createApiKey(member.id, 'member').apiKey;
+    production.setProductionMode(true);
+    try {
+        const authsFor = async (apiKey, model, times) => { seen.length = 0; for (let i = 0; i < times; i += 1) await call('/v1/chat/completions', { apiKey, body: { model, messages: [] } }); return seen.map((request) => request.headers.authorization); };
+        assert.equal((await call('/v1/chat/completions', { apiKey: memberKey, body: { model: record.modelId, messages: [] } })).status, 404);
+        assert.deepEqual(await authsFor(key, record.modelId, 1), ['Bearer BYOK-KEY']); // the admin's check
+        assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1'])); // private: nobody else gets it
+        const live = byok.setLive(byok.findRecord(record.recordId), true);
+        assert.equal(live.modelId, 'gpt-pool#2');
+        assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1', 'Bearer BYOK-KEY'])); // in the pool of the group's sibling
+        assert.match(byok.setLive(byok.findRecord(record.recordId), false).modelId, /^byok-/);
+        assert.deepEqual(new Set(await authsFor(memberKey, 'gpt-pool', 4)), new Set(['Bearer POOL-1']));
+        byok.removeRecord(byok.findRecord(record.recordId));
+        assert.equal(byok.findRecord(record.recordId), null);
+    }
+    finally { production.setProductionMode(false); }
+});

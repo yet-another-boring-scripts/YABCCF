@@ -1,0 +1,166 @@
+// "Bring Your Key" (the Telegram side): a person brings an endpoint and a key for one of our models to make the service steadier.
+// The key lives on the server as a private custom model (/api/admin/byok); this file keeps only who brought what and its state:
+//   alive    the last checks of the key passed (a check every config.byokEveryMs; 3 failures in a row, or a refused key, switch it off)
+//   verified the owner checked that the model is the original; only then it joins the public pool
+// Tier: alive and verified = 5, alive and not yet verified = 4 (temporary), otherwise the person's own tier.
+import { createHash } from 'node:crypto';
+
+const MAX_ENTRIES = 3;
+const FAILS_TO_DIE = 3;
+const FORM_TIER = 0; // sessions.tier of an open "add a key" dialog (the application forms use 3 and 4)
+const ASK = 'Which company trained you, and what is your exact model name and version? Answer in one sentence.';
+
+export const byokTier = (store, id) => {
+    const rows = store.all("SELECT verified FROM byok WHERE tg_id = ? AND status = 'active' AND alive = 1", id);
+    return rows.some((row) => row.verified) ? 5 : rows.length ? 4 : 0;
+};
+
+export function createByok({ config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner, ownerId, TIERS, WEEK, menu }) {
+    const publicName = (modelId) => modelId.replace(/#\d+$/, '');
+    // Only names that already have a "#N" record can take a new record into their pool (a plain name is served by its own record alone).
+    const names = () => [...new Set([config.modelId, ...config.extraModels, ...config.claudeModels].filter((id) => /#\d+$/.test(id)).map(publicName))];
+    const providerOf = (name) => (config.claudeModels.some((id) => publicName(id) === name) && ![config.modelId, ...config.extraModels].some((id) => publicName(id) === name) ? 'claude' : config.provider);
+    const stateText = (row) => (!row.alive ? '⚠️ не отвечает, тир отключён' : row.verified ? '✅ проверен: тир 5' : '⏳ на проверке: временный тир 4');
+    const form = (id, step, data) => store.run('INSERT INTO sessions (tg_id, tier, step, data) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET tier = excluded.tier, step = excluded.step, data = excluded.data', id, FORM_TIER, step, JSON.stringify(data));
+    const active = (id) => store.all("SELECT * FROM byok WHERE tg_id = ? AND status = 'active' ORDER BY id", id);
+    const failure = ({ status, error }) => (status === 401 || status === 403 ? 'Эндпоинт не принял ключ.' : status === 404 ? 'Эндпоинт не нашёл такую модель или адрес.' : status === 429 ? 'Эндпоинт ответил «слишком много запросов», попробуй позже.'
+        : error === 'timeout' ? 'Эндпоинт не ответил за 25 секунд.' : error ? 'Эндпоинт недоступен.' : `Эндпоинт ответил ошибкой ${status}.`);
+
+    async function command(p) {
+        const rows = active(p.tg_id);
+        const lines = ['🔌 <b>Bring Your Key</b>: подключи свой ключ к нашей модели, чтобы сервис работал стабильнее.', '',
+            'Пока владелец не проверил, что модель оригинальная, у тебя временный тир 4. После проверки тир 5, пока ключ работает: перестал работать, и тир 5 отключается; заработал снова, и он возвращается.', '',
+            ...(rows.length ? rows.map((row) => `№${row.id} · <code>${esc(row.model)}</code> · ${esc(row.host)} · ${stateText(row)}`) : ['Ключей пока нет.'])];
+        const keyboard = [...rows.map((row) => [button(`🗑 Убрать №${row.id}`, `byok:rm:${row.id}`)]), ...(rows.length < MAX_ENTRIES ? [[button('➕ Добавить ключ', 'byok:add')]] : [])];
+        return say(p.tg_id, lines.join('\n'), keyboard.length ? keyboard : undefined);
+    }
+
+    async function begin(p) {
+        if (!ownerId()) return say(p.tg_id, 'Приём ключей пока не настроен, попробуй позже.');
+        if (active(p.tg_id).length >= MAX_ENTRIES) return say(p.tg_id, `Можно подключить до ${MAX_ENTRIES} ключей.`);
+        form(p.tg_id, 0, {});
+        return say(p.tg_id, 'Шаг 1 из 4. Адрес эндпоинта, https, например <code>https://api.example.com/v1</code>. Отменить: /cancel');
+    }
+
+    const askModel = (p) => say(p.tg_id, 'Шаг 2 из 4. Какую нашу модель заменяет твой ключ?', names().reduce((rows, name, i) => { if (i % 2 === 0) rows.push([]); rows.at(-1).push(button(name, `byok:m:${i}`)); return rows; }, []));
+    const askKey = (p) => say(p.tg_id, 'Шаг 4 из 4. Ключ. Сообщение с ним я сразу удалю, а сам ключ хранится только на сервере. Отменить: /cancel');
+
+    /** Text typed during the dialog (the model is picked by a button). */
+    async function input(p, message, session) {
+        const data = JSON.parse(session.data);
+        const text = (message.text ?? '').trim();
+        if (session.step === 0) {
+            if (!/^https:\/\/[^\s/]+\S*$/.test(text) || text.length > 300) return say(p.tg_id, 'Нужен адрес вида <code>https://api.example.com/v1</code>.');
+            form(p.tg_id, 1, { ...data, endpoint: text });
+            return askModel(p);
+        }
+        if (session.step === 1) return say(p.tg_id, 'Выбери модель кнопкой выше или нажми /cancel.');
+        if (session.step === 2) {
+            if (!/^\S{1,200}$/.test(text)) return say(p.tg_id, 'Нужно название модели без пробелов.');
+            form(p.tg_id, 3, { ...data, upstream: text });
+            return askKey(p);
+        }
+        tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+        return submit(p, data, text);
+    }
+
+    async function submit(p, data, key) {
+        store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
+        if (!/^\S{8,500}$/.test(key)) return say(p.tg_id, 'Ключ выглядит неверно. Начни заново: /byok');
+        const hash = createHash('sha256').update(key).digest('hex');
+        if (store.one("SELECT 1 FROM byok WHERE key_hash = ? AND status != 'removed'", hash)) return say(p.tg_id, 'Этот ключ уже подключён.');
+        await say(p.tg_id, 'Проверяю ключ…');
+        const provider = providerOf(data.model);
+        let result;
+        try { result = await api('POST', '/byok', { provider, name: data.model, baseUrl: data.endpoint, apiKey: key, upstreamId: data.upstream }); }
+        catch (error) { return say(p.tg_id, `Не получилось: ${esc(error.message)}. Заново: /byok`); }
+        if (!result.ok) return say(p.tg_id, `${failure(result)} Ключ не сохранён. Заново: /byok`);
+        const id = Number(store.run('INSERT INTO byok (tg_id, record_id, model, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?, ?, ?)', p.tg_id, result.recordId, data.model, new URL(data.endpoint).hostname, hash, now(), now()).lastInsertRowid);
+        await ensureAccount(person(p.tg_id));
+        // The first time only: the temporary tier 4 brings the tokens of tier 4 (weekly_next stays empty until a person has had any weekly refill).
+        if (p.base_tier < 4 && person(p.tg_id).weekly_next === null) {
+            queueTokens(p.tg_id, { set: TIERS[4].weekly });
+            store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, p.tg_id);
+        }
+        await settle(p.tg_id).catch(() => {}); // the tick retries what failed
+        await say(p.tg_id, `Ключ работает ✅ Временный тир 4 включён. Владелец проверит, что модель оригинальная, и ты получишь тир 5 (пока ключ работает). Ключи: /byok`, menu);
+        const who = `${esc(p.name ?? '')} ${p.username ? `(@${esc(p.username)}, ` : '('}id ${p.tg_id})`;
+        return say(ownerId(), [`🔌 Ключ №${id} от ${who}`, `Модель: <code>${esc(data.model)}</code> (${provider}), у эндпоинта <code>${esc(data.upstream)}</code>`, `Эндпоинт: ${esc(new URL(data.endpoint).hostname)}`, `Ответ на тестовый запрос: ${esc(result.text) || '(пусто)'}`, '', 'Модель пока приватная: до твоего решения её видят только админы (id byok-… в /v1).'].join('\n'),
+            [[button('✅ Оригинал', `byok:ok:${id}`), button('❌ Подделка', `byok:no:${id}`)], [button('🧪 Спросить модель', `byok:ask:${id}`)]]);
+    }
+
+    /** Buttons of a person: add, pick the model, same name, remove. */
+    async function callback(p, action, arg) {
+        if (action === 'add') return begin(p);
+        const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
+        const open = session?.tier === FORM_TIER ? session : null;
+        if (action === 'm' && open?.step === 1) {
+            const model = names()[Number(arg)];
+            if (!model) return;
+            form(p.tg_id, 2, { ...JSON.parse(open.data), model });
+            return say(p.tg_id, 'Шаг 3 из 4. Как эта модель называется у твоего эндпоинта? Напиши название или нажми кнопку.', [[button(`Так же: ${model}`, 'byok:same')]]);
+        }
+        if (action === 'same' && open?.step === 2) {
+            const data = JSON.parse(open.data);
+            form(p.tg_id, 3, { ...data, upstream: data.model });
+            return askKey(p);
+        }
+        if (action === 'rm') {
+            const row = store.one("SELECT * FROM byok WHERE id = ? AND tg_id = ? AND status = 'active'", Number(arg), p.tg_id);
+            if (!row) return;
+            await api('DELETE', `/byok/${row.record_id}`).catch((error) => { if (error.status !== 404) throw error; });
+            store.run("UPDATE byok SET status = 'removed' WHERE id = ?", row.id);
+            await settle(p.tg_id).catch(() => {});
+            return say(p.tg_id, `Ключ №${row.id} убран. Твой тир: /me`, menu);
+        }
+    }
+
+    /** The owner's buttons under a new key: original, fake, ask the model who it is. */
+    async function decide(query, verdict, id) {
+        const answer = (text) => tg('answerCallbackQuery', { callback_query_id: query.id, text });
+        if (!isOwner(query.from.id)) return answer('Решает владелец.');
+        const row = store.one("SELECT * FROM byok WHERE id = ? AND status = 'active'", id);
+        if (!row) return answer('Этот ключ уже решён или убран.');
+        if (verdict === 'ask') {
+            const reply = await api('POST', `/byok/${row.record_id}/probe`, { prompt: ASK }).catch((error) => ({ ok: false, text: error.message }));
+            await answer(reply.ok ? 'Ответ ниже' : 'Не ответил');
+            return say(query.from.id, `№${id}: ${reply.ok ? esc(reply.text) || '(пусто)' : 'не ответил'}`);
+        }
+        if (verdict === 'ok') {
+            if (row.verified) return answer('Уже проверен.');
+            if (row.alive) await api('PATCH', `/byok/${row.record_id}`, { live: true });
+            store.run('UPDATE byok SET verified = 1 WHERE id = ?', id);
+            await answer('Проверен');
+            await settle(row.tg_id).catch(() => {});
+            return notify(row.tg_id, `Ключ №${id} проверен ✅ У тебя тир 5, пока он работает. Спасибо за стабильность!`, menu);
+        }
+        await api('DELETE', `/byok/${row.record_id}`).catch((error) => { if (error.status !== 404) throw error; });
+        store.run("UPDATE byok SET status = 'rejected' WHERE id = ?", id);
+        await answer('Отклонён, ключ удалён');
+        await settle(row.tg_id).catch(() => {});
+        return notify(row.tg_id, `Ключ №${id} не прошёл проверку на оригинальность и отключён. Временный тир 4 по нему снят.`, menu);
+    }
+
+    /** Every config.byokEveryMs: one request with each key. `each` is the tick's one-row-at-a-time runner. */
+    const tick = (each) => each(store.all("SELECT * FROM byok WHERE status = 'active' AND checked <= ?", now() - config.byokEveryMs), async (row) => {
+        store.run('UPDATE byok SET checked = ? WHERE id = ?', now(), row.id);
+        const result = await api('POST', `/byok/${row.record_id}/probe`).catch((error) => { if (error.status === 404) return { ok: false, status: 404 }; throw error; }); // a server that does not answer is not counted against the key
+        if (result.ok) {
+            store.run('UPDATE byok SET fails = 0 WHERE id = ?', row.id);
+            if (row.alive) return;
+            if (row.verified) await api('PATCH', `/byok/${row.record_id}`, { live: true });
+            store.run('UPDATE byok SET alive = 1 WHERE id = ?', row.id);
+            await sync(row.tg_id);
+            return notify(row.tg_id, `Ключ №${row.id} снова работает: ${row.verified ? 'тир 5 вернулся' : 'временный тир 4 вернулся'}.`);
+        }
+        const fails = row.fails + 1;
+        const dies = row.alive && (fails >= FAILS_TO_DIE || result.status === 401 || result.status === 403);
+        if (dies && row.verified) await api('PATCH', `/byok/${row.record_id}`, { live: false }); // out of the pool first: a record that fails keeps failing real requests
+        store.run('UPDATE byok SET fails = ?, alive = ? WHERE id = ?', fails, dies ? 0 : row.alive, row.id);
+        if (!dies) return;
+        await sync(row.tg_id);
+        return notify(row.tg_id, `Ключ №${row.id} перестал работать (${failure(result)}). ${row.verified ? 'Тир 5 отключён' : 'Временный тир 4 снят'}; как только ключ заработает, он включится сам. Ключи: /byok`);
+    });
+
+    return { command, callback, input, decide, tick, FORM_TIER };
+}

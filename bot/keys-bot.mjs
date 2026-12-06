@@ -6,6 +6,7 @@
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { cryptoPay } from './crypto-pay.mjs';
+import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
 import { openStore } from './store.mjs';
 
@@ -92,6 +93,7 @@ export function configFromEnv(env = process.env) {
         claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
+        byokEveryMs: env.BYOK_CHECK_MINUTES === undefined || env.BYOK_CHECK_MINUTES === '' ? 600_000 : int('BYOK_CHECK_MINUTES', 10) * 60_000, // how often each brought key is tried
         statusRefreshMs: 60_000, probeTimeoutMs: 120_000,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
@@ -177,7 +179,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         store.run('INSERT INTO people (tg_id, username, name, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username, name = excluded.name', from.id, from.username ?? null, from.first_name ?? null, now());
         return person(from.id);
     };
-    const tierOf = (p) => (p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier));
+    const tierOf = (p) => Math.max(p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier), byokTier(store, p.tg_id)); // a working key of their own lifts a person (byok.mjs)
     const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
     const label = (tier) => `${tier} · ${TIERS[tier].name}`;
 
@@ -248,7 +250,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         [button('🔑 Мой ключ', 'menu:key'), button('📊 Баланс', 'menu:me')],
         [button('✅ Чекин', 'menu:checkin'), button('⬆️ Тиры', 'menu:tiers')],
         [button('💎 Безлимит', 'menu:buy'), button('🤝 Пригласить', 'menu:ref')],
-        [button('📡 Статус API', 'menu:status')],
+        [button('🔌 Свой ключ', 'menu:byok'), button('📡 Статус API', 'menu:status')],
     ];
     const tierLines = () => [
         `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
@@ -256,6 +258,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: заявка, решает владелец`,
         `4 · Проверенный: ${fmt(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`,
         '5 · Безлимит: без лимита токенов, платный (⭐ Stars или крипта)',
+        '🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает',
         '',
         `Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`,
         'Запрос = один вызов модели; агент с суб-агентами делает несколько сразу.',
@@ -644,6 +647,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
     const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
+    const byok = createByok({ config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu });
 
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
@@ -653,13 +657,14 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '/checkin': (p) => checkinCommand(p),
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
-        '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
         '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
     };
 
     async function onCallback(query) {
         const [kind, a, b] = (query.data ?? '').split(':');
         if (kind === 'app') return decide(query, a, Number(b));
+        if (kind === 'byok' && ['ok', 'no', 'ask'].includes(a)) return byok.decide(query, a, Number(b));
         if (kind === 'adm') {
             if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
             await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
@@ -670,8 +675,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
         if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, '✅ Подписка есть, можно пользоваться.', menu); }
         if (await mustSubscribe(p)) return;
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
+        if (kind === 'byok') return byok.callback(p, a, b);
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
         if (kind === 'buy') return startPayment(p, a, b);
@@ -706,7 +712,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             return;
         }
         if (!command && admin.waiting(p.tg_id)) return admin.input(p.tg_id, message);
-        if (session && !command) return formInput(p, message, session);
+        if (session && !command) return session.tier === byok.FORM_TIER ? byok.input(p, message, session) : formInput(p, message, session);
     }
 
     const seenChats = new Set();
@@ -760,12 +766,13 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
                 await notify(p.tg_id, 'Подписка на месте, ключ снова работает.');
             }
         });
-        await each(store.all('SELECT tg_id FROM people WHERE base_tier = 4 AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
+        await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
             queueTokens(row.tg_id, { set: TIERS[4].weekly });
             await flush(row.tg_id);
             await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
         });
+        await byok.tick(each);
         if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
         await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {

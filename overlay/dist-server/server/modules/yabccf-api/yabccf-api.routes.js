@@ -47,7 +47,8 @@ const covers = (allowance, provider, record) => modelAllowed(allowance, provider
 // (a partner's key must not loop back to the partner).
 const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
 const hostBlocked = (record, allowance) => Boolean(allowance?.some((item) => item.provider === 'except-host' && item.modelId === hostOf(record.config?.baseUrl)));
-const reachable = (record, provider, allowance) => usable(record) && covers(allowance, provider, record) && !hostBlocked(record, allowance);
+// A model that someone brought with their own key stays private ("byok-…") until the owner has checked it: only admins reach it.
+const reachable = (record, provider, allowance) => usable(record) && covers(allowance, provider, record) && !hostBlocked(record, allowance) && (allowance === null || !record.modelId.startsWith('byok-'));
 // The exact id wins; otherwise the first reachable model whose public name matches.
 // One public name may stand on several records ("name#1", "name#2": other providers or accounts of the same model); a request then
 // tries them in turn and falls over to the next when one fails. An exact id (also a plain "name" that exists) uses that record only.

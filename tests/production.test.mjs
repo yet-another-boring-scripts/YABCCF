@@ -656,7 +656,7 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
         solReady = true;
     }
     const calls = [];
-    const state = { clock: Date.now(), failBalance, uid: 0 };
+    const state = { clock: Date.now(), failBalance, uid: 0, byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
@@ -680,6 +680,10 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
             if (method === 'createInvoice') return Response.json({ ok: true, result: { invoice_id: ++cryptoState.invoices, bot_invoice_url: `https://t.me/CryptoBot?start=IV${cryptoState.invoices}`, status: 'active' } });
             const ids = JSON.parse(init.body).invoice_ids.split(',');
             return Response.json({ ok: true, result: { items: ids.map((id) => ({ invoice_id: Number(id), status: cryptoState.status })) } });
+        }
+        if (String(url).includes('/api/admin/byok')) { // the server side of "bring your key" is tested in yabccf-api.test.mjs; here the bot talks to a stand-in
+            state.byokCalls.push([init.method, String(url).split('/api/admin')[1], init.body ? JSON.parse(init.body) : null]);
+            return state.byokReply(init.method, String(url));
         }
         if (state.failBalance && String(url).endsWith('/balance')) return Response.json({ error: 'down' }, { status: 503 });
         return fetch(url, init);
@@ -1491,4 +1495,90 @@ test('bot: the required channels hold always: no bot without them, and the key i
     await w.bot.tick();
     assert.equal((await ask()).status, 200);
     assert.match(w.last(9300), /ключ снова работает/);
+});
+
+test('bot: bring your key: temporary tier 4, tier 5 after the owner checks it, off while the key fails, back when it works', async () => {
+    const w = world({ EXTRA_MODELS: 'sol-test#3', BYOK_CHECK_MINUTES: '10' });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(501, '/key');
+    const group = async () => (await w.account(501)).groupName;
+    const reply = (probe) => { w.state.byokReply = (method, url) => (method === 'POST' && !/probe/.test(url) ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : /probe/.test(url) ? Response.json(probe) : Response.json({ ok: true })); };
+    reply({ ok: true, status: 200, text: 'I am Test' });
+
+    assert.match(await w.say(501, '/byok'), /Bring Your Key/);
+    assert.deepEqual(w.buttons(501), ['byok:add']);
+    assert.match(await w.press(501, 'byok:add'), /Шаг 1/);
+    assert.match(await w.say(501, 'http://plain.example.com/v1'), /https/); // the address must be https
+    assert.match(await w.say(501, 'https://api.partner.example/v1'), /Шаг 2/);
+    assert.deepEqual(w.buttons(501), ['byok:m:0']); // one public name with a "#N" record: sol-test
+    assert.match(await w.press(501, 'byok:m:0'), /Шаг 3/);
+    assert.match(await w.press(501, 'byok:same'), /Шаг 4/);
+    await w.say(501, 'sk-partner-secret-key');
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage'), 'the message with the key is deleted');
+    const created = w.state.byokCalls.find(([method, url]) => method === 'POST' && url === '/byok');
+    assert.deepEqual([created[2].name, created[2].baseUrl, created[2].upstreamId, created[2].apiKey], ['sol-test', 'https://api.partner.example/v1', 'sol-test', 'sk-partner-secret-key']);
+    assert.equal(JSON.stringify(w.calls.filter((c) => c.method === 'sendMessage')).includes('sk-partner-secret-key'), false);
+    assert.deepEqual([await group(), (await w.usage(501)).balance], ['Tier 4 Verified', TIERS[4].weekly]); // temporary tier 4 with its tokens
+    assert.match(w.texts(900).at(-1), /Ключ №1/);
+    assert.deepEqual(w.buttons(900), ['byok:ok:1', 'byok:no:1', 'byok:ask:1']);
+
+    await w.say(502, '/key');
+    assert.match(await w.say(502, '/byok'), /Ключей пока нет/);
+    await w.press(502, 'byok:add');
+    await w.say(502, 'https://api.other.example/v1');
+    await w.press(502, 'byok:m:0');
+    await w.press(502, 'byok:same');
+    assert.match(await w.say(502, 'sk-partner-secret-key'), /уже подключён/); // the same key twice
+
+    await w.press(501, 'byok:ok:1'); // not the owner: nothing changes
+    assert.equal(await group(), 'Tier 4 Verified');
+    await w.press(900, 'byok:ask:1');
+    assert.match(w.last(900), /I am Test/);
+    await w.press(900, 'byok:ok:1');
+    assert.equal(await group(), 'Tier 5 Paid');
+    assert.ok(w.state.byokCalls.some(([method, url, body]) => method === 'PATCH' && url === '/byok/77' && body.live === true));
+    assert.match(w.last(501), /тир 5/);
+
+    reply({ ok: false, status: 500 });
+    for (let i = 0; i < 2; i += 1) { w.state.clock += 11 * 60_000; await w.bot.tick(); }
+    assert.equal(await group(), 'Tier 5 Paid'); // two failures are not enough
+    w.state.clock += 11 * 60_000;
+    await w.bot.tick();
+    assert.equal(await group(), 'Tier 1 Trial'); // the third switches tier 5 off, and the key leaves the pool
+    assert.ok(w.state.byokCalls.some(([method, url, body]) => method === 'PATCH' && body.live === false));
+    assert.match(w.last(501), /Тир 5 отключён/);
+
+    reply({ ok: true, status: 200, text: 'ok' });
+    w.state.clock += 11 * 60_000;
+    await w.bot.tick();
+    assert.equal(await group(), 'Tier 5 Paid'); // it works again
+    assert.match(w.last(501), /снова работает/);
+
+    reply({ ok: false, status: 401 });
+    w.state.clock += 11 * 60_000;
+    await w.bot.tick();
+    assert.equal(await group(), 'Tier 1 Trial'); // a refused key is off at once
+
+    await w.press(501, 'byok:rm:1');
+    assert.ok(w.state.byokCalls.some(([method, url]) => method === 'DELETE' && url === '/byok/77'));
+    assert.match(await w.say(501, '/byok'), /Ключей пока нет/);
+});
+
+test('bot: bring your key: a key that fails the first check is not kept, a fake is rejected by the owner', async () => {
+    const w = world({ EXTRA_MODELS: 'sol-test#3' });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(511, '/key');
+    const add = async (key) => { await w.press(511, 'byok:add'); await w.say(511, 'https://api.partner.example/v1'); await w.press(511, 'byok:m:0'); await w.press(511, 'byok:same'); return w.say(511, key); };
+    w.state.byokReply = () => Response.json({ ok: false, status: 401 });
+    assert.match(await add('sk-bad-key-12345'), /не принял ключ/);
+    assert.equal((await w.account(511)).groupName, 'Tier 1 Trial');
+    w.state.byokReply = (method, url) => (method === 'POST' && !/probe/.test(url) ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 78 }, { status: 201 }) : Response.json({ ok: true }));
+    await add('sk-fake-key-12345');
+    assert.equal((await w.account(511)).groupName, 'Tier 4 Verified');
+    await w.press(900, 'byok:no:1');
+    assert.equal((await w.account(511)).groupName, 'Tier 1 Trial');
+    assert.match(w.last(511), /не прошёл проверку/);
+    assert.ok(w.state.byokCalls.some(([method, url]) => method === 'DELETE' && url === '/byok/78'));
 });

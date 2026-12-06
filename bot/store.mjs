@@ -32,6 +32,15 @@ CREATE TABLE IF NOT EXISTS payments (
     status TEXT NOT NULL DEFAULT 'pending', external TEXT, created INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS slots (id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, until INTEGER NOT NULL);
+-- "Bring your key": the key itself lives on the server (a private custom model); only a hash is kept here, to refuse the same key twice.
+CREATE TABLE IF NOT EXISTS byok (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, record_id INTEGER NOT NULL, model TEXT NOT NULL, host TEXT NOT NULL, key_hash TEXT NOT NULL,
+    verified INTEGER NOT NULL DEFAULT 0,     -- the owner has checked that the model is the original
+    alive INTEGER NOT NULL DEFAULT 1,        -- the last checks of the key passed
+    fails INTEGER NOT NULL DEFAULT 0,        -- failed checks in a row
+    status TEXT NOT NULL DEFAULT 'active',   -- active, removed (by the person), rejected (by the owner)
+    created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0
+);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
     // Columns added after the first release: databases made by an older bot get them here.
