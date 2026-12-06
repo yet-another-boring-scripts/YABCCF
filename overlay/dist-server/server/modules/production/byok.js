@@ -7,6 +7,7 @@ import dns from 'node:dns/promises';
 import net from 'node:net';
 import { providerModelsDb } from '../database/index.js';
 import { ProductionError } from './production.db.js';
+import { chatToResponses, responsesToChat } from '../yabccf-api/chat-responses.js';
 
 export const PROVIDERS = ['codex', 'claude'];
 export const PRIVATE_PREFIX = 'byok-';
@@ -50,6 +51,15 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         let res = await send('max_tokens');
         let raw = await res.text();
         if (res.status === 400 && !claude && /max_completion_tokens/.test(raw)) { res = await send('max_completion_tokens'); raw = await res.text(); }
+        // upstreams with /chat/completions switched off only answer on /responses (the gateway does the same)
+        if (!claude && !res.ok && /chat[_\s/.-]*completions?[_\s-]*(disabled|not supported|unsupported)|\/v1\/responses|responses api/i.test(raw)) {
+            res = await fetch(`${/\/v1$/.test(root) ? root : `${root}/v1`}/responses`, {
+                method: 'POST', headers, redirect: 'manual', signal: AbortSignal.timeout(timeout),
+                body: JSON.stringify(chatToResponses({ model: upstreamId, max_tokens: maxTokens, messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }] })),
+            });
+            raw = await res.text();
+            try { raw = JSON.stringify(responsesToChat(JSON.parse(raw), upstreamId)); } catch { /* not JSON: counted as a failure below */ }
+        }
         let json = null;
         try { json = JSON.parse(raw); } catch { /* not JSON: counted as a failure below */ }
         const reply = claude ? json?.content : json?.choices;

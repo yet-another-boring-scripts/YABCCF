@@ -319,6 +319,16 @@ test('byok: the probe tells a working key from a refused one and never returns t
     finally { fake.closeAllConnections(); fake.close(); }
 });
 
+test('byok: the probe falls back to /responses when the upstream has chat/completions switched off', async () => {
+    const fake = http.createServer((req, res) => {
+        res.writeHead(req.url.endsWith('/responses') ? 200 : 400, { 'content-type': 'application/json' });
+        res.end(req.url.endsWith('/responses') ? '{"output":[{"type":"message","content":[{"type":"output_text","text":"5, 9"}]}]}' : '{"error":{"code":"chat_completions_disabled"}}');
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    try { assert.deepEqual(await byok.probe({ provider: 'codex', baseUrl: `http://127.0.0.1:${fake.address().port}`, apiKey: 'K', upstreamId: 'm' }), { ok: true, status: 200, text: '5, 9' }); }
+    finally { fake.closeAllConnections(); fake.close(); }
+});
+
 test('byok: a private record is reached by admins only, goes live as "name:ABK#N" (asked for as "name:ABK", never as "name") and can be made private again', async () => {
     const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
     const config = { baseUrl: `${upstreamBase}/v1`, apiKey: 'BYOK-KEY', upstreamId: 'byok-real' };
