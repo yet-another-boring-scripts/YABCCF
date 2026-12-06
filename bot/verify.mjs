@@ -3,7 +3,7 @@
 // quarantine; 80-90 gets 5 more prompts and the verdict is taken on all 10 (90+ stays, otherwise quarantine). Quarantine only renames the record
 // (reversible, "↩️ Вернуть" in the owner's message), nothing is deleted. Records the library has no model for are skipped, and a provider that
 // cannot be reached is reported, not judged.
-import { challenges, referenceId, similarity as defaultSimilarity, closest as defaultClosest } from './fingerprint.mjs';
+import { challenges, numbersOf, referenceId, similarity as defaultSimilarity, closest as defaultClosest } from './fingerprint.mjs';
 
 const DAY = 24 * 3600_000;
 const PASS = 90, FAIL = 80, ROUND = 5;
@@ -21,7 +21,8 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
 
     const ask = async (record, challenge) => {
         const reply = await api('POST', `/records/${record.provider}/${record.recordId}/ask`, { system: challenge.system, prompt: challenge.prompt }).catch(() => null);
-        return reply?.ok ? reply.text : null;
+        // an empty or number-free answer (a provider that cut the reply, a router that fell over) says nothing about the model: it counts as no answer
+        return reply?.ok && numbersOf(reply.text).length >= 10 ? reply.text : null;
     };
 
     /** One round: `ROUND` different challenges, one request each, all at once. Returns the answers that came back. */

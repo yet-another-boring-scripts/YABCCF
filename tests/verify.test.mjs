@@ -14,7 +14,7 @@ function setup({ records, scores, reachable = true }) {
     const api = async (method, route, body) => {
         calls.push([method, route]);
         if (route === '/records') return { records };
-        if (/\/ask$/.test(route)) return reachable ? { ok: true, text: '5, 9, 200' } : { ok: false, status: 502, text: '' };
+        if (/\/ask$/.test(route)) return reachable ? { ok: true, text: '5, 9, 200, 11, 12, 13, 14, 15, 16, 17, 18, 19' } : { ok: false, status: 502, text: '' };
         return { ok: true };
     };
     const queue = [...scores];
@@ -84,7 +84,7 @@ test('verify: one record at a time per host (its 5 prompts together), different 
         open[host] += 1; both += 1; peak[host] = Math.max(peak[host], open[host]); peakBoth = Math.max(peakBoth, both);
         await new Promise((resolve) => setTimeout(resolve, 2));
         open[host] -= 1; both -= 1;
-        return { ok: true, text: '5, 9, 200' };
+        return { ok: true, text: '5, 9, 200, 11, 12, 13, 14, 15, 16, 17, 18, 19' };
     };
     const verifier = createVerifier({ api, store, notify: async () => {}, ownerId: () => 0, button: () => ({}), esc: String, similarity: () => 95 });
     const seen = [];
@@ -99,7 +99,7 @@ test('verify: records that did not answer are tried again every 30 minutes and j
     let up = false, clock = 1_000_000_000;
     const records = [record('claude-opus-5#1', { recordId: 7, name: 'claude-opus-5' })];
     const told = [];
-    const api = async (method, route) => (route === '/records' ? { records } : /\/ask$/.test(route) ? (up ? { ok: true, text: '5, 9, 200' } : { ok: false, status: 402, text: '' }) : { ok: true });
+    const api = async (method, route) => (route === '/records' ? { records } : /\/ask$/.test(route) ? (up ? { ok: true, text: '5, 9, 200, 11, 12, 13, 14, 15, 16, 17, 18, 19' } : { ok: false, status: 402, text: '' }) : { ok: true });
     const verifier = createVerifier({ api, store, notify: async (chat, text) => told.push(text), ownerId: () => 1, button: () => ({}), esc: String, similarity: () => 95, now: () => clock });
     const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
     verifier.tick(); await settle();
