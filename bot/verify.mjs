@@ -8,7 +8,7 @@ import { challenges, referenceId, similarity as defaultSimilarity, closest as de
 const DAY = 24 * 3600_000;
 const PASS = 90, FAIL = 80, ROUND = 5;
 
-export function createVerifier({ api, store, notify, ownerId, button, esc, now = Date.now, log = {}, similarity = defaultSimilarity, closest = defaultClosest, random = Math.random, everyMs = DAY }) {
+export function createVerifier({ api, store, notify, ownerId, button, esc, now = Date.now, log = {}, similarity = defaultSimilarity, closest = defaultClosest, random = Math.random, everyMs = DAY, retryMs = 30 * 60_000 }) {
     let running = null;
     const exemptKey = (record) => `verify:exempt:${record.provider}.${record.recordId}`;
 
@@ -51,8 +51,14 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
         return { status, score, rounds, closest: status === 'fail' ? closest(answers.map((a) => a.text), answers.map((a) => a.expected)) : null };
     }
 
-    async function run({ act = store.kv.get('verify:act') !== '0', onResult } = {}) {
-        const { records } = await api('GET', '/records');
+    const keyOf = (record) => `${record.provider}.${record.recordId}`;
+    const waiting = () => { try { return JSON.parse(store.kv.get('verify:waiting') ?? '[]'); } catch { return []; } };
+
+    /** `only`: the keys of records that did not answer last time; they are tried again and judged as soon as they answer. */
+    async function run({ act = store.kv.get('verify:act') !== '0', onResult, only } = {}) {
+        const { records: all } = await api('GET', '/records');
+        const records = only ? all.filter((record) => only.includes(keyOf(record))) : all;
+        const stillWaiting = [];
         const tally = { ok: 0, fail: 0, unreachable: 0, skipped: 0 };
         const lines = [];
         const hosts = new Map(); // one request at a time per provider host, different hosts in parallel (a run is ~4 min per record)
@@ -66,6 +72,7 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
                 try { result = await check(record); }
                 catch (error) { log.error?.(`verify ${record.modelId}: ${error.message}`); result = { status: 'unreachable' }; }
                 tally[result.status] += 1;
+                if (result.status === 'unreachable') stillWaiting.push(keyOf(record));
                 if (result.status === 'fail') {
                     if (act) await api('PATCH', `/records/${record.provider}/${record.recordId}`, { quarantine: true });
                     lines.push(`❌ <code>${esc(record.modelId)}</code> (${esc(record.host)}): ${result.score}%, ${result.rounds === 2 ? '10' : '5'} промптов, похоже на ${esc(result.closest)}`);
@@ -75,7 +82,12 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
                 onResult?.(record, result);
             }
         }));
-        store.kv.set('verify:at', now());
+        store.kv.set('verify:waiting', JSON.stringify(stillWaiting));
+        if (only) {
+            store.kv.set('verify:retry:at', now());
+            if (tally.ok + tally.fail === 0) return { tally, summary: '' }; // nobody woke up: nothing to report
+        }
+        else store.kv.set('verify:at', now());
         const summary = `Проверка провайдеров${act ? '' : ' (пробный прогон, ничего не убрано)'}: прошли ${tally.ok}, не прошли ${tally.fail}, не ответили ${tally.unreachable}, пропущено ${tally.skipped} (нет эталона, свой ключ или уже в карантине).${lines.length ? `\n${lines.join('\n')}` : ''}`;
         if (ownerId()) await notify(ownerId(), summary);
         return { tally, summary };
@@ -83,9 +95,16 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
 
     /** Called by the bot's tick: starts the daily run in the background (a run takes long; the tick must not wait for it). */
     function tick() {
-        if (running || now() - Number(store.kv.get('verify:at') ?? 0) < everyMs) return;
-        store.kv.set('verify:at', now());
-        running = run().catch((error) => log.error?.(`verify: ${error.message}`)).finally(() => { running = null; });
+        if (running) return;
+        const failed = (error) => log.error?.(`verify: ${error.message}`);
+        if (now() - Number(store.kv.get('verify:at') ?? 0) >= everyMs) {
+            store.kv.set('verify:at', now());
+            running = run().catch(failed).finally(() => { running = null; });
+        }
+        else if (waiting().length && now() - Number(store.kv.get('verify:retry:at') ?? 0) >= retryMs) {
+            store.kv.set('verify:retry:at', now());
+            running = run({ only: waiting() }).catch(failed).finally(() => { running = null; });
+        }
     }
 
     /** vfy:back:<provider>.<recordId>: the owner puts a record back and it is never checked again. */

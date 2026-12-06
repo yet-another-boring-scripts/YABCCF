@@ -93,3 +93,23 @@ test('verify: one record at a time per host (its 5 prompts together), different 
     assert.deepEqual([peak.h0, peak.h1, peakBoth], [5, 5, 10]);
     assert.equal(seen.length, 4);
 });
+
+test('verify: records that did not answer are tried again every 30 minutes and judged as soon as they answer', async () => {
+    kv.clear();
+    let up = false, clock = 1_000_000_000;
+    const records = [record('claude-opus-5#1', { recordId: 7, name: 'claude-opus-5' })];
+    const told = [];
+    const api = async (method, route) => (route === '/records' ? { records } : /\/ask$/.test(route) ? (up ? { ok: true, text: '5, 9, 200' } : { ok: false, status: 402, text: '' }) : { ok: true });
+    const verifier = createVerifier({ api, store, notify: async (chat, text) => told.push(text), ownerId: () => 1, button: () => ({}), esc: String, similarity: () => 95, now: () => clock });
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    verifier.tick(); await settle();
+    assert.deepEqual(JSON.parse(kv.get('verify:waiting')), ['codex.7']);
+    const sent = told.length;
+    clock += 10 * 60_000; verifier.tick(); await settle();
+    assert.equal(told.length, sent); // too early for a retry
+    clock += 30 * 60_000; verifier.tick(); await settle();
+    assert.equal(told.length, sent); // still down: nothing to say
+    up = true; clock += 31 * 60_000; verifier.tick(); await settle();
+    assert.equal(told.length, sent + 1);
+    assert.deepEqual(JSON.parse(kv.get('verify:waiting')), []);
+});
