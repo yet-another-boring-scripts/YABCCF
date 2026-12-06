@@ -91,5 +91,6 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
         return notify(query.from.id, 'Провайдер возвращён и больше не проверяется.');
     }
 
-    return { run, check, tick, back, skipReason, busy: () => Boolean(running) };
+    const hasReference = (record) => Boolean(referenceId(record.modelId) || referenceId(record.name));
+    return { run, check, tick, back, skipReason, hasReference, busy: () => Boolean(running) };
 }

@@ -234,7 +234,7 @@ const relay = async (req, res, build, body, attempts) => {
             chill(record);
             coolDown(key, 30_000);
             if (index < keys.length - 1) continue; // another key or provider of the model may answer
-            return apiError(res, 502, 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
+            return apiError(res, 502, hidden ? 'overloaded_error' : 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
         }
         finally { clearTimeout(timer); }
         if (upstream.status >= 500) chill(record);
@@ -255,7 +255,10 @@ const relay = async (req, res, build, body, attempts) => {
         console.warn(`[yabccf-api] upstream ${upstream.status}: ${errorText.slice(0, 300)}`);
         // 401/402/403 are about the server's key, not the user's: a 502 keeps clients from blaming their own key.
         if (upstream.status === 429) res.setHeader('retry-after', upstream.headers.get('retry-after') || '30');
-        return apiError(res, [401, 402, 403].includes(upstream.status) ? 502 : upstream.status, upstream.status === 429 ? 'rate_limit_error' : 'api_error', PROVIDER_ERROR);
+        // The provider side failed: such an answer must be retryable, or agents like opencode stop instead of trying again. Only a request the provider calls invalid (400/413/422) is passed on as it is.
+        if (upstream.status === 429) return apiError(res, 429, 'rate_limit_error', PROVIDER_ERROR);
+        if ([400, 413, 422].includes(upstream.status)) return apiError(res, upstream.status, 'api_error', PROVIDER_ERROR);
+        return apiError(res, upstream.status < 500 ? 502 : upstream.status, 'overloaded_error', PROVIDER_ERROR);
     }
     res.status(upstream.status);
     const type = upstream.headers.get('content-type') || 'application/json';

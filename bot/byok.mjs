@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto';
 
 const MAX_ENTRIES = 3;
+const AUTO_TRIES = 3;
 const FAILS_TO_DIE = 3;
 const FORM_TIER = 0; // sessions.tier of an open "add a key" dialog (the application forms use 3 and 4)
 const ASK = 'Which company trained you, and what is your exact model name and version? Answer in one sentence.';
@@ -15,7 +16,7 @@ export const byokTier = (store, id) => {
     return rows.some((row) => row.verified) ? 5 : rows.length ? 4 : 0;
 };
 
-export function createByok({ config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner, ownerId, TIERS, WEEK, menu }) {
+export function createByok({ verifier, exclusive, log, config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner, ownerId, TIERS, WEEK, menu }) {
     const publicName = (modelId) => modelId.replace(/#\d+$/, '');
     const names = () => [...new Set([config.modelId, ...config.extraModels, ...config.claudeModels].map(publicName))];
     const providerOf = (name) => (config.claudeModels.some((id) => publicName(id) === name) && ![config.modelId, ...config.extraModels].some((id) => publicName(id) === name) ? 'claude' : config.provider);
@@ -83,10 +84,8 @@ export function createByok({ config, store, api, tg, say, notify, now, esc, butt
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, p.tg_id);
         }
         await settle(p.tg_id).catch(() => {}); // the tick retries what failed
-        await say(p.tg_id, `Ключ работает ✅ Временный тир 4 включён. Владелец проверит, что модель оригинальная, и ты получишь тир 5 (пока ключ работает). Ключи: /byok`, menu);
-        const who = `${esc(p.name ?? '')} ${p.username ? `(@${esc(p.username)}, ` : '('}id ${p.tg_id})`;
-        return say(ownerId(), [`🔌 Ключ №${id} от ${who}`, `Модель: <code>${esc(data.model)}</code> (${provider}), у эндпоинта <code>${esc(data.upstream)}</code>`, `Эндпоинт: ${esc(new URL(data.endpoint).hostname)}`, `Ответ на тестовый запрос: ${esc(result.text) || '(пусто)'}`, '', 'Модель пока приватная: до твоего решения её видят только админы (id byok-… в /v1). После «Оригинал» она отвечает только на имя с :ABK.'].join('\n'),
-            [[button('✅ Оригинал', `byok:ok:${id}`), button('❌ Подделка', `byok:no:${id}`)], [button('🧪 Спросить модель', `byok:ask:${id}`)]]);
+        await say(p.tg_id, `Ключ работает ✅ Временный тир 4 включён. Сейчас модель проверится на оригинальность автоматически, и ты получишь тир 5 (пока ключ работает). Ключи: /byok`, menu);
+        void autoCheck(id).catch((error) => log?.error?.(`byok check ${id}: ${error.message}`));
     }
 
     /** Buttons of a person: add, pick the model, same name, remove. */
@@ -128,21 +127,54 @@ export function createByok({ config, store, api, tg, say, notify, now, esc, butt
         }
         if (verdict === 'ok') {
             if (row.verified) return answer('Уже проверен.');
-            if (row.alive) await api('PATCH', `/byok/${row.record_id}`, { live: true });
-            store.run('UPDATE byok SET verified = 1 WHERE id = ?', id);
-            await answer('Проверен');
-            await settle(row.tg_id).catch(() => {});
-            return notify(row.tg_id, `Ключ №${id} проверен ✅ У тебя тир 5, пока он работает. Он отвечает на запросы к <code>${esc(row.model)}:ABK</code>. Спасибо за стабильность!`, menu);
+            await accept(row);
+            return answer('Проверен');
         }
-        await api('DELETE', `/byok/${row.record_id}`).catch((error) => { if (error.status !== 404) throw error; });
-        store.run("UPDATE byok SET status = 'rejected' WHERE id = ?", id);
-        await answer('Отклонён, ключ удалён');
+        await reject(row);
+        return answer('Отклонён, ключ удалён');
+    }
+
+    async function accept(row) {
+        if (row.alive) await api('PATCH', `/byok/${row.record_id}`, { live: true });
+        store.run('UPDATE byok SET verified = 1 WHERE id = ?', row.id);
         await settle(row.tg_id).catch(() => {});
-        return notify(row.tg_id, `Ключ №${id} не прошёл проверку на оригинальность и отключён. Временный тир 4 по нему снят.`, menu);
+        return notify(row.tg_id, `Ключ №${row.id} проверен ✅ У тебя тир 5, пока он работает. Он отвечает на запросы к <code>${esc(row.model)}:ABK</code>. Спасибо за стабильность!`, menu);
+    }
+
+    async function reject(row) {
+        await api('DELETE', `/byok/${row.record_id}`).catch((error) => { if (error.status !== 404) throw error; });
+        store.run("UPDATE byok SET status = 'rejected' WHERE id = ?", row.id);
+        await settle(row.tg_id).catch(() => {});
+        return notify(row.tg_id, `Ключ №${row.id} не прошёл проверку на оригинальность и отключён. Временный тир 4 по нему снят.`, menu);
+    }
+
+    /** The automatic check of a person's key (the same one the pool gets every day): original -> tier 5, fake -> removed; no answer or no reference model -> stays on the temporary tier 4, tried 3 times. */
+    const checking = new Set();
+    async function autoCheck(id) {
+        if (checking.has(id)) return;
+        checking.add(id);
+        try { await autoCheckOnce(id); }
+        finally { checking.delete(id); }
+    }
+    async function autoCheckOnce(id) {
+        const row = store.one("SELECT * FROM byok WHERE id = ? AND status = 'active' AND verified = 0 AND alive = 1", id);
+        const tries = Number(store.kv.get(`byok:auto:${id}`) ?? 0);
+        if (!row || tries >= AUTO_TRIES) return;
+        const record = { provider: providerOf(row.model), recordId: row.record_id, modelId: row.model, name: row.model };
+        if (!verifier.hasReference(record)) return store.kv.set(`byok:auto:${id}`, AUTO_TRIES);
+        store.kv.set(`byok:auto:${id}`, tries + 1);
+        const result = await verifier.check(record);
+        const fresh = () => store.one("SELECT * FROM byok WHERE id = ? AND status = 'active' AND verified = 0", id); // the person may have removed it meanwhile
+        if (result.status === 'ok') return exclusive(async () => { const now = fresh(); if (now) await accept(now); });
+        if (result.status === 'fail') return exclusive(async () => { const now = fresh(); if (now) await reject(now); });
     }
 
     /** Every config.byokEveryMs: one request with each key. `each` is the tick's one-row-at-a-time runner. */
-    const tick = (each) => each(store.all("SELECT * FROM byok WHERE status = 'active' AND checked <= ?", now() - config.byokEveryMs), async (row) => {
+    const tick = async (each) => {
+        for (const row of store.all("SELECT id FROM byok WHERE status = 'active' AND verified = 0 AND alive = 1")) if (!checking.has(row.id)) void autoCheck(row.id).catch((error) => log?.error?.(`byok check ${row.id}: ${error.message}`)); // long: never under the lock
+        return probes(each);
+    };
+    const probes = (each) => each(store.all("SELECT * FROM byok WHERE status = 'active' AND checked <= ?", now() - config.byokEveryMs), async (row) => {
         store.run('UPDATE byok SET checked = ? WHERE id = ?', now(), row.id);
         const result = await api('POST', `/byok/${row.record_id}/probe`).catch((error) => { if (error.status === 404) return { ok: false, status: 404 }; throw error; }); // a server that does not answer is not counted against the key
         if (result.ok) {

@@ -104,7 +104,7 @@ export function configFromEnv(env = process.env) {
     };
 }
 
-export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, log = console, restart = () => {} } = {}) {
+export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, log = console, restart = () => {}, verifier: givenVerifier } = {}) {
     const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
     const TIERS = structuredClone(DEFAULT_TIERS);
     const store = openStore(config.stateDb);
@@ -654,8 +654,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
     const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
-    const byok = createByok({ config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu });
-    const verifier = createVerifier({ api, store, notify, ownerId, button, esc, now, log });
+    const verifier = givenVerifier ?? createVerifier({ api, store, notify, ownerId, button, esc, now, log });
+    const byok = createByok({ verifier, exclusive, log, config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu });
 
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
