@@ -53,23 +53,30 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
         return { status, score, rounds, closest: status === 'fail' ? closest(answers.map((a) => a.text), answers.map((a) => a.expected)) : null };
     }
 
-    async function run({ act = store.kv.get('verify:act') !== '0' } = {}) {
+    async function run({ act = store.kv.get('verify:act') !== '0', onResult } = {}) {
         const { records } = await api('GET', '/records');
         const tally = { ok: 0, fail: 0, unreachable: 0, skipped: 0 };
         const lines = [];
+        const hosts = new Map(); // one request at a time per provider host, different hosts in parallel (a run is ~4 min per record)
         for (const record of records) {
             if (skipReason(record)) { tally.skipped += 1; continue; }
-            let result;
-            try { result = await check(record); }
-            catch (error) { log.error?.(`verify ${record.modelId}: ${error.message}`); result = { status: 'unreachable' }; }
-            tally[result.status] += 1;
-            if (result.status === 'fail') {
-                if (act) await api('PATCH', `/records/${record.provider}/${record.recordId}`, { quarantine: true });
-                lines.push(`❌ <code>${esc(record.modelId)}</code> (${esc(record.host)}): ${result.score}%, ${result.rounds === 2 ? '10' : '5'} промптов, похоже на ${esc(result.closest)}`);
-                if (act && ownerId()) await notify(ownerId(), `🧪 Провайдер не прошёл проверку и убран в карантин: <code>${esc(record.modelId)}</code> (${esc(record.host)}), совпадение ${result.score}%, больше всего похоже на ${esc(result.closest)}.`, [[button('↩️ Вернуть и не проверять', `vfy:back:${record.provider}.${record.recordId}`)]]);
-            }
-            else if (result.status === 'unreachable') lines.push(`⚠️ <code>${esc(record.modelId)}</code> (${esc(record.host)}): не ответил, не оценивался`);
+            hosts.set(record.host, [...(hosts.get(record.host) ?? []), record]);
         }
+        await Promise.all([...hosts.values()].map(async (list) => {
+            for (const record of list) {
+                let result;
+                try { result = await check(record); }
+                catch (error) { log.error?.(`verify ${record.modelId}: ${error.message}`); result = { status: 'unreachable' }; }
+                tally[result.status] += 1;
+                if (result.status === 'fail') {
+                    if (act) await api('PATCH', `/records/${record.provider}/${record.recordId}`, { quarantine: true });
+                    lines.push(`❌ <code>${esc(record.modelId)}</code> (${esc(record.host)}): ${result.score}%, ${result.rounds === 2 ? '10' : '5'} промптов, похоже на ${esc(result.closest)}`);
+                    if (act && ownerId()) await notify(ownerId(), `🧪 Провайдер не прошёл проверку и убран в карантин: <code>${esc(record.modelId)}</code> (${esc(record.host)}), совпадение ${result.score}%, больше всего похоже на ${esc(result.closest)}.`, [[button('↩️ Вернуть и не проверять', `vfy:back:${record.provider}.${record.recordId}`)]]);
+                }
+                else if (result.status === 'unreachable') lines.push(`⚠️ <code>${esc(record.modelId)}</code> (${esc(record.host)}): не ответил, не оценивался`);
+                onResult?.(record, result);
+            }
+        }));
         store.kv.set('verify:at', now());
         const summary = `Проверка провайдеров${act ? '' : ' (пробный прогон, ничего не убрано)'}: прошли ${tally.ok}, не прошли ${tally.fail}, не ответили ${tally.unreachable}, пропущено ${tally.skipped} (нет эталона, свой ключ или уже в карантине).${lines.length ? `\n${lines.join('\n')}` : ''}`;
         if (ownerId()) await notify(ownerId(), summary);

@@ -71,3 +71,25 @@ test('verify: the tick starts a run once a day, in the background', async () => 
     s.verifier.tick(); // a day has not passed
     assert.equal(s.verifier.busy(), false);
 });
+
+test('verify: one request at a time per host, different hosts in parallel, every record reported', async () => {
+    kv.clear();
+    const records = ['a', 'b', 'c', 'd'].map((host, i) => record('claude-opus-5#1', { recordId: i + 1, name: 'claude-opus-5', host: i < 3 ? `h${i % 2}` : 'h0' }));
+    const open = { h0: 0, h1: 0 }, peak = { h0: 0, h1: 0 };
+    let both = 0, peakBoth = 0;
+    const api = async (method, route) => {
+        if (route === '/records') return { records };
+        if (!/\/ask$/.test(route)) return { ok: true };
+        const host = records[Number(route.split('/')[3]) - 1].host;
+        open[host] += 1; both += 1; peak[host] = Math.max(peak[host], open[host]); peakBoth = Math.max(peakBoth, both);
+        await new Promise((resolve) => setTimeout(resolve, 2));
+        open[host] -= 1; both -= 1;
+        return { ok: true, text: '5, 9, 200' };
+    };
+    const verifier = createVerifier({ api, store, notify: async () => {}, ownerId: () => 0, button: () => ({}), esc: String, similarity: () => 95 });
+    const seen = [];
+    const { tally } = await verifier.run({ act: false, onResult: (r, x) => seen.push([r.recordId, x.status]) });
+    assert.deepEqual(tally, { ok: 4, fail: 0, unreachable: 0, skipped: 0 });
+    assert.deepEqual([peak.h0, peak.h1, peakBoth], [1, 1, 2]);
+    assert.equal(seen.length, 4);
+});
