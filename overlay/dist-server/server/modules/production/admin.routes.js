@@ -205,7 +205,7 @@ export function createAdminRouter({ instances }) {
         must(typeof prompt === 'string' && prompt.length > 0 && prompt.length < 4000 && (system === undefined || (typeof system === 'string' && system.length < 4000)), 400, 'prompt: a string under 4000 characters', 'BAD_REQUEST');
         const key = splitKeys(record.config?.apiKey)[0]; // one record can hold several keys; the first one stands for it
         must(record.config?.baseUrl && key, 400, 'The record has no endpoint or key', 'BAD_REQUEST');
-        res.json(await probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId }, prompt, { system, maxTokens: Number.isInteger(req.body?.maxTokens) && req.body.maxTokens >= 1 && req.body.maxTokens <= 4096 ? req.body.maxTokens : 4096, keep: 20_000, timeout: req.body?.maxTokens <= 64 ? 20_000 : 150_000 }));
+        res.json(await probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId }, prompt, { system, maxTokens: Number.isInteger(req.body?.maxTokens) && req.body.maxTokens >= 1 && req.body.maxTokens <= 4096 ? req.body.maxTokens : 4096, keep: 20_000, timeout: req.body?.maxTokens <= 64 ? 60_000 : 150_000 }));
     }));
     router.patch('/records/:provider/:recordId', wrap((req, res) => {
         must(typeof req.body?.quarantine === 'boolean', 400, 'quarantine must be true or false', 'BAD_REQUEST');
