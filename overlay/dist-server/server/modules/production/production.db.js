@@ -29,6 +29,8 @@ CREATE TABLE IF NOT EXISTS model_group_items (
 );`);
         conn.exec('CREATE TABLE IF NOT EXISTS usage_daily (user_id INTEGER NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))');
         conn.exec('CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)');
+        conn.exec('CREATE TABLE IF NOT EXISTS key_ips (user_id INTEGER NOT NULL, ip TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (user_id, ip))');
+        conn.exec('CREATE TABLE IF NOT EXISTS frozen_users (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, ips TEXT NOT NULL)');
         const groupColumns = new Set(conn.prepare('PRAGMA table_info(model_groups)').all().map((column) => column.name));
         for (const column of ['daily_tokens', 'pool_tokens', 'per_minute', 'concurrent', 'use_balance']) if (!groupColumns.has(column)) conn.exec(`ALTER TABLE model_groups ADD COLUMN ${column} INTEGER`);
         conn.exec('CREATE TABLE IF NOT EXISTS usage_extra_daily (user_id INTEGER NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))');
@@ -299,4 +301,27 @@ export function restrictCatalog(provider, catalog) {
     const options = catalog.OPTIONS.filter((option) => modelAllowed(allowance, provider, option.value));
     const keepsDefault = options.some((option) => option.value === catalog.DEFAULT);
     return { ...catalog, OPTIONS: options, DEFAULT: keepsDefault ? catalog.DEFAULT : (options[0]?.value ?? '') };
+}
+
+// ---- anti-abuse: one key shared by many people -----------------------------------------------------------------------
+// shortcut: the limit is a constant (3 addresses in 24 h); make it a setting when the owner wants to tune it.
+export const MAX_IPS = 3;
+const IP_WINDOW_MS = 24 * 3600_000;
+export const isFrozen = (userId) => db().prepare('SELECT 1 FROM frozen_users WHERE user_id = ?').get(userId) !== undefined;
+export const listFrozen = () => db().prepare('SELECT f.user_id AS userId, u.username, f.at, f.ips FROM frozen_users f LEFT JOIN users u ON u.id = f.user_id ORDER BY f.at').all().map((row) => ({ ...row, ips: JSON.parse(row.ips) }));
+export const unfreeze = (userId) => {
+    db().prepare('DELETE FROM frozen_users WHERE user_id = ?').run(userId);
+    db().prepare('DELETE FROM key_ips WHERE user_id = ?').run(userId); // a fresh count, otherwise the next request freezes them again
+};
+/** Records the address a key was used from; more than MAX_IPS different ones within 24 h freezes the user. Returns true when the user is (now) frozen. */
+export function noteIp(userId, ip, now = Date.now()) {
+    if (isFrozen(userId)) return true;
+    if (!ip) return false;
+    const conn = db();
+    conn.prepare('DELETE FROM key_ips WHERE user_id = ? AND seen < ?').run(userId, now - IP_WINDOW_MS);
+    conn.prepare('INSERT INTO key_ips (user_id, ip, seen) VALUES (?, ?, ?) ON CONFLICT (user_id, ip) DO UPDATE SET seen = excluded.seen').run(userId, ip, now);
+    const ips = conn.prepare('SELECT ip FROM key_ips WHERE user_id = ?').all(userId).map((row) => row.ip);
+    if (ips.length <= MAX_IPS) return false;
+    conn.prepare('INSERT OR REPLACE INTO frozen_users (user_id, at, ips) VALUES (?, ?, ?)').run(userId, now, JSON.stringify(ips));
+    return true;
 }

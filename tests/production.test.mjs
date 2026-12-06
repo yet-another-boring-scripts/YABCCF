@@ -749,22 +749,23 @@ test('bot: tier 2 after 3 days and the channels, then a daily check-in', async (
     channelMembers.add(121); // the channels are required for everything, so a member is the only one who gets a key
     await w.bot.prepare();
     await w.say(121, '/key');
-    assert.match(await w.say(121, '/checkin'), /Чекин открывается с тира 2/);
+    assert.match(await w.say(121, '/checkin'), /Чекин: \+500\D000/); // tier 1 has a check-in too
+    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[1].checkin);
     let text = await w.press(121, 'up:2');
     assert.match(text, /осталось 3/);
 
     w.state.clock += 3 * 86_400_000;
     text = await w.press(121, 'up:2');
     assert.match(text, /Тир 2 · Участник: \+10 млн/);
-    assert.deepEqual([(await w.account(121)).groupName, (await w.usage(121)).balance], ['Tier 2 Member', TIERS[1].grant + TIERS[2].grant]);
+    assert.deepEqual([(await w.account(121)).groupName, (await w.usage(121)).balance], ['Tier 2 Member', TIERS[1].grant + TIERS[1].checkin + TIERS[2].grant]);
     assert.match(await w.press(121, 'up:2'), /уже тир/);
 
     assert.match(await w.say(121, '/checkin'), /\+1 млн/);
-    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[2].grant + TIERS[2].checkin);
+    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[1].checkin + TIERS[2].grant + TIERS[2].checkin);
     assert.match(await w.say(121, '/checkin'), /уже был/);
     w.state.clock += 86_400_000;
     assert.match(await w.say(121, '/checkin'), /\+1 млн/); // the next UTC day
-    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[2].grant + 2 * TIERS[2].checkin);
+    assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[1].checkin + TIERS[2].grant + 2 * TIERS[2].checkin);
 
     // a channel the bot cannot read is reported, never skipped
     const strict = world({ REQUIRED_CHANNELS: '@broken' });
@@ -1042,14 +1043,14 @@ test('admin panel: only admins get it; tokens, tier, unlimited, ban and delete w
     assert.ok(w.buttons(900).includes('adm:users:all:0'));
     await w.press(900, 'adm:users:all:0');
     assert.ok(w.buttons(900).includes('adm:u:7111'));
-    assert.match(await w.press(900, 'adm:u:7111'), /Баланс: <b>2 млн<\/b>/);
+    assert.match(await w.press(900, 'adm:u:7111'), /Баланс: <b>5 млн<\/b>/);
 
     await w.press(900, 'adm:bal:7111:add');
     await w.say(900, '5m');
-    assert.equal((await w.usage(7111)).balance, 7e6);
+    assert.equal((await w.usage(7111)).balance, 10e6);
     await w.press(900, 'adm:bal:7111:sub');
     await w.say(900, '2m');
-    assert.equal((await w.usage(7111)).balance, 5e6);
+    assert.equal((await w.usage(7111)).balance, 8e6);
     await w.press(900, 'adm:bal:7111:set');
     await w.say(900, 'много');
     assert.match(w.last(900), /нужно число/);
@@ -1588,4 +1589,24 @@ test('bot: bring your key: a key that fails the first check is not kept, a fake 
     assert.equal((await w.account(511)).groupName, 'Tier 1 Trial');
     assert.match(w.last(511), /не прошёл проверку/);
     assert.ok(w.state.byokCalls.some(([method, url]) => method === 'DELETE' && url === '/byok/78'));
+});
+
+test('anti-abuse: a key used from 4 addresses is frozen, the person and the owner are told once, the owner unfreezes', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(8801, '/key');
+    const account = await w.account(8801);
+    const sharedKey = db.apiKeysDb.createApiKey(account.id, 'shared').apiKey;
+    const from = (ip) => call('GET', '/v1/models', { headers: { 'x-api-key': sharedKey, 'x-forwarded-for': ip } });
+    for (const ip of ['1.1.1.1', '2.2.2.2', '3.3.3.3']) assert.equal((await from(ip)).status, 200);
+    assert.equal((await from('4.4.4.4')).status, 403);
+    await w.bot.tick();
+    await w.bot.tick(); // told once per freeze
+    assert.equal(w.texts(8801).filter((text) => /заморожен/.test(text)).length, 1);
+    assert.equal(w.texts(900).filter((text) => /Заморожен ключ/.test(text)).length, 1);
+    assert.deepEqual(w.buttons(900), ['frz:8801']);
+    await w.press(900, 'frz:8801');
+    assert.match(w.last(8801), /разморожен/);
+    assert.equal((await from('4.4.4.4')).status, 200);
 });

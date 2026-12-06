@@ -182,6 +182,28 @@ test('a group with an except-host item never reaches the records of that host', 
     finally { production.setProductionMode(false); }
 });
 
+test('anti-abuse: a key used from more than 3 addresses in a day is frozen until the owner unfreezes it', async () => {
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    const group = production.saveGroup(null, { name: 'Abuse', items: [{ provider: 'codex', modelId: '*' }], limits: { useBalance: false } });
+    const user = production.createUser({ username: 'sharer', passwordHash: 'x', role: 'user', groupId: group.id });
+    const sharedKey = db.apiKeysDb.createApiKey(user.id, 'shared').apiKey;
+    const from = (ip) => call('/v1/models', { apiKey: sharedKey, headers: { 'x-forwarded-for': `6.6.6.6, ${ip}` } }); // only the last entry counts
+    production.setProductionMode(true);
+    try {
+        for (const ip of ['1.1.1.1', '2.2.2.2', '3.3.3.3', '1.1.1.1']) assert.equal((await from(ip)).status, 200, ip);
+        assert.equal((await from('4.4.4.4')).status, 403);
+        assert.equal((await from('1.1.1.1')).status, 403); // frozen: even a known address is refused
+        assert.deepEqual(production.listFrozen().map((row) => [row.userId, row.ips.length]), [[user.id, 4]]);
+        production.unfreeze(user.id);
+        assert.equal((await from('4.4.4.4')).status, 200);
+        production.unfreeze(user.id);
+        assert.equal((await from('2001:db8:1:2:aaaa::1')).status, 200); // one IPv6 network counts once
+        assert.equal((await from('2001:db8:1:2:bbbb::2')).status, 200);
+        assert.equal(production.isFrozen(user.id), false);
+    }
+    finally { production.setProductionMode(false); production.unfreeze(user.id); }
+});
+
 // ---- bring your key: bot-managed private records (production/byok.js) ------------------------------------------------
 const byok = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'byok.js')).href);
 

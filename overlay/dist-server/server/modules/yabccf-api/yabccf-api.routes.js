@@ -2,7 +2,7 @@ import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
-import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
+import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, noteIp, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
@@ -20,6 +20,20 @@ const clientKey = (req) => {
     return auth.startsWith('Bearer ') ? auth.slice(7).trim() : '';
 };
 
+// The server sits behind Caddy, which sets X-Forwarded-For to the real address; its last entry is the one nobody else can forge.
+// IPv6 is cut to the /64 network (a phone rotates the rest); loopback (a user's own instance) is not counted.
+const clientIp = (req) => {
+    let ip = String(req.get('x-forwarded-for')?.split(',').pop().trim() || req.socket.remoteAddress || '').replace(/^::ffff:/i, '');
+    if (ip === '127.0.0.1' || ip === '::1') return '';
+    if (ip.includes(':')) {
+        const [head, tail = ''] = ip.split('::');
+        const groups = head.split(':').filter(Boolean);
+        const rest = tail.split(':').filter(Boolean);
+        ip = [...groups, ...Array(Math.max(0, 8 - groups.length - rest.length)).fill('0'), ...rest].slice(0, 4).join(':');
+    }
+    return ip;
+};
+
 router.use((req, res, next) => {
     const key = clientKey(req);
     const user = key.startsWith('ck_') ? apiKeysDb.validateApiKey(key) : undefined;
@@ -28,6 +42,7 @@ router.use((req, res, next) => {
     req.allowance = null;
     req.limited = null; // {userId, ...group limits} for a user whose group has limits; admins are never limited
     if (!isAdmin(user.id)) {
+        if (isProductionMode() && noteIp(user.id, clientIp(req))) return apiError(res, 403, 'permission_error', 'This key is frozen: it was used from too many different addresses. Contact the owner.');
         if (!isProductionMode()) return apiError(res, 403, 'permission_error', 'Production mode is off.');
         req.allowance = allowanceFor(user.id);
         req.userId = user.id;

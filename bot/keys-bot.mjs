@@ -18,7 +18,7 @@ const KEY_NAME = 'bot';
 // extra: tokens a day on the extra models (config.extraModels), a quota apart from the balance; no `extra` = no limit.
 // concurrent: requests that may run at once (parallel sub-agents count). unlimited: the group does not spend the balance.
 const DEFAULT_TIERS = {
-    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 2_000_000, extra: 5_000_000 },
+    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 5_000_000, checkin: 500_000, extra: 5_000_000 },
     2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 10_000_000, checkin: 1_000_000, extra: 30_000_000 },
     3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 50_000_000, checkin: 5_000_000, extra: 100_000_000 },
     4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 150_000_000, extra: 300_000_000 },
@@ -254,7 +254,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         [button('🔌 Свой ключ', 'menu:byok'), button('📡 Статус API', 'menu:status')],
     ];
     const tierLines = () => [
-        `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
+        `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу и ${fmt(TIERS[1].checkin)} в день за чекин, без заявки`,
         `2 · Участник: ${fmt(TIERS[2].grant)} сразу и ${fmt(TIERS[2].checkin)} в день за чекин. Нужно: ${config.tier2Days} дн. в боте${config.channels.length ? ' и подписка на каналы' : ''}`,
         `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: тир 2 и заявка, решает владелец`,
         `4 · Проверенный: ${fmt(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`,
@@ -671,6 +671,13 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const [kind, a, b] = (query.data ?? '').split(':');
         if (kind === 'app') return decide(query, a, Number(b));
         if (kind === 'byok' && ['ok', 'no', 'ask'].includes(a)) return byok.decide(query, a, Number(b));
+        if (kind === 'frz') {
+            if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
+            const person = store.one('SELECT * FROM people WHERE tg_id = ?', Number(a));
+            if (person?.account_id) await api('DELETE', `/frozen/${person.account_id}`);
+            await tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Разморожен' }).catch(() => {});
+            return person && notify(person.tg_id, 'Ключ разморожен владельцем. Не отдавай его другим: с 4 разных IP за сутки он замораживается снова.');
+        }
         if (kind === 'adm') {
             if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
             await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
@@ -779,6 +786,14 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
         });
         await byok.tick(each);
+        // Anti-abuse: the server freezes a key used from more than 3 addresses a day; tell the person and the owner once per freeze.
+        for (const row of (await api('GET', '/frozen')).frozen ?? []) {
+            const person = store.one('SELECT * FROM people WHERE account_id = ?', row.userId);
+            if (!person || store.kv.get(`frozen:${row.userId}`) === String(row.at)) continue;
+            store.kv.set(`frozen:${row.userId}`, row.at);
+            await notify(person.tg_id, 'Ключ заморожен: им пользовались с 4 и более разных IP за сутки. Если это ты, напиши владельцу.');
+            if (ownerId()) await notify(ownerId(), `🧊 Заморожен ключ ${esc(person.username ? `@${person.username}` : person.tg_id)} (${person.tg_id}): ${row.ips.length} IP за сутки.`, [[button('Разморозить', `frz:${person.tg_id}`)]]);
+        }
         if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
         await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {

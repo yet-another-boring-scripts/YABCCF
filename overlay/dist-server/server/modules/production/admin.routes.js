@@ -7,8 +7,8 @@ import { authenticateToken } from '../auth/auth.middleware.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { PROVIDERS, checkEndpoint, createPrivate, findRecord, probe, removeRecord, setLive } from './byok.js';
 import {
-    MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listGroups, listKeys, listUsers,
-    extraUsageToday, poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, updateUser, usageToday, usersInGroup,
+    MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listFrozen, listGroups, listKeys, listUsers,
+    extraUsageToday, poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, unfreeze, updateUser, usageToday, usersInGroup,
 } from './production.db.js';
 
 const bcrypt = createRequire(import.meta.url)('bcrypt');
@@ -73,6 +73,13 @@ export function createAdminRouter({ instances }) {
         if (!user.active || user.role !== 'user') instances.stop(user.id);
         else if (user.groupId !== before.groupId) resync([user.id]);
         res.json({ user: withInstance(user) });
+    }));
+
+    router.get('/frozen', wrap((req, res) => res.json({ frozen: listFrozen() })));
+
+    router.delete('/frozen/:id', wrap((req, res) => {
+        unfreeze(userOr404(req).id);
+        res.json({ ok: true });
     }));
 
     router.post('/users/:id/password', wrap(async (req, res) => {
