@@ -76,8 +76,8 @@ const usable = (record) => Boolean(record?.config?.baseUrl && splitKeys(record.c
 
 // "gpt-6.1-sol#2" is a second account for the model "gpt-6.1-sol": clients see and ask for the name without "#N".
 const publicId = (modelId) => modelId.replace(/#\d+$/, '');
-// A group that holds "name#2" also holds its siblings "name#3"... (other providers of the same model).
-const sibling = (item, record) => /#\d+$/.test(item.modelId) && /#\d+$/.test(record.modelId) && publicId(item.modelId) === publicId(record.modelId);
+// A group that holds "name" or "name#2" also holds the records "name#1", "name#3"... (other providers of the same model).
+const sibling = (item, record) => /#\d+$/.test(record.modelId) && publicId(item.modelId) === publicId(record.modelId);
 // "name:ABK#N" is a record someone brought with their own key: it is open to whoever may use "name" (any of its records), and is asked for as "name:ABK".
 const broughtFor = (record) => /^(.+):ABK#\d+$/.exec(record.modelId)?.[1] ?? null;
 const covers = (allowance, provider, record) => modelAllowed(allowance, provider, record.modelId) || allowance.some((item) => item.provider === provider && sibling(item, record))

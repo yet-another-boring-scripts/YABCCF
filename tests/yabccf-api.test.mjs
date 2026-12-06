@@ -367,6 +367,21 @@ test('an error inside a 200 answer never reaches a user: before any content the 
     finally { production.setProductionMode(false); [failing, good, late].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });
 
+test('a group that holds the plain name reaches the records "name#1" and "name#2"', async () => {
+    const up = http.createServer((req, res) => { req.resume(); res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ id: 'x', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })); });
+    await new Promise((resolve) => up.listen(0, '127.0.0.1', resolve));
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    const group = production.saveGroup(null, { name: 'Plain', items: [{ provider: 'codex', modelId: 'plain-model' }], limits: { useBalance: false } });
+    const userKey = db.apiKeysDb.createApiKey(production.createUser({ username: 'plain-user', passwordHash: 'x', role: 'user', groupId: group.id }).id, 'k').apiKey;
+    production.setProductionMode(true);
+    const made = ['plain-model#1', 'plain-model#2'].map((id) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `http://127.0.0.1:${up.address().port}/v1`, apiKey: 'P-KEY' } }));
+    try {
+        const res = await call('/v1/chat/completions', { apiKey: userKey, body: { model: 'plain-model', messages: [{ role: 'user', content: 'hi' }] } });
+        assert.equal(res.status, 200);
+    }
+    finally { production.setProductionMode(false); up.close(); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
+});
+
 test('the speed of the last streamed answer of a model is kept (tokens per second and the wait for the first byte)', async () => {
     const slow = http.createServer((req, res) => {
         req.resume();
