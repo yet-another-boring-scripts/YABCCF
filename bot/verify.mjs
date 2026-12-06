@@ -24,14 +24,12 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
         return reply?.ok ? reply.text : null;
     };
 
-    /** One round: `ROUND` different challenges, one request each. Returns the answers that came back. */
+    /** One round: `ROUND` different challenges, one request each, all at once. Returns the answers that came back. */
     const round = async (record, pool) => {
         const picked = pool.splice(0, ROUND);
-        const answers = [];
-        for (const challenge of picked) {
-            const text = await ask(record, challenge);
-            if (text !== null) answers.push({ text, expected: challenge.expected });
-        }
+        // the 5 prompts go out together, each in its own request (a fresh context)
+        const replies = await Promise.all(picked.map(async (challenge) => ({ text: await ask(record, challenge), expected: challenge.expected })));
+        const answers = replies.filter((reply) => reply.text !== null);
         return { answers, failed: picked.length - answers.length };
     };
 

@@ -72,7 +72,7 @@ test('verify: the tick starts a run once a day, in the background', async () => 
     assert.equal(s.verifier.busy(), false);
 });
 
-test('verify: one request at a time per host, different hosts in parallel, every record reported', async () => {
+test('verify: one record at a time per host (its 5 prompts together), different hosts in parallel, every record reported', async () => {
     kv.clear();
     const records = ['a', 'b', 'c', 'd'].map((host, i) => record('claude-opus-5#1', { recordId: i + 1, name: 'claude-opus-5', host: i < 3 ? `h${i % 2}` : 'h0' }));
     const open = { h0: 0, h1: 0 }, peak = { h0: 0, h1: 0 };
@@ -90,6 +90,6 @@ test('verify: one request at a time per host, different hosts in parallel, every
     const seen = [];
     const { tally } = await verifier.run({ act: false, onResult: (r, x) => seen.push([r.recordId, x.status]) });
     assert.deepEqual(tally, { ok: 4, fail: 0, unreachable: 0, skipped: 0 });
-    assert.deepEqual([peak.h0, peak.h1, peakBoth], [1, 1, 2]);
+    assert.deepEqual([peak.h0, peak.h1, peakBoth], [5, 5, 10]);
     assert.equal(seen.length, 4);
 });
