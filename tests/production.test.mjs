@@ -1385,6 +1385,7 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     await w.say(9200, '/status');
     await until(shown);
     assert.match(shown(), /🟢 <code>sol-test<\/code>[\s\S]*🟢 <code>extra-a<\/code>/);
+    assert.match(shown(), /<code>sol-test<\/code> \(\d+\/\d+\)/); // how many of its records answer
     const count = w.texts(9200).length;
     assert.match(await w.press(9200, 'st:go'), /через 60 сек/); // too soon: the last result is shown again
     assert.equal(w.texts(9200).length, count + 1);

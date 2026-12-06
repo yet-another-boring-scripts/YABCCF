@@ -6,7 +6,7 @@ import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
 import { chatToResponses, responsesToChat, streamResponsesToChat } from './chat-responses.js';
-import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, noteIp, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
+import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, noteIp, noteSpeed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
@@ -203,6 +203,7 @@ const meterOf = (stream, requestBytes) => {
             }
             else if (text.length > 4_000_000) text = ''; // a huge body is estimated, not parsed
         },
+        output() { return seen.output; },
         tokens() {
             if (stream) line(text.trim());
             else try { take(JSON.parse(text)); } catch { /* not JSON: estimated */ }
@@ -369,8 +370,9 @@ const relay = async (req, res, build, body, attempts) => {
     res.setHeader('content-type', type);
     if (!upstream.ok) return void res.end(errorText);
     let tail = ''; // the end of the stream: a stream that stops without its closing event was cut
-    const watch = (chunk) => { tail = (tail + Buffer.from(chunk).toString('latin1')).slice(-600); };
-    const meter = req.userId !== undefined && upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
+    let firstAt = null; // when the first bytes of the answer arrived
+    const watch = (chunk) => { firstAt ??= Date.now(); tail = (tail + Buffer.from(chunk).toString('latin1')).slice(-600); };
+    const meter = upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
     try {
         if (translating && type.includes('text/event-stream')) {
             const raw = (async function* feed() { for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) return; watch(chunk); meter?.feed(chunk); yield chunk; } })();
@@ -401,7 +403,12 @@ const relay = async (req, res, build, body, attempts) => {
     catch (error) { if (!controller.signal.aborted) logError(req, 'stream-cut', { record: served.modelId, message: error?.message, ms: Date.now() - startedAt }); /* the client left or the upstream cut the stream: what arrived is still billed below */ }
     if (type.includes('text/event-stream') && !controller.signal.aborted && !/response\.(completed|incomplete|failed)|\[DONE\]|message_stop|"type":"error"|event: error/.test(tail)) logError(req, 'stream-incomplete', { record: served.modelId, ms: Date.now() - startedAt, message: tail.slice(-200) });
     res.end();
-    if (meter) {
+    if (meter && type.includes('text/event-stream') && !controller.signal.aborted) {
+        meter.tokens(); // reads the usage the provider sent last
+        const out = meter.output(), seconds = (Date.now() - (firstAt ?? Date.now())) / 1000;
+        if (out >= 20 && seconds >= 0.5) noteSpeed(publicId(served.modelId), { tps: Math.round((out / seconds) * 10) / 10, ttftMs: (firstAt ?? startedAt) - startedAt, tokens: out });
+    }
+    if (meter && req.userId !== undefined) {
         const tokens = Math.round(meter.tokens() * (served.config.coefficient ?? 1)); // a record may count more (or less) than its real tokens against every limit; also when the client left early: the upstream still ran
         addUsage(req.userId, tokens);
         if (req.quota) addExtraUsage(req.userId, tokens);

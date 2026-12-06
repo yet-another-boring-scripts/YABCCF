@@ -8,7 +8,7 @@ import { splitKeys } from '../providers/services/key-list.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { PROVIDERS, checkEndpoint, createPrivate, findRecord, probe, removeRecord, setLive, setQuarantine } from './byok.js';
 import {
-    MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listFrozen, listGroups, listKeys, listUsers,
+    MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listFrozen, listGroups, listSpeeds, listKeys, listUsers,
     extraUsageToday, poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, unfreeze, updateUser, usageToday, usersInGroup,
 } from './production.db.js';
 
@@ -198,13 +198,14 @@ export function createAdminRouter({ instances }) {
     router.get('/records', wrap((req, res) => res.json({ records: PROVIDERS.flatMap((provider) => providerModelsDb.listCustomProviderModels(provider).map((record) => ({
         provider, recordId: record.recordId, modelId: record.modelId, name: record.model, upstreamId: record.config?.upstreamId ?? null, host: (() => { try { return new URL(record.config?.baseUrl).hostname; } catch { return ''; } })(), usable: Boolean(record.config?.baseUrl && record.config?.apiKey),
     }))) })));
+    router.get('/speeds', wrap((req, res) => res.json({ speeds: listSpeeds() })));
     router.post('/records/:provider/:recordId/ask', wrap(async (req, res) => {
         const record = poolRecord(req);
         const { system, prompt } = req.body ?? {};
         must(typeof prompt === 'string' && prompt.length > 0 && prompt.length < 4000 && (system === undefined || (typeof system === 'string' && system.length < 4000)), 400, 'prompt: a string under 4000 characters', 'BAD_REQUEST');
         const key = splitKeys(record.config?.apiKey)[0]; // one record can hold several keys; the first one stands for it
         must(record.config?.baseUrl && key, 400, 'The record has no endpoint or key', 'BAD_REQUEST');
-        res.json(await probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId }, prompt, { system, maxTokens: 4096, keep: 20_000, timeout: 150_000 }));
+        res.json(await probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId }, prompt, { system, maxTokens: Number.isInteger(req.body?.maxTokens) && req.body.maxTokens >= 1 && req.body.maxTokens <= 4096 ? req.body.maxTokens : 4096, keep: 20_000, timeout: req.body?.maxTokens <= 64 ? 20_000 : 150_000 }));
     }));
     router.patch('/records/:provider/:recordId', wrap((req, res) => {
         must(typeof req.body?.quarantine === 'boolean', 400, 'quarantine must be true or false', 'BAD_REQUEST');

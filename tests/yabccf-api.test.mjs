@@ -367,6 +367,26 @@ test('an error inside a 200 answer never reaches a user: before any content the 
     finally { production.setProductionMode(false); [failing, good, late].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });
 
+test('the speed of the last streamed answer of a model is kept (tokens per second and the wait for the first byte)', async () => {
+    const slow = http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: 'a' } }] })}\n\n`);
+            setTimeout(() => { res.write(`data: ${JSON.stringify({ choices: [], usage: { prompt_tokens: 5, completion_tokens: 100 } })}\n\ndata: [DONE]\n\n`); res.end(); }, 700);
+        });
+    });
+    await new Promise((resolve) => slow.listen(0, '127.0.0.1', resolve));
+    const record = db.providerModelsDb.createCustomProviderModel('codex', { id: 'speed-model#2', model: 'speed-model', config: { baseUrl: `http://127.0.0.1:${slow.address().port}/v1`, apiKey: 'V-KEY' } });
+    try {
+        await (await call('/v1/chat/completions', { apiKey: key, body: { model: 'speed-model', stream: true, messages: [{ role: 'user', content: 'hi' }] } })).text();
+        const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+        const row = production.listSpeeds().find((entry) => entry.model === 'speed-model');
+        assert.ok(row && row.tokens === 100 && row.tps > 50 && row.tps < 250 && row.ttftMs < 500, JSON.stringify(row));
+    }
+    finally { slow.close(); db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, ''); }
+});
+
 test('byok: the probe falls back to /responses when the upstream has chat/completions switched off', async () => {
     const fake = http.createServer((req, res) => {
         res.writeHead(req.url.endsWith('/responses') ? 200 : 400, { 'content-type': 'application/json' });

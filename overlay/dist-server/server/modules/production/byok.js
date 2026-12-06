@@ -65,7 +65,8 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         const reply = claude ? json?.content : json?.choices;
         const ok = res.ok && Array.isArray(reply);
         const text = ok ? (claude ? reply.map((block) => block.text ?? '').join('') : reply[0]?.message?.content ?? '') : '';
-        return { ok, status: res.status, text: String(text).slice(0, keep) };
+        // a provider that serves coding clients only: it is up, but this request cannot tell more
+        return { ok, status: res.status, text: String(text).slice(0, keep), ...(res.status === 403 && /client_not_allowed/.test(raw) ? { codingOnly: true } : {}) };
     }
     catch (error) {
         return { ok: false, status: 0, error: error.name === 'TimeoutError' ? 'timeout' : 'network' };

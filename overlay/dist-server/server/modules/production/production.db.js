@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS model_group_items (
         conn.exec('CREATE TABLE IF NOT EXISTS usage_daily (user_id INTEGER NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, requests INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (user_id, day))');
         conn.exec('CREATE TABLE IF NOT EXISTS balances (user_id INTEGER PRIMARY KEY, tokens INTEGER NOT NULL DEFAULT 0)');
         conn.exec('CREATE TABLE IF NOT EXISTS key_ips (user_id INTEGER NOT NULL, ip TEXT NOT NULL, seen INTEGER NOT NULL, PRIMARY KEY (user_id, ip))');
+        conn.exec('CREATE TABLE IF NOT EXISTS model_speed (model TEXT PRIMARY KEY, tps REAL NOT NULL, ttft_ms INTEGER NOT NULL, tokens INTEGER NOT NULL, at INTEGER NOT NULL)');
         conn.exec('CREATE TABLE IF NOT EXISTS frozen_users (user_id INTEGER PRIMARY KEY, at INTEGER NOT NULL, ips TEXT NOT NULL)');
         const groupColumns = new Set(conn.prepare('PRAGMA table_info(model_groups)').all().map((column) => column.name));
         for (const column of ['daily_tokens', 'pool_tokens', 'per_minute', 'concurrent', 'use_balance']) if (!groupColumns.has(column)) conn.exec(`ALTER TABLE model_groups ADD COLUMN ${column} INTEGER`);
@@ -325,3 +326,7 @@ export function noteIp(userId, ip, now = Date.now()) {
     conn.prepare('INSERT OR REPLACE INTO frozen_users (user_id, at, ips) VALUES (?, ?, ?)').run(userId, now, JSON.stringify(ips));
     return true;
 }
+
+/** The speed of the last real streamed answer of a model: output tokens per second after the first byte, and the wait for it. */
+export const noteSpeed = (model, { tps, ttftMs, tokens }) => db().prepare('INSERT OR REPLACE INTO model_speed (model, tps, ttft_ms, tokens, at) VALUES (?, ?, ?, ?, ?)').run(model, tps, ttftMs, tokens, Date.now());
+export const listSpeeds = () => db().prepare('SELECT model, tps, ttft_ms AS ttftMs, tokens, at FROM model_speed ORDER BY model').all();

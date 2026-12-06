@@ -502,6 +502,25 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         catch { code = 0; }
         return { model: publicName(modelId), ok: code >= 200 && code < 300, code, ms: Date.now() - started };
     }
+    /** Per public model: how many of its records answer a one-word request (a provider that serves coding clients only counts as answering, unsure). */
+    async function recordCounts() {
+        const counts = new Map();
+        try {
+            const queue = (await api('GET', '/records')).records.filter((record) => record.usable && !/^(byok-|quarantine:)/.test(record.modelId) && !/:ABK(#\d+)?$/i.test(record.modelId));
+            for (const record of queue) counts.set(publicName(record.modelId), { total: 0, alive: 0, unsure: 0, ...counts.get(publicName(record.modelId)) });
+            const work = [...queue];
+            await Promise.all(Array.from({ length: 6 }, async () => {
+                for (let record = work.shift(); record; record = work.shift()) {
+                    const reply = await api('POST', `/records/${record.provider}/${record.recordId}/ask`, { prompt: 'Reply with one word: ok', maxTokens: 16 }).catch(() => null);
+                    const entry = counts.get(publicName(record.modelId));
+                    entry.total += 1;
+                    if (reply?.ok || reply?.codingOnly) { entry.alive += 1; if (!reply.ok) entry.unsure += 1; }
+                }
+            }));
+        }
+        catch (error) { log.error?.(`status records: ${error.message}`); }
+        return counts;
+    }
     let scanning = null;
     function scan() {
         scanning ??= (async () => {
@@ -512,7 +531,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
                 const results = new Map();
                 // a few at a time: dozens of probes at once trip the upstreams' own rate limits and show false reds
                 await Promise.all(Array.from({ length: 3 }, async () => { for (let modelId = queue.shift(); modelId; modelId = queue.shift()) results.set(modelId, await probe(modelId, key)); }));
-                const rows = names.map((name) => results.get(name));
+                const counts = await recordCounts();
+                const speeds = new Map(((await api('GET', '/speeds').catch(() => null))?.speeds ?? []).map((speed) => [speed.model, speed.tps]));
+                const rows = names.map((name) => ({ ...results.get(name), ...counts.get(name), tps: speeds.get(name) }));
                 if (rows.some((row) => row.code === 401)) store.kv.set('probekey', ''); // the key was removed: make a new one next time
                 store.kv.set('status', JSON.stringify({ at: now(), rows }));
             }
@@ -531,7 +552,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         return rows.toSorted((a, b) => order.indexOf(family(a.model)) - order.indexOf(family(b.model)) || (b.model === main) - (a.model === main) || sizeOf(a.model) - sizeOf(b.model) || a.model.localeCompare(b.model, 'en', { numeric: true }));
     };
     const statusScreen = (saved) => {
-        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? '🟢' : '🔴'} <code>${esc(row.model)}</code> · ${row.ok ? `${row.ms} мс` : 'не отвечает'}`]);
+        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? (row.alive > 0 && row.alive === row.unsure ? '🟡' : '🟢') : '🔴'} <code>${esc(row.model)}</code>${row.total ? ` (${row.alive}/${row.total})` : ''} · ${row.ok ? `${row.tps ? `${row.tps} tps · ` : ''}${row.ms} мс` : 'не отвечает'}`]);
         const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
         return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 1} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`].join('\n');
     };
