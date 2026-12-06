@@ -132,7 +132,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
     async function api(method, route, body, retried = false) {
         if (!token) token = await login();
-        const res = await fetchImpl(`${config.serverUrl}/api/admin${route}`, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined });
+        const res = await fetchImpl(`${config.serverUrl}/api/admin${route}`, { method, headers: { authorization: `Bearer ${token}`, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(200_000) }); // an "ask" of the authenticity check takes minutes; a server that restarted must not hang the caller forever
         if ((res.status === 401 || res.status === 403) && !retried) {
             token = null;
             return api(method, route, body, true);

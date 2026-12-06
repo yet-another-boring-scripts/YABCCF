@@ -20,6 +20,7 @@ await cp(path.join(overlay, 'database'), path.join(root, 'server', 'modules', 'd
 await mkdir(path.join(root, 'server', 'modules', 'yabccf-api'), { recursive: true });
 await copyFile(path.join(overlay, 'yabccf-api', 'yabccf-api.routes.js'), path.join(root, 'server', 'modules', 'yabccf-api', 'yabccf-api.routes.js'));
 await copyFile(path.join(overlay, 'yabccf-api', 'gateway-plugins.js'), path.join(root, 'server', 'modules', 'yabccf-api', 'gateway-plugins.js'));
+await copyFile(path.join(overlay, 'yabccf-api', 'chat-responses.js'), path.join(root, 'server', 'modules', 'yabccf-api', 'chat-responses.js'));
 await copyFile(path.join(overlay, 'providers', 'services', 'key-list.js'), path.join(root, 'server', 'modules', 'providers', 'services', 'key-list.js'));
 await cp(path.join(overlay, 'production'), path.join(root, 'server', 'modules', 'production'), { recursive: true });
 await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
@@ -202,6 +203,53 @@ test('anti-abuse: a key used from more than 3 addresses in a day is frozen until
         assert.equal(production.isFrozen(user.id), false);
     }
     finally { production.setProductionMode(false); production.unfreeze(user.id); }
+});
+
+test('an upstream that only takes /responses still serves chat/completions clients, streamed or not, with tools', async () => {
+    const got = [];
+    const only = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (chunk) => { raw += chunk; });
+        req.on('end', () => {
+            const body = JSON.parse(raw);
+            got.push([req.url, body]);
+            if (req.url !== '/v1/responses') { res.writeHead(400, { 'content-type': 'application/json' }); return res.end('{"error":{"code":"chat_completions_disabled","message":"use /v1/responses"}}'); }
+            if (body.stream) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                const send = (event) => res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+                send({ type: 'response.created', response: { id: 'resp_1' } });
+                send({ type: 'response.output_text.delta', delta: 'Hel' });
+                send({ type: 'response.output_text.delta', delta: 'lo' });
+                send({ type: 'response.output_item.added', item: { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'lookup' } });
+                send({ type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '{"q":' });
+                send({ type: 'response.function_call_arguments.delta', item_id: 'fc_1', delta: '1}' });
+                send({ type: 'response.completed', response: { id: 'resp_1', usage: { input_tokens: 5, output_tokens: 7, total_tokens: 12 } } });
+                return res.end();
+            }
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ id: 'resp_2', status: 'completed', output: [{ type: 'message', content: [{ type: 'output_text', text: 'Hi there' }] }], usage: { input_tokens: 3, output_tokens: 2 } }));
+        });
+    });
+    await new Promise((resolve) => only.listen(0, '127.0.0.1', resolve));
+    const record = db.providerModelsDb.createCustomProviderModel('codex', { id: 'resp-only', model: 'resp-only', config: { baseUrl: `http://127.0.0.1:${only.address().port}/v1`, apiKey: 'R-KEY' } });
+    const messages = [{ role: 'system', content: 'be brief' }, { role: 'user', content: [{ type: 'text', text: 'hi' }] }, { role: 'assistant', content: null, tool_calls: [{ id: 'c0', type: 'function', function: { name: 'lookup', arguments: '{}' } }] }, { role: 'tool', tool_call_id: 'c0', content: 'done' }];
+    try {
+        const plain = await (await call('/v1/chat/completions', { apiKey: key, body: { model: 'resp-only', messages, max_tokens: 50, tools: [{ type: 'function', function: { name: 'lookup', parameters: { type: 'object' } } }] } })).json();
+        assert.deepEqual([plain.object, plain.choices[0].message.content, plain.choices[0].finish_reason, plain.usage.total_tokens], ['chat.completion', 'Hi there', 'stop', 5]);
+        const [, sent] = got.at(-1);
+        assert.deepEqual([sent.instructions, sent.max_output_tokens, sent.input.map((item) => item.type ?? item.role), sent.tools[0].name], ['be brief', 50, ['user', 'function_call', 'function_call_output'], 'lookup']);
+        assert.deepEqual(got.map(([url]) => url), ['/v1/chat/completions', '/v1/responses']); // refused once, then remembered
+        const stream = await (await call('/v1/chat/completions', { apiKey: key, body: { model: 'resp-only', messages, stream: true, stream_options: { include_usage: true } } })).text();
+        assert.deepEqual(got.map(([url]) => url), ['/v1/chat/completions', '/v1/responses', '/v1/responses']);
+        const chunks = stream.split('\n\n').filter((line) => line.startsWith('data: ') && !line.includes('[DONE]')).map((line) => JSON.parse(line.slice(6)));
+        assert.equal(chunks.map((chunk) => chunk.choices[0]?.delta?.content ?? '').join(''), 'Hello');
+        const call0 = chunks.flatMap((chunk) => chunk.choices[0]?.delta?.tool_calls ?? []);
+        assert.deepEqual([call0[0].id, call0[0].function.name, call0.map((part) => part.function.arguments).join('')], ['call_1', 'lookup', '{"q":1}']);
+        assert.equal(chunks.find((chunk) => chunk.choices[0]?.finish_reason)?.choices[0].finish_reason, 'tool_calls');
+        assert.equal(chunks.at(-1).usage.total_tokens, 12);
+        assert.ok(stream.trim().endsWith('data: [DONE]'));
+    }
+    finally { only.close(); db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, ''); }
 });
 
 // ---- bring your key: bot-managed private records (production/byok.js) ------------------------------------------------

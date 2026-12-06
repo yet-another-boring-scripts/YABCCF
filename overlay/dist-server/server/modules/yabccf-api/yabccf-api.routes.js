@@ -2,6 +2,7 @@ import express from 'express';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
+import { chatToResponses, responsesToChat, streamResponsesToChat } from './chat-responses.js';
 import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, noteIp, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
@@ -205,6 +206,9 @@ const isOut = (record) => {
 };
 const checking = (record) => { const entry = down.get(record.recordId); if (entry && Date.now() >= entry.until) entry.trial = Date.now(); };
 const chill = (record) => { if (!down.has(record.recordId) || Date.now() >= down.get(record.recordId).until) console.warn(`[yabccf-api] ${record.modelId} is out for ${DOWN_FOR / 1000} s`); down.set(record.recordId, { until: Date.now() + DOWN_FOR, trial: 0 }); };
+// Records whose upstream has chat/completions switched off ("use /v1/responses"): found out from its refusal, then used through chat-responses.js.
+const responsesOnly = new Set();
+const CHAT_OFF = /chat[_\s/.-]*completions?[_\s-]*(disabled|not supported|unsupported)|\/v1\/responses|responses api|not.{0,20}(supported|found).{0,40}chat/i;
 const rejected = (status) => status >= 400 && status < 500; // the request, endpoint or model was refused, not the key (the key statuses are handled before): only another provider is worth trying
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
@@ -215,6 +219,7 @@ const relay = async (req, res, build, body, attempts) => {
     res.on('close', () => controller.abort());
     const hidden = req.userId !== undefined; // admins see the real errors
     let upstream;
+    let translating = false; // the answer comes from /responses and goes back as a chat completion
     let served; // the record whose answer is relayed: its coefficient weighs the tokens
     let errorText = '';
     for (const [index, { record, key }] of keys.entries()) {
@@ -226,6 +231,7 @@ const relay = async (req, res, build, body, attempts) => {
         try {
             checking(record);
             const sent = build(record, key);
+            translating = Boolean(sent.translate);
             upstream = await fetch(sent.url, { method: 'POST', headers: sent.headers, body: JSON.stringify(sent.body), signal: attempt.signal });
         }
         catch (error) {
@@ -242,6 +248,12 @@ const relay = async (req, res, build, body, attempts) => {
         let refused = false;
         if (!upstream.ok) {
             errorText = await upstream.text().catch(() => '');
+            if (!translating && req.path === '/chat/completions' && rejected(upstream.status) && CHAT_OFF.test(errorText)) {
+                responsesOnly.add(record.recordId); // remembered until the next restart; this key is tried again at once, the Responses way
+                keys.splice(index + 1, 0, { record, key });
+                refused = true;
+                continue;
+            }
             const action = await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
             if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; }
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
@@ -266,10 +278,21 @@ const relay = async (req, res, build, body, attempts) => {
     if (!upstream.ok) return void res.end(errorText);
     const meter = req.userId !== undefined && upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
     try {
-        for await (const chunk of upstream.body ?? []) {
-            if (controller.signal.aborted) break;
-            meter?.feed(chunk);
-            res.write(chunk);
+        if (translating && type.includes('text/event-stream')) {
+            const raw = (async function* feed() { for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) return; meter?.feed(chunk); yield chunk; } })();
+            for await (const line of streamResponsesToChat(raw, body.model, { usage: Boolean(body.stream_options?.include_usage) })) res.write(line);
+        }
+        else if (translating) {
+            const text = await upstream.text();
+            meter?.feed(Buffer.from(text));
+            res.end(JSON.stringify(responsesToChat(JSON.parse(text), body.model)));
+        }
+        else {
+            for await (const chunk of upstream.body ?? []) {
+                if (controller.signal.aborted) break;
+                meter?.feed(chunk);
+                res.write(chunk);
+            }
         }
     }
     catch { /* the client left or the upstream cut the stream: what arrived is still billed below */ }
@@ -318,7 +341,13 @@ const handle = (protocol) => (req, res) => {
     const lists = (live.length ? live : records).map((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
     const attempts = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, round) => lists.map((list) => list[round]).filter(Boolean)).flat();
     const ordered = [...attempts.filter(({ key }) => !isCooling(key)), ...attempts.filter(({ key }) => isCooling(key))];
-    const build = (record, key) => ({ url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers: { ...identityOf(req), ...protocol.headers({ ...record.config, apiKey: key }, req) }, body: { ...body, model: record.config.upstreamId || record.modelId } });
+    const build = (record, key) => {
+        const model = record.config.upstreamId || record.modelId;
+        const headers = { ...identityOf(req), ...protocol.headers({ ...record.config, apiKey: key }, req) };
+        // An upstream that took only /responses before: a chat request is sent there in the Responses form and the answer is turned back (chat-responses.js).
+        if (protocol === OPENAI && responsesOnly.has(record.recordId)) return { translate: true, url: upstreamUrl(record.config.baseUrl, 'responses'), headers, body: chatToResponses({ ...body, model }) };
+        return { url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers, body: { ...body, model } };
+    };
     return relay(req, res, build, body, ordered).finally(release);
 };
 
