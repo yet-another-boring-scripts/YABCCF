@@ -18,10 +18,10 @@ const KEY_NAME = 'bot';
 // extra: tokens a day on the extra models (config.extraModels), a quota apart from the balance; no `extra` = no limit.
 // concurrent: requests that may run at once (parallel sub-agents count). unlimited: the group does not spend the balance.
 const DEFAULT_TIERS = {
-    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 10_000_000, extra: 50_000_000 },
-    2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 100_000_000, checkin: 5_000_000, extra: 400_000_000 },
-    3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 500_000_000, checkin: 50_000_000, extra: 1_500_000_000 },
-    4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 1_000_000_000, extra: 3_000_000_000 },
+    1: { name: 'Проба', group: 'Tier 1 Trial', concurrent: 1, grant: 2_000_000, extra: 5_000_000 },
+    2: { name: 'Участник', group: 'Tier 2 Member', concurrent: 1, grant: 10_000_000, checkin: 1_000_000, extra: 30_000_000 },
+    3: { name: 'Одобренный', group: 'Tier 3 Approved', concurrent: 1, grant: 50_000_000, checkin: 5_000_000, extra: 100_000_000 },
+    4: { name: 'Проверенный', group: 'Tier 4 Verified', concurrent: 2, weekly: 150_000_000, extra: 300_000_000 },
     5: { name: 'Безлимит', group: 'Tier 5 Paid', concurrent: 5, unlimited: true },
     6: { name: 'Безлимитище', group: 'Tier 6 Elite', concurrent: null, unlimited: true }, // not for sale and not on the list of tiers: the owner hands it to a few people
 };
@@ -91,6 +91,7 @@ export function configFromEnv(env = process.env) {
         // Frontier models: on the list above, but only tiers from frontierFrom up get them
         // ids of records on the Anthropic protocol (/v1/messages, Claude Code): they are put in the tiers too, next to the OpenAI ones above
         claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
+        modelTiers: {}, providerTiers: {}, // panel only: name -> first tier that has the model, endpoint host -> first tier that uses the provider
         frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
         byokEveryMs: env.BYOK_CHECK_MINUTES === undefined || env.BYOK_CHECK_MINUTES === '' ? 600_000 : int('BYOK_CHECK_MINUTES', 10) * 60_000, // how often each brought key is tried
@@ -255,12 +256,13 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const tierLines = () => [
         `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу, без заявки`,
         `2 · Участник: ${fmt(TIERS[2].grant)} сразу и ${fmt(TIERS[2].checkin)} в день за чекин. Нужно: ${config.tier2Days} дн. в боте${config.channels.length ? ' и подписка на каналы' : ''}`,
-        `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: заявка, решает владелец`,
+        `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: тир 2 и заявка, решает владелец`,
         `4 · Проверенный: ${fmt(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`,
         '5 · Безлимит: без лимита токенов, платный (⭐ Stars или крипта)',
         '🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает',
         '',
         `Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`,
+        'Чем выше тир, тем больше моделей и провайдеров открыто.',
         'Запрос = один вызов модели; агент с суб-агентами делает несколько сразу.',
     ].join('\n');
 
@@ -398,8 +400,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
 
     // ---- applications (tier 3 and 4) -------------------------------------------------------------------------------
     async function startForm(p, tier) {
-        if (!ownerId()) return say(p.tg_id, 'Приём заявок пока не настроен, попробуй позже.');
         if (p.base_tier >= tier) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
+        if (p.base_tier < 2) return say(p.tg_id, 'Заявки принимаются с тира 2. Сначала получи его: /upgrade.', menu);
+        if (!ownerId()) return say(p.tg_id, 'Приём заявок пока не настроен, попробуй позже.');
         const open = store.one("SELECT id FROM applications WHERE tg_id = ? AND status = 'pending'", p.tg_id);
         if (open) return say(p.tg_id, `Твоя заявка №${open.id} ещё на рассмотрении.`);
         const refused = store.one("SELECT decided FROM applications WHERE tg_id = ? AND tier = ? AND status = 'rejected' ORDER BY id DESC LIMIT 1", p.tg_id, tier);
@@ -454,7 +457,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     // ---- extra models and the API status ----------------------------------------------------------------------------
-    const modelsFor = (tier) => config.extraModels.filter((modelId) => tier >= config.frontierFrom || !config.frontierModels.includes(modelId));
+    const minTierOf = (modelId) => config.modelTiers[publicName(modelId)] ?? (config.frontierModels.includes(modelId) ? config.frontierFrom : 1);
+    const modelsFor = (tier) => config.extraModels.filter((modelId) => minTierOf(modelId) <= tier);
 
     /** Puts the extra models, each with its tier's daily quota, in every tier group (what the group held before stays). */
     async function pushModels() {
@@ -463,9 +467,11 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         for (const [tier, id] of Object.entries(groupIds)) {
             const group = groups.find((item) => item.id === id);
             if (!group) continue;
-            const keep = group.items.filter((item) => !item.dailyTokens && !config.extraModels.includes(item.modelId) && !config.claudeModels.includes(item.modelId));
+            const keep = group.items.filter((item) => !item.dailyTokens && item.provider !== 'except-host' && !config.extraModels.includes(item.modelId) && !config.claudeModels.includes(item.modelId));
             const quota = TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {};
-            const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...quota })), ...config.claudeModels.map((modelId) => ({ provider: 'claude', modelId, ...quota }))];
+            const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...quota })), ...config.claudeModels.filter((modelId) => minTierOf(modelId) <= Number(tier)).map((modelId) => ({ provider: 'claude', modelId, ...quota })),
+                // providers above this tier: the gateway keeps the group off their records
+                ...Object.entries(config.providerTiers).filter(([, from]) => from > Number(tier)).map(([host]) => ({ provider: 'except-host', modelId: host }))];
             if (shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor
         }
     }

@@ -108,3 +108,11 @@ Everyone gets a link `https://t.me/<bot>?start=ref<their id>`. A person who open
 After `refHours` (1 h), once the friend has made at least one request to the model and is a member of the tier-2 channels (`REQUIRED_CHANNELS`, checked at that moment; the bot must be an admin there), the inviter gets 100M tokens and the friend 50M. Paid once per friend; an inviter is paid for at most `refMax` (50) friends, the friend still gets the bonus; pending links expire after 14 days; a banned inviter or friend cancels it.
 Amounts, hours, the cap and the on/off switch are edited in `/admin` → 🤝 Рефералка (saved in the bot's database, not in env). The server's `/users/:id/usage` reports `totalRequests` for this (round 38 or later).
 Limits: it cannot tell one person with several Telegram accounts from several people; the conditions (an hour, channels, a request, the cap) only make farming slower.
+
+## Тиры: реформа
+
+- Токены: тир 1 — 2 млн, тир 2 — 10 млн (+1 млн за чек-ин), тир 3 — 50 млн (+5 млн), тир 4 — 150 млн в неделю; тир 5 и 6 без лимита.
+- Заявку (`/apply`) может подать только тир 2 и выше.
+- Модели открываются вместе с тиром: поле `model_tiers` в `/admin` (`имя=тир`). Не указанная модель — с тира 1, фронтир — с тира 4.
+- Провайдеры открываются вместе с тиром: поле `provider_tiers` (`хост=тир`). Ниже этого тира группа получает `except-host` для хоста.
+- Уже выданные балансы не уменьшались.

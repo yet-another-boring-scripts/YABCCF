@@ -62,6 +62,18 @@ export function createAdmin(ctx) {
         parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^[\w.#:-]{1,100}$/.test(name))) throw new Error('нужны id моделей через запятую'); return list; },
         write: (value) => { config.extraModels = value ?? []; }, after: () => pushModels(),
     });
+    // "name=tier" lists: from which tier a model is open (by public name) and from which tier a provider's records are used (by host of its endpoint)
+    const tierMap = (id, title, hint) => field(id, {
+        title, optional: true, read: () => (Object.keys(config[id === 'model_tiers' ? 'modelTiers' : 'providerTiers']).length ? Object.entries(config[id === 'model_tiers' ? 'modelTiers' : 'providerTiers']).map(([name, tier]) => `${name}=${tier}`).join(', ') : null),
+        parse: (text) => {
+            const entries = text.split(/[\s,]+/).filter(Boolean).map((item) => /^([^\s=,]{1,100})=([1-6])$/.exec(item));
+            if (!entries.length || entries.includes(null)) throw new Error(`нужно ${hint}=тир через запятую, тир от 1 до 6`);
+            return Object.fromEntries(entries.map(([, name, tier]) => [name, Number(tier)]));
+        },
+        write: (value) => { config[id === 'model_tiers' ? 'modelTiers' : 'providerTiers'] = value ?? {}; }, after: () => pushModels(),
+    });
+    tierMap('model_tiers', 'С какого тира открыта модель (имя=тир; не указана: 1, фронтир: 4)', 'имя модели');
+    tierMap('provider_tiers', 'С какого тира в ход идёт провайдер (хост эндпоинта=тир; не указан: 1)', 'хост');
     field('frontier_models', {
         title: 'Фронтир-модели: только с тира 4 (id из списка доп. моделей)', optional: true, read: () => (config.frontierModels.length ? config.frontierModels.join(', ') : null),
         parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^[\w.#:-]{1,100}$/.test(name))) throw new Error('нужны id моделей через запятую'); return list; },

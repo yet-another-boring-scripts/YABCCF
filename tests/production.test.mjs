@@ -755,15 +755,15 @@ test('bot: tier 2 after 3 days and the channels, then a daily check-in', async (
 
     w.state.clock += 3 * 86_400_000;
     text = await w.press(121, 'up:2');
-    assert.match(text, /Тир 2 · Участник: \+100 млн/);
+    assert.match(text, /Тир 2 · Участник: \+10 млн/);
     assert.deepEqual([(await w.account(121)).groupName, (await w.usage(121)).balance], ['Tier 2 Member', TIERS[1].grant + TIERS[2].grant]);
     assert.match(await w.press(121, 'up:2'), /уже тир/);
 
-    assert.match(await w.say(121, '/checkin'), /\+5 млн/);
+    assert.match(await w.say(121, '/checkin'), /\+1 млн/);
     assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[2].grant + TIERS[2].checkin);
     assert.match(await w.say(121, '/checkin'), /уже был/);
     w.state.clock += 86_400_000;
-    assert.match(await w.say(121, '/checkin'), /\+5 млн/); // the next UTC day
+    assert.match(await w.say(121, '/checkin'), /\+1 млн/); // the next UTC day
     assert.equal((await w.usage(121)).balance, TIERS[1].grant + TIERS[2].grant + 2 * TIERS[2].checkin);
 
     // a channel the bot cannot read is reported, never skipped
@@ -779,6 +779,9 @@ test('bot: tier 3 and 4 applications are decided only by the owner; tier 4 refil
     const w = world();
     await w.bot.prepare();
     await w.say(131, '/key');
+    assert.match(await w.say(131, '/apply'), /с тира 2/); // trial users cannot apply
+    w.state.clock += 3 * 86_400_000;
+    await w.press(131, 'up:2');
     assert.match(await w.say(131, '/apply'), /не настроен/); // nobody receives applications yet
     assert.equal(await w.say(900, '/owner wrong'), undefined);
     assert.match(await w.say(900, '/owner letmein'), /владелец/);
@@ -795,16 +798,18 @@ test('bot: tier 3 and 4 applications are decided only by the owner; tier 4 refil
     assert.match(await w.say(131, '/apply'), /на рассмотрении/);
 
     await w.press(131, 'app:ok:1'); // a stranger changes nothing
-    assert.equal((await w.account(131)).groupName, 'Tier 1 Trial');
+    assert.equal((await w.account(131)).groupName, 'Tier 2 Member');
     await w.press(900, 'app:ok:1');
-    assert.deepEqual([(await w.account(131)).groupName, (await w.usage(131)).balance], ['Tier 3 Approved', TIERS[1].grant + TIERS[3].grant]);
+    assert.deepEqual([(await w.account(131)).groupName, (await w.usage(131)).balance], ['Tier 3 Approved', TIERS[1].grant + TIERS[2].grant + TIERS[3].grant]);
     assert.match(w.last(131), /одобрена/);
     await w.press(900, 'app:ok:1'); // a second press does not pay again
-    assert.equal((await w.usage(131)).balance, TIERS[1].grant + TIERS[3].grant);
-    assert.match(await w.say(131, '/checkin'), /\+50 млн/);
+    assert.equal((await w.usage(131)).balance, TIERS[1].grant + TIERS[2].grant + TIERS[3].grant);
+    assert.match(await w.say(131, '/checkin'), /\+5 млн/);
 
     // a rejection waits a day, and /cancel drops a half-filled form
     await w.say(132, '/key');
+    w.state.clock += 3 * 86_400_000;
+    await w.press(132, 'up:2');
     await w.say(132, '/apply');
     await w.say(132, 'нужно');
     await w.press(900, 'app:no:2');
@@ -1037,14 +1042,14 @@ test('admin panel: only admins get it; tokens, tier, unlimited, ban and delete w
     assert.ok(w.buttons(900).includes('adm:users:all:0'));
     await w.press(900, 'adm:users:all:0');
     assert.ok(w.buttons(900).includes('adm:u:7111'));
-    assert.match(await w.press(900, 'adm:u:7111'), /Баланс: <b>10 млн<\/b>/);
+    assert.match(await w.press(900, 'adm:u:7111'), /Баланс: <b>2 млн<\/b>/);
 
     await w.press(900, 'adm:bal:7111:add');
     await w.say(900, '5m');
-    assert.equal((await w.usage(7111)).balance, 15e6);
+    assert.equal((await w.usage(7111)).balance, 7e6);
     await w.press(900, 'adm:bal:7111:sub');
     await w.say(900, '2m');
-    assert.equal((await w.usage(7111)).balance, 13e6);
+    assert.equal((await w.usage(7111)).balance, 5e6);
     await w.press(900, 'adm:bal:7111:set');
     await w.say(900, 'много');
     assert.match(w.last(900), /нужно число/);
@@ -1150,6 +1155,8 @@ test('admin panel: broadcast skips banned people, admins can be added, applicati
     await w.press(7213, 'adm:users:all:0');
     assert.ok(w.buttons(7213).includes('adm:u:7211'));
 
+    w.state.clock += 3 * 86_400_000;
+    await w.press(7211, 'up:2');
     await w.press(7211, 'apply:3');
     await w.say(7211, 'Нужен доступ для работы');
     const id = w.bot.store.one("SELECT id FROM applications WHERE status = 'pending'").id;
@@ -1361,14 +1368,14 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     await w.bot.prepare();
     const groups = (await admin('GET', '/groups')).json.groups;
     const quota = (name) => groups.find((group) => group.name === name).items.find((item) => item.modelId === 'extra-a')?.dailyTokens ?? null;
-    assert.deepEqual(['Tier 1 Trial', 'Tier 2 Member', 'Tier 3 Approved', 'Tier 4 Verified', 'Tier 5 Paid', 'Tier 6 Elite'].map(quota), [50_000_000, 400_000_000, 1_500_000_000, 3_000_000_000, null, null]);
+    assert.deepEqual(['Tier 1 Trial', 'Tier 2 Member', 'Tier 3 Approved', 'Tier 4 Verified', 'Tier 5 Paid', 'Tier 6 Elite'].map(quota), [5_000_000, 30_000_000, 100_000_000, 300_000_000, null, null]);
     const anthropic = (name) => groups.find((group) => group.name === name).items.some((item) => item.provider === 'claude' && item.modelId === 'extra-a#2');
     assert.deepEqual(['Tier 1 Trial', 'Tier 3 Approved', 'Tier 5 Paid', 'Tier 6 Elite'].map(anthropic), [true, true, true, true]); // the Anthropic-protocol record is in every tier
     const frontier = (name) => groups.find((group) => group.name === name).items.some((item) => item.modelId === 'extra-f');
     assert.deepEqual(['Tier 1 Trial', 'Tier 2 Member', 'Tier 3 Approved', 'Tier 4 Verified', 'Tier 5 Paid', 'Tier 6 Elite'].map(frontier), [false, false, false, true, true, true]); // frontier models start at tier 4
     assert.ok(groups.find((group) => group.name === 'Tier 5 Paid').items.some((item) => item.modelId === 'extra-a')); // unlimited tiers have the model without a quota
     await w.say(9200, '/key');
-    assert.match(await w.say(9200, '/me'), /Доп\. модели: сегодня 0 из 50 млн/);
+    assert.match(await w.say(9200, '/me'), /Доп\. модели: сегодня 0 из 5 млн/);
 
     const until = async (done) => { for (let i = 0; i < 100 && !done(); i++) await new Promise((resolve) => setTimeout(resolve, 50)); };
     const shown = () => w.texts(9200).findLast((text) => text.includes('Статус API'));
