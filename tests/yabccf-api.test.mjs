@@ -319,6 +319,20 @@ test('byok: the probe tells a working key from a refused one and never returns t
     finally { fake.closeAllConnections(); fake.close(); }
 });
 
+test('a record that refused what another record answered is skipped by the next requests (time to first token)', async () => {
+    const hits = { dead: 0, live: 0 };
+    const make = (name, status) => http.createServer((req, res) => { req.resume(); req.on('end', () => { hits[name] += 1; res.writeHead(status, { 'content-type': 'application/json' }); res.end(status === 200 ? '{"choices":[{"message":{"content":"ok"}}]}' : '{"error":{"message":"model unavailable"}}'); }); });
+    const dead = make('dead', 400), live = make('live', 200);
+    await Promise.all([dead, live].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    const rec = (id, server) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: 'skip-model', config: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'S-KEY' } });
+    const a = rec('skip-model#1', dead), b = rec('skip-model#2', live);
+    try {
+        for (let i = 0; i < 3; i += 1) assert.equal((await call('/v1/chat/completions', { apiKey: key, body: { model: 'skip-model', messages: [{ role: 'user', content: 'hi' }] } })).status, 200);
+        assert.deepEqual(hits, { dead: 1, live: 3 });
+    }
+    finally { dead.close(); live.close(); db.providerModelsDb.deleteCustomProviderModel('codex', a.recordId, ''); db.providerModelsDb.deleteCustomProviderModel('codex', b.recordId, ''); }
+});
+
 test('byok: the probe falls back to /responses when the upstream has chat/completions switched off', async () => {
     const fake = http.createServer((req, res) => {
         res.writeHead(req.url.endsWith('/responses') ? 200 : 400, { 'content-type': 'application/json' });

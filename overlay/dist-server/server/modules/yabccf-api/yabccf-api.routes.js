@@ -193,6 +193,7 @@ const meterOf = (stream, requestBytes) => {
 
 // A key that the upstream refuses (out of quota, revoked, rate limited) is left alone for a while and the next key of the model is tried.
 const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
+const STREAM_HEADER_WAIT = 15_000; // a stream's headers come before the first token, so a silent provider is dropped sooner (time to first token)
 const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
 // A record whose endpoint fails (5xx, no answer) is out for everyone for 120 s: requests go to the other records of the model without
@@ -222,12 +223,13 @@ const relay = async (req, res, build, body, attempts) => {
     let translating = false; // the answer comes from /responses and goes back as a chat completion
     let served; // the record whose answer is relayed: its coefficient weighs the tokens
     let errorText = '';
+    const turnedDown = []; // records that refused what another record then answered: out for a while, so the next requests skip them
     for (const [index, { record, key }] of keys.entries()) {
         served = record;
         const attempt = new AbortController();
         const giveUp = () => attempt.abort();
         controller.signal.addEventListener('abort', giveUp, { once: true });
-        const timer = index < keys.length - 1 ? setTimeout(giveUp, HEADER_WAIT) : null;
+        const timer = index < keys.length - 1 ? setTimeout(giveUp, body.stream === true ? STREAM_HEADER_WAIT : HEADER_WAIT) : null;
         try {
             checking(record);
             const sent = build(record, key);
@@ -259,10 +261,11 @@ const relay = async (req, res, build, body, attempts) => {
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
             else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; }
             else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
-            else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) refused = true; // the key is fine, but another provider of the model may take what this one rejects
+            else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) { refused = true; turnedDown.push(record); } // the key is fine, but another provider of the model may take what this one rejects
         }
         if (!refused || index === keys.length - 1) break;
     }
+    if (upstream?.ok) turnedDown.forEach(chill);
     if (hidden && !upstream.ok) {
         console.warn(`[yabccf-api] upstream ${upstream.status}: ${errorText.slice(0, 300)}`);
         // 401/402/403 are about the server's key, not the user's: a 502 keeps clients from blaming their own key.
