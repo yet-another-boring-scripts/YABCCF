@@ -158,3 +158,26 @@ test('an upstream error reaches the client with its status and body', async () =
     assert.equal(res.status, 429);
     assert.equal(await res.text(), '{"error":"slow down"}');
 });
+
+test('a group with an except-host item never reaches the records of that host', async () => {
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    const port = upstream.address().port;
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-partner#1', model: 'gpt-partner', config: { baseUrl: `${upstreamBase}/v1`, apiKey: 'P-BLOCKED' } });
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-partner#2', model: 'gpt-partner', config: { baseUrl: `http://localhost:${port}/v1`, apiKey: 'P-LOCALHOST' } });
+    const group = production.saveGroup(null, { name: 'Partner', items: [{ provider: 'codex', modelId: '*' }, { provider: 'except-host', modelId: '127.0.0.1' }], limits: { useBalance: false } });
+    const partner = production.createUser({ username: 'partner', passwordHash: 'x', role: 'api', groupId: group.id });
+    const partnerKey = db.apiKeysDb.createApiKey(partner.id, 'partner').apiKey;
+    production.setProductionMode(true);
+    try {
+        seen.length = 0;
+        for (let i = 0; i < 3; i += 1) assert.equal((await call('/v1/chat/completions', { apiKey: partnerKey, body: { model: 'gpt-partner', messages: [] } })).status, 200);
+        assert.deepEqual(seen.map((request) => request.headers.authorization), Array(3).fill('Bearer P-LOCALHOST'));
+        assert.equal((await call('/v1/chat/completions', { apiKey: partnerKey, body: { model: 'gpt-partner#1', messages: [] } })).status, 404);
+        const listed = (await (await call('/v1/models', { apiKey: partnerKey })).json()).data.map((model) => model.id);
+        assert.ok(listed.includes('gpt-partner'));
+        seen.length = 0;
+        assert.equal((await call('/v1/chat/completions', { apiKey: key, body: { model: 'gpt-partner#1', messages: [] } })).status, 200); // the admin still reaches it
+        assert.equal(seen[0].headers.authorization, 'Bearer P-BLOCKED');
+    }
+    finally { production.setProductionMode(false); }
+});

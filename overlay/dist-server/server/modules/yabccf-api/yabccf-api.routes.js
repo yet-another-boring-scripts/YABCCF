@@ -43,7 +43,11 @@ const publicId = (modelId) => modelId.replace(/#\d+$/, '');
 // A group that holds "name#2" also holds its siblings "name#3"... (other providers of the same model).
 const sibling = (item, record) => /#\d+$/.test(item.modelId) && /#\d+$/.test(record.modelId) && publicId(item.modelId) === publicId(record.modelId);
 const covers = (allowance, provider, record) => modelAllowed(allowance, provider, record.modelId) || allowance.some((item) => item.provider === provider && sibling(item, record));
-const reachable = (record, provider, allowance) => usable(record) && covers(allowance, provider, record);
+// A group item {provider: 'except-host', modelId: 'api.example.com'} keeps the group off every record that points at that host
+// (a partner's key must not loop back to the partner).
+const hostOf = (url) => { try { return new URL(url).hostname; } catch { return ''; } };
+const hostBlocked = (record, allowance) => Boolean(allowance?.some((item) => item.provider === 'except-host' && item.modelId === hostOf(record.config?.baseUrl)));
+const reachable = (record, provider, allowance) => usable(record) && covers(allowance, provider, record) && !hostBlocked(record, allowance);
 // The exact id wins; otherwise the first reachable model whose public name matches.
 // One public name may stand on several records ("name#1", "name#2": other providers or accounts of the same model); a request then
 // tries them in turn and falls over to the next when one fails. An exact id (also a plain "name" that exists) uses that record only.
