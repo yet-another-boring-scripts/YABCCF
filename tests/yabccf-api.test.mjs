@@ -2,6 +2,7 @@
 //   node --test tests/yabccf-api.test.mjs   (CLOUDCLI_APP=<path to @cloudcli-ai/cloudcli> if not the global install)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { copyFile, cp, mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -26,6 +27,7 @@ await cp(path.join(overlay, 'production'), path.join(root, 'server', 'modules', 
 await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
 
 const db = await import(pathToFileURL(path.join(root, 'server', 'modules', 'database', 'index.js')).href);
+process.env.YABCCF_ERROR_LOG = path.join(root, 'gateway-errors.jsonl');
 const { default: router } = await import(pathToFileURL(path.join(root, 'server', 'modules', 'yabccf-api', 'yabccf-api.routes.js')).href);
 const express = (await import(pathToFileURL(path.join(APP, 'node_modules', 'express', 'index.js')).href)).default;
 
@@ -357,6 +359,10 @@ test('an error inside a 200 answer never reaches a user: before any content the 
         assert.match(hidden, /Hello/);
         assert.doesNotMatch(hidden, /gateway_concurrency|ACC-77/);
         assert.match(hidden, /Ошибка на стороне провайдера/);
+        const logged = readFileSync(process.env.YABCCF_ERROR_LOG, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+        assert.ok(logged.some((entry) => entry.kind === 'stream-failed-before-content' && entry.record === 'err-model#1'));
+        assert.ok(logged.some((entry) => entry.kind === 'stream-error-event' && /ACC-77/.test(entry.message) && entry.user !== 'admin'));
+        assert.ok(!JSON.stringify(logged).includes(userKey));
     }
     finally { production.setProductionMode(false); [failing, good, late].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });

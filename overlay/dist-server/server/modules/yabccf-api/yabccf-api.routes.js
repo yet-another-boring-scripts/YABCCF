@@ -1,4 +1,7 @@
 import express from 'express';
+import { appendFileSync, renameSync, statSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
@@ -12,7 +15,18 @@ const router = express.Router();
 const ANTHROPIC_VERSION = '2023-06-01';
 
 const PROVIDER_ERROR = 'Ошибка на стороне провайдера, попробуйте позже';
-const apiError = (res, status, type, message) => res.status(status).json({ type: 'error', error: { type, message } });
+// Everything a user's request ran into goes to one JSON-lines file (who, which model and record, what the provider said): never keys or prompts.
+const ERROR_LOG = process.env.YABCCF_ERROR_LOG || path.join(os.homedir(), '.cloudcli', 'gateway-errors.jsonl');
+const ERROR_LOG_MAX = 20_000_000; // shortcut: one rolled-over file (.1), the older half is dropped, when more history is needed ship it elsewhere
+const logError = (req, kind, detail = {}) => {
+    try {
+        const line = JSON.stringify({ t: new Date().toISOString(), kind, user: req?.userId ?? 'admin', ip: req ? clientIp(req) : undefined, path: req?.path, model: req?.body?.model, ...detail, message: detail.message === undefined ? undefined : String(detail.message).slice(0, 400) });
+        try { if (statSync(ERROR_LOG).size > ERROR_LOG_MAX) renameSync(ERROR_LOG, `${ERROR_LOG}.1`); } catch { /* no file yet */ }
+        appendFileSync(ERROR_LOG, `${line}\n`);
+    }
+    catch { /* logging must never break a request */ }
+};
+const apiError = (res, status, type, message) => { logError(res.req, 'response', { status, type, message }); return res.status(status).json({ type: 'error', error: { type, message } }); };
 
 const clientKey = (req) => {
     const header = req.get('x-api-key');
@@ -237,17 +251,17 @@ const scrubBlock = (block) => /error|failed/.test(block) && parsed(block).some(f
     : block;
 const BLOCK_END = /\r?\n\r?\n/;
 /** A stream with failures hidden: error events are replaced by the plain provider message. */
-async function* scrubStream(body) {
+async function* scrubStream(body, onFailure) {
     const decoder = new TextDecoder();
     let text = '';
     for await (const chunk of body) {
         text += decoder.decode(chunk, { stream: true });
         const blocks = text.split(BLOCK_END);
         text = blocks.pop();
-        if (blocks.length) yield Buffer.from(`${blocks.map(scrubBlock).join('\n\n')}\n\n`);
+        if (blocks.length) yield Buffer.from(`${blocks.map((block) => { const out = scrubBlock(block); if (out !== block) onFailure?.(block); return out; }).join('\n\n')}\n\n`);
     }
     text += decoder.decode();
-    if (text) yield Buffer.from(scrubBlock(text));
+    if (text) { const out = scrubBlock(text); if (out !== text) onFailure?.(text); yield Buffer.from(out); }
 }
 /** Holds a stream until its first content or error: { failed, source }. A silent or failing start is "failed" (retry); source replays what was held. */
 async function peekStream(body, wait) {
@@ -283,6 +297,7 @@ async function peekStream(body, wait) {
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
 const relay = async (req, res, build, body, attempts) => {
     const keys = attempts.slice(0, KEY_TRIES);
+    const startedAt = Date.now();
     const controller = new AbortController();
     res.on('close', () => controller.abort());
     const hidden = req.userId !== undefined; // admins see the real errors
@@ -306,6 +321,7 @@ const relay = async (req, res, build, body, attempts) => {
         catch (error) {
             if (controller.signal.aborted) return;
             console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
+            logError(req, 'upstream-unreachable', { record: record.modelId, message: error.message });
             chill(record);
             coolDown(key, 30_000);
             if (index < keys.length - 1) continue; // another key or provider of the model may answer
@@ -332,12 +348,13 @@ const relay = async (req, res, build, body, attempts) => {
         }
         if (upstream.ok && hidden && index < keys.length - 1 && (upstream.headers.get('content-type') || '').includes('text/event-stream')) {
             const peeked = await peekStream(upstream.body ?? [], 30_000);
-            if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; }
+            if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); logError(req, 'stream-failed-before-content', { record: record.modelId }); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; }
             else upstream = { ok: true, status: upstream.status, headers: upstream.headers, body: peeked.source };
         }
         if (!refused || index === keys.length - 1) break;
     }
     if (upstream?.ok) turnedDown.forEach(chill);
+    if (!upstream.ok) logError(req, 'upstream', { record: served.modelId, status: upstream.status, message: errorText });
     if (hidden && !upstream.ok) {
         console.warn(`[yabccf-api] upstream ${upstream.status}: ${errorText.slice(0, 300)}`);
         // 401/402/403 are about the server's key, not the user's: a 502 keeps clients from blaming their own key.
@@ -351,10 +368,12 @@ const relay = async (req, res, build, body, attempts) => {
     const type = upstream.headers.get('content-type') || 'application/json';
     res.setHeader('content-type', type);
     if (!upstream.ok) return void res.end(errorText);
+    let tail = ''; // the end of the stream: a stream that stops without its closing event was cut
+    const watch = (chunk) => { tail = (tail + Buffer.from(chunk).toString('latin1')).slice(-600); };
     const meter = req.userId !== undefined && upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
     try {
         if (translating && type.includes('text/event-stream')) {
-            const raw = (async function* feed() { for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) return; meter?.feed(chunk); yield chunk; } })();
+            const raw = (async function* feed() { for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) return; watch(chunk); meter?.feed(chunk); yield chunk; } })();
             for await (const line of streamResponsesToChat(raw, body.model, { usage: Boolean(body.stream_options?.include_usage), errorMessage: hidden ? PROVIDER_ERROR : undefined })) res.write(line);
         }
         else if (translating) {
@@ -367,18 +386,20 @@ const relay = async (req, res, build, body, attempts) => {
             for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) break; meter?.feed(chunk); chunks.push(Buffer.from(chunk)); }
             const text = Buffer.concat(chunks).toString('utf8');
             let out = text;
-            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
+            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); logError(req, 'upstream-in-200', { record: served.modelId, message: text }); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
             res.write(out);
         }
         else {
-            for await (const chunk of hidden ? scrubStream(upstream.body ?? []) : upstream.body ?? []) {
+            for await (const chunk of hidden ? scrubStream(upstream.body ?? [], (block) => logError(req, 'stream-error-event', { record: served.modelId, message: block })) : upstream.body ?? []) {
                 if (controller.signal.aborted) break;
+                watch(chunk);
                 meter?.feed(chunk);
                 res.write(chunk);
             }
         }
     }
-    catch { /* the client left or the upstream cut the stream: what arrived is still billed below */ }
+    catch (error) { if (!controller.signal.aborted) logError(req, 'stream-cut', { record: served.modelId, message: error?.message, ms: Date.now() - startedAt }); /* the client left or the upstream cut the stream: what arrived is still billed below */ }
+    if (type.includes('text/event-stream') && !controller.signal.aborted && !/response\.(completed|incomplete|failed)|\[DONE\]|message_stop|"type":"error"|event: error/.test(tail)) logError(req, 'stream-incomplete', { record: served.modelId, ms: Date.now() - startedAt, message: tail.slice(-200) });
     res.end();
     if (meter) {
         const tokens = Math.round(meter.tokens() * (served.config.coefficient ?? 1)); // a record may count more (or less) than its real tokens against every limit; also when the client left early: the upstream still ran
