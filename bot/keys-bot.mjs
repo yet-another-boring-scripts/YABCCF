@@ -8,6 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { cryptoPay } from './crypto-pay.mjs';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
+import { createVerifier } from './verify.mjs';
 import { openStore } from './store.mjs';
 
 const DAY = 86_400_000;
@@ -654,6 +655,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
     const byok = createByok({ config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu });
+    const verifier = createVerifier({ api, store, notify, ownerId, button, esc, now, log });
 
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
@@ -664,6 +666,12 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
+        '/verify': async (p, text) => {
+            if (!admin.isAdmin(p.tg_id)) return undefined;
+            if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
+            void verifier.run(/dry/.test(text) ? { act: false } : {}).catch((error) => notify(p.tg_id, `Проверка упала: ${esc(error.message)}`));
+            return say(p.tg_id, 'Проверка запущена, отчёт придёт сюда (/verify dry: только отчёт, без карантина).');
+        },
         '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
     };
 
@@ -671,6 +679,11 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const [kind, a, b] = (query.data ?? '').split(':');
         if (kind === 'app') return decide(query, a, Number(b));
         if (kind === 'byok' && ['ok', 'no', 'ask'].includes(a)) return byok.decide(query, a, Number(b));
+        if (kind === 'vfy' && a === 'back') {
+            if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
+            await tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Возвращён' }).catch(() => {});
+            return verifier.back(query, b);
+        }
         if (kind === 'frz') {
             if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
             const person = store.one('SELECT * FROM people WHERE tg_id = ?', Number(a));
@@ -720,7 +733,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (command && commands[command]) {
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
             admin.clearAwait(p.tg_id);
-            await commands[command](p);
+            await commands[command](p, text);
             if (invited) await say(p.tg_id, `🤝 Тебя пригласил друг. ${refTerms()}`);
             return;
         }
@@ -786,6 +799,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
         });
         await byok.tick(each);
+        verifier.tick();
         // Anti-abuse: the server freezes a key used from more than 3 addresses a day; tell the person and the owner once per freeze.
         for (const row of (await api('GET', '/frozen')).frozen ?? []) {
             const person = store.one('SELECT * FROM people WHERE account_id = ?', row.userId);

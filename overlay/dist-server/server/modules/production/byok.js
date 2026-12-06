@@ -35,7 +35,7 @@ export async function checkEndpoint(raw) {
 }
 
 /** One tiny real request with the person's key. Never returns the upstream's error text (it may echo the key). */
-export async function probe({ provider, baseUrl, apiKey, authType, upstreamId }, prompt = 'Reply with the single word: ok') {
+export async function probe({ provider, baseUrl, apiKey, authType, upstreamId }, prompt = 'Reply with the single word: ok', { system, maxTokens = 64, keep = 500, timeout = 25_000 } = {}) {
     const claude = provider === 'claude';
     const root = baseUrl.replace(/\/+$/, '');
     const headers = claude
@@ -43,8 +43,8 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         : { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` };
     // redirect: a redirect could send the key (and the request) to another host
     const send = (limit) => fetch(`${/\/v1$/.test(root) ? root : `${root}/v1`}/${claude ? 'messages' : 'chat/completions'}`, {
-        method: 'POST', headers, redirect: 'manual', signal: AbortSignal.timeout(25_000),
-        body: JSON.stringify({ model: upstreamId, [limit]: 64, messages: [{ role: 'user', content: prompt }] }),
+        method: 'POST', headers, redirect: 'manual', signal: AbortSignal.timeout(timeout),
+        body: JSON.stringify({ model: upstreamId, [limit]: maxTokens, ...(system && claude ? { system } : {}), messages: [...(system && !claude ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }] }),
     });
     try {
         let res = await send('max_tokens');
@@ -55,7 +55,7 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         const reply = claude ? json?.content : json?.choices;
         const ok = res.ok && Array.isArray(reply);
         const text = ok ? (claude ? reply.map((block) => block.text ?? '').join('') : reply[0]?.message?.content ?? '') : '';
-        return { ok, status: res.status, text: String(text).slice(0, 500) };
+        return { ok, status: res.status, text: String(text).slice(0, keep) };
     }
     catch (error) {
         return { ok: false, status: 0, error: error.name === 'TimeoutError' ? 'timeout' : 'network' };
@@ -81,3 +81,9 @@ export function setLive(record, live) {
 
 export const createPrivate = (provider, name, config) => providerModelsDb.createCustomProviderModel(provider, { id: `${PRIVATE_PREFIX}${randomBytes(4).toString('hex')}`, model: name, config });
 export const removeRecord = (record) => providerModelsDb.deleteCustomProviderModel(record.provider, record.recordId, '');
+
+// A provider that failed the authenticity check is parked under "quarantine:<id>": no request name matches it and the gateway skips it (see `reachable`). Putting it back restores the id.
+export const QUARANTINE = 'quarantine:';
+export const setQuarantine = (record, on) => (on === record.modelId.startsWith(QUARANTINE)
+    ? record
+    : providerModelsDb.updateCustomProviderModel(record.provider, record.recordId, { id: on ? `${QUARANTINE}${record.modelId}` : record.modelId.slice(QUARANTINE.length), model: record.model }));

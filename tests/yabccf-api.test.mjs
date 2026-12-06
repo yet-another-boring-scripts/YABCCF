@@ -214,6 +214,47 @@ test('byok: an endpoint must be https, carry no login and not point into a priva
     assert.equal((await byok.checkEndpoint('https://1.1.1.1/v1')).hostname, '1.1.1.1');
 });
 
+test('authenticity check: the probe can carry a system prompt and a long answer; a quarantined record is out of reach for everyone', async () => {
+    const asked = [];
+    const fake = http.createServer((req, res) => {
+        let raw = '';
+        req.on('data', (chunk) => { raw += chunk; });
+        req.on('end', () => {
+            asked.push(JSON.parse(raw));
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify({ choices: [{ message: { content: '7, '.repeat(1000) } }], content: [{ text: 'claude says 7' }] }));
+        });
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://127.0.0.1:${fake.address().port}`;
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    try {
+        const long = await byok.probe({ provider: 'codex', baseUrl, apiKey: 'K-AUTH', upstreamId: 'm' }, 'give numbers', { system: 'be random', maxTokens: 4096, keep: 20_000 });
+        assert.equal(long.text.length, 3000);
+        assert.deepEqual([asked[0].max_tokens, asked[0].messages.map((m) => m.role)], [4096, ['system', 'user']]);
+        await byok.probe({ provider: 'claude', baseUrl, apiKey: 'K-AUTH', upstreamId: 'm' }, 'hi', { system: 'be random' });
+        assert.deepEqual([asked[1].system, asked[1].messages.map((m) => m.role)], ['be random', ['user']]);
+    }
+    finally { fake.close(); }
+
+    const record = db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-auth#1', model: 'gpt-auth', config: { baseUrl: `${upstreamBase}/v1`, apiKey: 'Q-KEY' } });
+    const star = production.saveGroup(null, { name: 'Star', items: [{ provider: 'codex', modelId: '*' }], limits: { useBalance: false } });
+    const user = production.createUser({ username: 'star-user', passwordHash: 'x', role: 'user', groupId: star.id });
+    const starKey = db.apiKeysDb.createApiKey(user.id, 'k').apiKey;
+    production.setProductionMode(true);
+    try {
+        const listed = async () => (await (await call('/v1/models', { apiKey: starKey })).json()).data.map((model) => model.id);
+        assert.ok((await listed()).includes('gpt-auth'));
+        const parked = byok.setQuarantine(record, true);
+        assert.equal(parked.modelId, 'quarantine:gpt-auth#1');
+        assert.equal((await listed()).some((id) => id.includes('gpt-auth')), false);
+        for (const apiKey of [starKey, key]) assert.equal((await call('/v1/chat/completions', { apiKey, body: { model: 'quarantine:gpt-auth#1', messages: [] } })).status, 404);
+        assert.equal(byok.setQuarantine(parked, false).modelId, 'gpt-auth#1');
+        assert.ok((await listed()).includes('gpt-auth'));
+    }
+    finally { production.setProductionMode(false); db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, ''); }
+});
+
 test('byok: the probe tells a working key from a refused one and never returns the upstream error text', async () => {
     const fake = http.createServer((req, res) => {
         res.writeHead(req.headers.authorization === 'Bearer GOOD-KEY' ? 200 : 401, { 'content-type': 'application/json' });

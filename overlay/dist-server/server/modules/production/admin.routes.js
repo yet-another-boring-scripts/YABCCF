@@ -4,8 +4,9 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import express from 'express';
 import { authenticateToken } from '../auth/auth.middleware.js';
+import { splitKeys } from '../providers/services/key-list.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
-import { PROVIDERS, checkEndpoint, createPrivate, findRecord, probe, removeRecord, setLive } from './byok.js';
+import { PROVIDERS, checkEndpoint, createPrivate, findRecord, probe, removeRecord, setLive, setQuarantine } from './byok.js';
 import {
     MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listFrozen, listGroups, listKeys, listUsers,
     extraUsageToday, poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, unfreeze, updateUser, usageToday, usersInGroup,
@@ -186,6 +187,28 @@ export function createAdminRouter({ instances }) {
     router.delete('/byok/:recordId', wrap((req, res) => {
         removeRecord(byokRecord(req));
         res.json({ ok: true });
+    }));
+
+    // Authenticity check of the pool (the bot runs it daily): the records without their keys, one real request through a record, and quarantine.
+    const poolRecord = (req) => {
+        const record = PROVIDERS.includes(req.params.provider) ? providerModelsDb.getCustomProviderModel(req.params.provider, req.params.recordId) : null;
+        must(record, 404, 'No such record', 'NOT_FOUND');
+        return record;
+    };
+    router.get('/records', wrap((req, res) => res.json({ records: PROVIDERS.flatMap((provider) => providerModelsDb.listCustomProviderModels(provider).map((record) => ({
+        provider, recordId: record.recordId, modelId: record.modelId, name: record.model, upstreamId: record.config?.upstreamId ?? null, host: (() => { try { return new URL(record.config?.baseUrl).hostname; } catch { return ''; } })(), usable: Boolean(record.config?.baseUrl && record.config?.apiKey),
+    }))) })));
+    router.post('/records/:provider/:recordId/ask', wrap(async (req, res) => {
+        const record = poolRecord(req);
+        const { system, prompt } = req.body ?? {};
+        must(typeof prompt === 'string' && prompt.length > 0 && prompt.length < 4000 && (system === undefined || (typeof system === 'string' && system.length < 4000)), 400, 'prompt: a string under 4000 characters', 'BAD_REQUEST');
+        const key = splitKeys(record.config?.apiKey)[0]; // one record can hold several keys; the first one stands for it
+        must(record.config?.baseUrl && key, 400, 'The record has no endpoint or key', 'BAD_REQUEST');
+        res.json(await probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId }, prompt, { system, maxTokens: 4096, keep: 20_000, timeout: 150_000 }));
+    }));
+    router.patch('/records/:provider/:recordId', wrap((req, res) => {
+        must(typeof req.body?.quarantine === 'boolean', 400, 'quarantine must be true or false', 'BAD_REQUEST');
+        res.json({ modelId: setQuarantine(poolRecord(req), req.body.quarantine).modelId });
     }));
 
     // What can be put in a group: the providers, and the custom models that /v1 can serve.
