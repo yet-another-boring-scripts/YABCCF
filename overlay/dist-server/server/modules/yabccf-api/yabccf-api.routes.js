@@ -218,6 +218,67 @@ const responsesOnly = new Set();
 const CHAT_OFF = /chat[_\s/.-]*completions?[_\s-]*(disabled|not supported|unsupported)|\/v1\/responses|responses api|not.{0,20}(supported|found).{0,40}chat/i;
 const rejected = (status) => status >= 400 && status < 500; // the request, endpoint or model was refused, not the key (the key statuses are handled before): only another provider is worth trying
 
+
+// An upstream can fail inside a 200 answer too (a stream's "error" or "response.failed" event, say "gateway_concurrency_limit"): users must not see
+// its text, and a failure before the first content is retried on the next key like any other refusal.
+const GENERIC = { code: 'upstream_error', message: PROVIDER_ERROR };
+const failure = (json) => json?.type === 'error' || json?.type === 'response.failed' || Boolean(json?.error && typeof json.error === 'object' && !json.choices && !json.output && !json.content);
+const scrubJson = (json) => {
+    if (json?.type === 'response.failed') return { ...json, response: { ...json.response, error: GENERIC } };
+    if (json?.type === 'error') return { type: 'error', error: { type: 'overloaded_error', ...GENERIC }, ...GENERIC };
+    return failure(json) ? { error: { type: 'overloaded_error', ...GENERIC } } : json;
+};
+const dataOf = (block) => block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim());
+const parsed = (block) => dataOf(block).map((text) => { try { return JSON.parse(text); } catch { return null; } });
+const PREAMBLE = new Set(['response.created', 'response.in_progress', 'message_start', 'ping']);
+const idle = (json) => PREAMBLE.has(json?.type) || (Array.isArray(json?.choices) && json.choices.every((choice) => !choice.finish_reason && !choice.delta?.content && !choice.delta?.tool_calls && !choice.delta?.reasoning_content && !choice.delta?.reasoning));
+const scrubBlock = (block) => /error|failed/.test(block) && parsed(block).some(failure)
+    ? block.split(/\r?\n/).map((line) => { if (!line.startsWith('data:')) return line; try { return `data: ${JSON.stringify(scrubJson(JSON.parse(line.slice(5))))}`; } catch { return line; } }).join('\n')
+    : block;
+const BLOCK_END = /\r?\n\r?\n/;
+/** A stream with failures hidden: error events are replaced by the plain provider message. */
+async function* scrubStream(body) {
+    const decoder = new TextDecoder();
+    let text = '';
+    for await (const chunk of body) {
+        text += decoder.decode(chunk, { stream: true });
+        const blocks = text.split(BLOCK_END);
+        text = blocks.pop();
+        if (blocks.length) yield Buffer.from(`${blocks.map(scrubBlock).join('\n\n')}\n\n`);
+    }
+    text += decoder.decode();
+    if (text) yield Buffer.from(scrubBlock(text));
+}
+/** Holds a stream until its first content or error: { failed, source }. A silent or failing start is "failed" (retry); source replays what was held. */
+async function peekStream(body, wait) {
+    const iterator = body[Symbol.asyncIterator]();
+    let pending = null;
+    const pull = () => { if (!pending) pending = iterator.next().finally(() => { pending = null; }); return pending; };
+    const decoder = new TextDecoder();
+    const held = [];
+    let text = '', failed = false, settled = false, stop;
+    const timeout = new Promise((resolve) => { stop = setTimeout(() => resolve({ timeout: true }), wait); });
+    try {
+        while (!failed && !settled) {
+            const step = await Promise.race([pull(), timeout]).catch(() => ({ done: true }));
+            if (step.timeout) { failed = true; break; }
+            if (step.done) break;
+            held.push(step.value);
+            text += decoder.decode(step.value, { stream: true });
+            const blocks = text.split(BLOCK_END);
+            text = blocks.pop();
+            for (const block of blocks) {
+                const events = parsed(block).filter(Boolean);
+                if (/^event:\s*error/m.test(block) || events.some(failure)) failed = true;
+                else if (events.some((json) => !idle(json))) settled = true;
+            }
+        }
+    }
+    finally { clearTimeout(stop); }
+    async function* source() { yield* held; for (;;) { const step = await pull(); if (step.done) return; yield step.value; } }
+    return { failed, source: source(), cancel: () => iterator.return?.() };
+}
+
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
 const relay = async (req, res, build, body, attempts) => {
@@ -269,6 +330,11 @@ const relay = async (req, res, build, body, attempts) => {
             else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
             else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) { refused = true; turnedDown.push(record); } // the key is fine, but another provider of the model may take what this one rejects
         }
+        if (upstream.ok && hidden && index < keys.length - 1 && (upstream.headers.get('content-type') || '').includes('text/event-stream')) {
+            const peeked = await peekStream(upstream.body ?? [], 30_000);
+            if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; }
+            else upstream = { ok: true, status: upstream.status, headers: upstream.headers, body: peeked.source };
+        }
         if (!refused || index === keys.length - 1) break;
     }
     if (upstream?.ok) turnedDown.forEach(chill);
@@ -289,15 +355,23 @@ const relay = async (req, res, build, body, attempts) => {
     try {
         if (translating && type.includes('text/event-stream')) {
             const raw = (async function* feed() { for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) return; meter?.feed(chunk); yield chunk; } })();
-            for await (const line of streamResponsesToChat(raw, body.model, { usage: Boolean(body.stream_options?.include_usage) })) res.write(line);
+            for await (const line of streamResponsesToChat(raw, body.model, { usage: Boolean(body.stream_options?.include_usage), errorMessage: hidden ? PROVIDER_ERROR : undefined })) res.write(line);
         }
         else if (translating) {
             const text = await upstream.text();
             meter?.feed(Buffer.from(text));
             res.end(JSON.stringify(responsesToChat(JSON.parse(text), body.model)));
         }
+        else if (hidden && !type.includes('text/event-stream')) {
+            const chunks = [];
+            for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) break; meter?.feed(chunk); chunks.push(Buffer.from(chunk)); }
+            const text = Buffer.concat(chunks).toString('utf8');
+            let out = text;
+            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
+            res.write(out);
+        }
         else {
-            for await (const chunk of upstream.body ?? []) {
+            for await (const chunk of hidden ? scrubStream(upstream.body ?? []) : upstream.body ?? []) {
                 if (controller.signal.aborted) break;
                 meter?.feed(chunk);
                 res.write(chunk);

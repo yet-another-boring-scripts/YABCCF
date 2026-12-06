@@ -49,7 +49,7 @@ export function responsesToChat(response, model) {
 }
 
 /** The upstream's event stream (bytes) -> chat.completion.chunk lines; `usage` adds the usage chunk clients ask for with stream_options. */
-export async function* streamResponsesToChat(chunks, model, { usage = false } = {}) {
+export async function* streamResponsesToChat(chunks, model, { usage = false, errorMessage } = {}) {
     const decoder = new TextDecoder();
     const toolIndex = new Map(); // item id -> tool call index
     let buffer = '', id = `chatcmpl-${Date.now()}`, started = false, calls = 0;
@@ -76,7 +76,7 @@ export async function* streamResponsesToChat(chunks, model, { usage = false } = 
                 out += 'data: [DONE]\n\n';
                 break;
             }
-            case 'response.failed': case 'error': out += `data: ${JSON.stringify({ error: { message: event.response?.error?.message ?? event.message ?? 'The upstream failed', type: 'api_error' } })}\n\ndata: [DONE]\n\n`; break;
+            case 'response.failed': case 'error': out += `data: ${JSON.stringify({ error: { message: errorMessage ?? event.response?.error?.message ?? event.message ?? 'The upstream failed', type: 'api_error' } })}\n\ndata: [DONE]\n\n`; break;
             default: break;
         }
         return out;
