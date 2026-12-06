@@ -38,7 +38,13 @@ const clientIp = (req) => {
 router.use((req, res, next) => {
     const key = clientKey(req);
     const user = key.startsWith('ck_') ? apiKeysDb.validateApiKey(key) : undefined;
-    if (!user) return apiError(res, 401, 'authentication_error', 'Invalid API key.');
+    if (!user) {
+        // Says what to check (a cut-off paste, a key replaced by /newkey, a disabled account) without ever echoing the key.
+        console.warn(`[yabccf-api] 401: ${key ? (key.startsWith('ck_') ? 'unknown or disabled ck_ key' : 'not a ck_ key') : 'no key'}`);
+        return apiError(res, 401, 'authentication_error', key.startsWith('ck_')
+            ? 'Invalid API key. It is not known (a cut-off paste?), was replaced by /newkey, or the account is disabled. Send /key to the keys bot to see the current one.'
+            : 'Invalid API key. Keys start with "ck_": paste the whole key from the keys bot.');
+    }
     // Production Server mode: a user's key reaches only the models of their group (admins: all). Off: only admins' keys work.
     req.allowance = null;
     req.limited = null; // {userId, ...group limits} for a user whose group has limits; admins are never limited

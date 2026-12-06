@@ -92,6 +92,8 @@ test('requests need a ck_ key from Settings, in x-api-key or as a Bearer token',
     assert.equal((await call('/v1/models')).status, 401);
     assert.equal((await call('/v1/models', { apiKey: 'sk-other' })).status, 401);
     assert.equal((await call('/v1/models', { apiKey: 'ck_wrong' })).status, 401);
+    assert.match((await (await call('/v1/models', { apiKey: 'ck_wrong' })).json()).error.message, /newkey/);
+    assert.match((await (await call('/v1/models', { apiKey: 'sk-other' })).json()).error.message, /start with "ck_"/);
     assert.equal((await call('/v1/models', { apiKey: key })).status, 200);
     assert.equal((await call('/v1/models', { headers: { authorization: `Bearer ${key}` } })).status, 200);
 });
