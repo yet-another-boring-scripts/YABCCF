@@ -646,7 +646,6 @@ const { createBot, configFromEnv, TIERS } = await import(pathToFileURL(path.join
 const { parseTokens } = await import(pathToFileURL(path.join(here, '..', 'bot', 'admin.mjs')).href);
 let solReady = false; // created on first use: earlier tests list the models of codex and must not see it
 const channelMembers = new Set();
-const cryptoState = { status: 'active', invoices: 0 };
 const quiet = { info() {}, warn() {}, error() {} };
 
 /** One bot with its own memory, a Telegram that records everything, and a clock the test moves. */
@@ -667,6 +666,7 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
     const restarts = [];
     const tg = async (method, params) => {
         calls.push({ method, params });
+        if (method === 'sendMessage' && state.blockedChats?.has(params.chat_id)) throw Object.assign(new Error('telegram sendMessage: Forbidden: bot was blocked by the user'), { code: 403 });
         if (method === 'getMe') return { username: 'KeysTestBot' };
         if (method === 'getChatMember') {
             if (params.chat_id === '@broken') throw new Error('chat not found');
@@ -675,12 +675,6 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
         return {};
     };
     const fetchImpl = async (url, init) => {
-        if (String(url).startsWith('https://pay.example.test')) {
-            const method = String(url).split('/').pop();
-            if (method === 'createInvoice') return Response.json({ ok: true, result: { invoice_id: ++cryptoState.invoices, bot_invoice_url: `https://t.me/CryptoBot?start=IV${cryptoState.invoices}`, status: 'active' } });
-            const ids = JSON.parse(init.body).invoice_ids.split(',');
-            return Response.json({ ok: true, result: { items: ids.map((id) => ({ invoice_id: Number(id), status: cryptoState.status })) } });
-        }
         if (String(url).includes('/api/admin/byok')) { // the server side of "bring your key" is tested in yabccf-api.test.mjs; here the bot talks to a stand-in
             state.byokCalls.push([init.method, String(url).split('/api/admin')[1], init.body ? JSON.parse(init.body) : null]);
             return state.byokReply(init.method, String(url));
@@ -905,29 +899,49 @@ test('bot: Stars pay for unlimited and extra slots, nothing is applied twice, an
     assert.equal((await ask(key, 'hi')).status, 200); // the old balance is still there
 });
 
-test('bot: crypto invoices are polled; an unpaid one expires', async () => {
-    const w = world({ CRYPTO_PAY_TOKEN: 'cp-token', CRYPTO_PAY_URL: 'https://pay.example.test/api', PRICE_USDT: '4.5' });
+test('bot: digital goods are sold for Stars only; a crypto token in the env opens nothing', async () => {
+    const w = world({ CRYPTO_PAY_TOKEN: 'cp-token', PRICE_USDT: '4.5' });
     await w.bot.prepare();
     await w.say(151, '/key');
     await w.say(151, '/buy');
-    assert.deepEqual(w.buttons(151), ['buy:unlimited:stars', 'buy:unlimited:crypto', 'buy:slot:stars']);
-    cryptoState.status = 'active';
+    assert.deepEqual(w.buttons(151), ['buy:unlimited:stars', 'buy:slot:stars']);
     await w.press(151, 'buy:unlimited:crypto');
-    assert.match(w.buttons(151)[0], /^https:\/\/t\.me\/CryptoBot\?start=IV\d+$/);
-    await w.bot.tick();
-    assert.equal((await w.account(151)).groupName, 'Tier 1 Trial'); // still unpaid
-    cryptoState.status = 'paid';
-    await w.bot.tick();
-    assert.equal((await w.account(151)).groupName, 'Tier 5 Paid');
-    const until = w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 151').paid_until;
-    await w.bot.tick();
-    assert.equal(w.bot.store.one('SELECT paid_until FROM people WHERE tg_id = 151').paid_until, until); // counted once
+    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM payments').n, 0);
+});
 
-    cryptoState.status = 'active';
-    await w.press(151, 'buy:unlimited:crypto');
-    cryptoState.status = 'expired';
-    await w.bot.tick();
-    assert.equal(w.bot.store.one("SELECT COUNT(*) AS n FROM payments WHERE status = 'expired'").n, 1);
+test('bot: /privacy tells what is kept, /paysupport reaches the owner, /forget deletes a person after a confirmation', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(9500, '/owner letmein');
+    await w.say(160, '/key');
+    assert.match(await w.say(160, '/privacy'), /сторонним провайдерам/);
+    assert.match(await w.say(160, '/paysupport'), /paysupport что случилось/);
+    await w.say(160, '/paysupport платёж не дошёл');
+    assert.ok(w.calls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 9500 && /платёж не дошёл/.test(c.params.text)));
+    await w.say(160, '/forget');
+    assert.ok(w.bot.store.one('SELECT tg_id FROM people WHERE tg_id = 160'), 'nothing is deleted before the confirmation');
+    await w.press(160, 'forget:no');
+    assert.ok(w.bot.store.one('SELECT tg_id FROM people WHERE tg_id = 160'));
+    await w.press(160, 'forget:yes');
+    assert.equal(w.bot.store.one('SELECT tg_id FROM people WHERE tg_id = 160'), undefined);
+});
+
+test('bot: a person who blocked the bot is not written to again until they write first', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(9501, '/owner letmein');
+    await w.say(162, '/key');
+    w.state.blockedChats = new Set([9501]);
+    const toOwner = () => w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 9501).length;
+    const before = toOwner();
+    await w.say(162, '/paysupport первый вопрос');
+    assert.equal(toOwner(), before + 1); // tried once, Telegram said "blocked"
+    await w.say(162, '/paysupport второй вопрос');
+    assert.equal(toOwner(), before + 1); // no second try
+    w.state.blockedChats = new Set();
+    await w.say(9501, '/me'); // they are back
+    await w.say(162, '/paysupport третий вопрос');
+    assert.equal(toOwner(), before + 3); // the answer to /me and the new question
 });
 
 test('bot: tokens decided while the server is unreachable are credited later; closed sign-ups; adopted and disabled accounts', async () => {
@@ -1098,15 +1112,6 @@ test('admin panel: settings apply at once, survive a restart, and tier limits re
     assert.ok(w.buttons(7121).includes('buy:unlimited:stars'));
     assert.match(w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 7121).at(-1).params.reply_markup.inline_keyboard.flat().map((b) => b.text).join(' '), /777 ⭐/);
 
-    await w.press(900, 'adm:set:price_unlimited_usdt');
-    await w.say(900, '4,5');
-    assert.ok(!w.buttons(7121).includes('buy:unlimited:crypto'));
-    await w.press(900, 'adm:set:crypto_token');
-    await w.say(900, 'cp-secret-token-123');
-    assert.ok(w.calls.some((c) => c.method === 'deleteMessage'), 'a message with a token is deleted');
-    await w.say(7121, '/buy');
-    assert.ok(w.buttons(7121).includes('buy:unlimited:crypto'));
-    assert.doesNotMatch(await w.press(900, 'adm:env'), /cp-secret-token-123/);
 
     await w.press(900, 'adm:set:t4_concurrent');
     await w.say(900, '3');
@@ -1266,7 +1271,7 @@ test('tier 6: only the owner hands it out, it never ends or is bought, and it ne
 });
 
 test('referrals: both are paid after the wait, a request and the channels; once, with a cap, never for self, old users or a banned inviter', async () => {
-    const w = world({ REQUIRED_CHANNELS: '@news' });
+    const w = world({ REQUIRED_CHANNELS: '@news', REF_ON: '1' });
     [9100, 9101, 9102, 9103].forEach((id) => channelMembers.add(id));
     await w.bot.prepare();
     await w.say(9000, '/owner letmein');

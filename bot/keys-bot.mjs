@@ -5,7 +5,6 @@
 // the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
 import { randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
-import { cryptoPay } from './crypto-pay.mjs';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
 import { createVerifier } from './verify.mjs';
@@ -79,14 +78,13 @@ export function configFromEnv(env = process.env) {
         maxPeople: int('MAX_PEOPLE', 5000),
         stateDb: env.STATE_DB || 'keys-bot.sqlite',
         paidDays: int('PAID_DAYS', 30),
-        // Prices; a product with no price is not offered. Stars are whole numbers, USDT may have decimals.
-        prices: { unlimited: { stars: price('PRICE_STARS'), usdt: price('PRICE_USDT') }, slot: { stars: price('SLOT_PRICE_STARS'), usdt: price('SLOT_PRICE_USDT') } },
-        cryptoToken: env.CRYPTO_PAY_TOKEN || null, // @CryptoBot / @send: create an app there with /pay
-        cryptoUrl: env.CRYPTO_PAY_URL || 'https://pay.crypt.bot/api',
+        // Prices; a product with no price is not offered. Stars only: Telegram allows digital goods to be sold for Stars alone.
+        prices: { unlimited: { stars: price('PRICE_STARS') }, slot: { stars: price('SLOT_PRICE_STARS') } },
         cooldownMs: 3000, // between two requests of one person that touch the server
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
         // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
-        refOn: true, refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
+        refOn: env.REF_ON === '1', // off: paying people for invitations and for staying in channels is "social growth manipulation" in Telegram's bot terms
+        refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
         // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
         extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         // Frontier models: on the list above, but only tiers from frontierFrom up get them
@@ -108,9 +106,6 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
     const TIERS = structuredClone(DEFAULT_TIERS);
     const store = openStore(config.stateDb);
-    let crypto = null;
-    const setCrypto = (cryptoToken) => { crypto = cryptoToken ? cryptoPay({ token: cryptoToken, baseUrl: config.cryptoUrl, fetchImpl }) : null; };
-    setCrypto(config.cryptoToken);
     const groupIds = {}; // tier -> group id on the server
     const lastAsk = new Map();
     let token = null;
@@ -165,7 +160,15 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
 
     // ---- Telegram helpers ----------------------------------------------------------------------------------------------
     const say = (chat, text, rows) => tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...(rows ? { reply_markup: { inline_keyboard: rows } } : {}) });
-    const notify = (chat, text, rows) => say(chat, text, rows).catch((error) => log.warn?.(`cannot message ${chat}: ${error.message}`));
+    // Someone who blocked the bot (or deleted the chat) is never written to again until they write first: a bot that keeps messaging
+    // people who left is what Telegram treats as spam.
+    const notify = (chat, text, rows) => {
+        if (store.kv.get(`blocked:${chat}`)) return Promise.resolve();
+        return say(chat, text, rows).catch((error) => {
+            if (error.code === 403) store.kv.set(`blocked:${chat}`, now());
+            log.warn?.(`cannot message ${chat}: ${error.message}`);
+        });
+    };
     const ownerId = () => Number(store.kv.get('owner')) || null;
     const tooFast = (id, name = 'ask') => {
         const key = `${id}:${name}`;
@@ -268,7 +271,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     ].join('\n');
 
     async function start(p) {
-        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.', ...(admin.isAdmin(p.tg_id) ? ['', '/admin: панель админа'] : [])].join('\n'), menu);
+        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.', '', 'Данные и условия: /privacy · оплата и возвраты: /paysupport · удалить мои данные: /forget', ...(admin.isAdmin(p.tg_id) ? ['', '/admin: панель админа'] : [])].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
@@ -422,7 +425,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             const step = session.step + 1;
             store.run('UPDATE sessions SET step = ?, data = ? WHERE tg_id = ?', step, JSON.stringify(answers), p.tg_id);
             if (step < form.questions.length) return say(p.tg_id, form.questions[step]);
-            if (form.photo) return say(p.tg_id, `Теперь селфи: лицо и листок с твоим @username и сегодняшней датой (${day(now())}). Фото увидит только владелец, бот его не хранит.`);
+            if (form.photo) return say(p.tg_id, `Теперь селфи: лицо и листок с твоим @username и сегодняшней датой (${day(now())}). Отправляя фото, ты соглашаешься, что его увидит только владелец ради проверки заявки; бот его не хранит. Передумал: /cancel.`);
             return submit(p, session, answers, null);
         }
         const photo = message.photo?.at(-1)?.file_id;
@@ -614,19 +617,48 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (!capped) await notify(inviter.tg_id, `🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`);
     }
 
+    // ---- Telegram's bot rules: a privacy policy, payment support, deletion of a person's data --------------------------------------
+    const privacyCommand = (p) => say(p.tg_id, [
+        '🔒 <b>Что бот хранит</b>',
+        '• твой Telegram id, имя и @username, дату первого визита, тир, баланс токенов, оплаты;',
+        '• ответы на заявки (тир 3 и 4); селфи уходит только владельцу в чат, бот сам его не хранит;',
+        '• если подключаешь свой ключ (/byok): адрес и модель, сам ключ лежит на сервере API и нужен только для твоих запросов;',
+        '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа).',
+        '',
+        '⚠️ Твои запросы к моделям передаются сторонним провайдерам моделей, по их правилам. Не отправляй туда пароли, документы и личные данные.',
+        'Данные не продаются и не передаются никому, кроме этих провайдеров. Удалить всё: /forget. Вопросы: /paysupport.',
+    ].join('\n'), menu);
+
+    const paysupportCommand = async (p, text) => {
+        const note = text.replace(/^\/\S+\s*/, '').trim().slice(0, 800);
+        if (!note) return say(p.tg_id, 'Проблема с оплатой? Напиши так: <code>/paysupport что случилось</code>. Владелец ответит здесь. Если платёж не дошёл, Stars возвращаются.', menu);
+        if (!ownerId()) return say(p.tg_id, 'Владелец пока не подключён, попробуй позже.');
+        await notify(ownerId(), `💬 Вопрос по оплате от ${esc(p.name ?? '')} (${p.username ? `@${esc(p.username)}, ` : ''}id ${p.tg_id}):\n${esc(note)}`);
+        return say(p.tg_id, 'Отправлено владельцу. Ответ придёт сюда.', menu);
+    };
+
+    const forgetCommand = (p) => say(p.tg_id, '⚠️ Это удалит твой ключ, баланс, заявки и подключённые ключи, вернуть нельзя. Записи об оплатах остаются как финансовый учёт. Удалить?', [[button('🗑 Да, удалить всё', 'forget:yes'), button('Отмена', 'forget:no')]]);
+    async function forget(p) {
+        for (const row of store.all("SELECT record_id FROM byok WHERE tg_id = ? AND status = 'active'", p.tg_id)) await api('DELETE', `/byok/${row.record_id}`).catch((error) => log.warn?.(`forget byok ${row.record_id}: ${error.message}`));
+        if (p.account_id) await api('DELETE', `/users/${p.account_id}`).catch((error) => log.warn?.(`forget account ${p.account_id}: ${error.message}`));
+        for (const table of ['applications', 'sessions', 'slots', 'byok']) store.run(`DELETE FROM ${table} WHERE tg_id = ?`, p.tg_id);
+        store.run('DELETE FROM kv WHERE key = ?', `blocked:${p.tg_id}`);
+        store.run('DELETE FROM people WHERE tg_id = ?', p.tg_id);
+        return say(p.tg_id, 'Готово: твои данные удалены. Если захочешь вернуться, напиши /start.');
+    }
+
     // ---- payments --------------------------------------------------------------------------------------------------------
     const offers = () => Object.entries(config.prices).flatMap(([product, price]) => [
         price.stars ? { product, provider: 'stars', amount: price.stars } : null,
-        price.usdt && crypto ? { product, provider: 'crypto', amount: price.usdt } : null,
     ]).filter(Boolean);
-    const priceText = (offer) => (offer.provider === 'stars' ? `${offer.amount} ⭐` : `${offer.amount} USDT`);
+    const priceText = (offer) => `${offer.amount} ⭐`;
 
     async function buyCommand(p) {
         const list = offers();
         if (!list.length) return say(p.tg_id, 'Оплата пока не подключена. Загляни позже.', menu);
         const text = Object.entries(PRODUCTS).filter(([product]) => list.some((offer) => offer.product === product))
             .map(([product, item]) => `<b>${item.title}</b> на ${config.paidDays} дн.: ${item.note}`).join('\n');
-        return say(p.tg_id, `${text}\n\nОплата через ⭐ Telegram Stars или крипту (@CryptoBot, @send).`, list.map((offer) => [button(`${PRODUCTS[offer.product].title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]));
+        return say(p.tg_id, `${text}\n\nОплата только через ⭐ Telegram Stars. Вопросы по оплате и возврату: /paysupport.`, list.map((offer) => [button(`${PRODUCTS[offer.product].title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]));
     }
 
     async function startPayment(p, product, provider) {
@@ -638,9 +670,6 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (provider === 'stars') {
             return tg('sendInvoice', { chat_id: p.tg_id, title, description: PRODUCTS[product].note, payload: `pay:${id}`, currency: 'XTR', prices: [{ label: title, amount: offer.amount }] });
         }
-        const invoice = await crypto.createInvoice({ amount: offer.amount, description: title, payload: `pay:${id}` });
-        store.run('UPDATE payments SET external = ? WHERE id = ?', invoice.id, id);
-        return say(p.tg_id, `Счёт на ${priceText(offer)} (действует час). После оплаты доступ включится сам.`, [[{ text: `Оплатить ${priceText(offer)}`, url: invoice.url }]]);
     }
 
     /** Applies a payment once: the status flips from pending to paid in one statement, so a repeat does nothing. */
@@ -673,7 +702,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
-    const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName: KEY_NAME });
+    const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
     const verifier = givenVerifier ?? createVerifier({ api, store, notify, ownerId, button, esc, now, log });
     const byok = createByok({ verifier, exclusive, log, config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu });
@@ -686,7 +715,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '/checkin': (p) => checkinCommand(p),
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -728,11 +757,13 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
         if (kind === 'buy') return startPayment(p, a, b);
+        if (kind === 'forget') return a === 'yes' ? forget(p) : say(p.tg_id, 'Оставил всё как есть.', menu);
     }
 
     async function onMessage(message) {
         const known = Boolean(person(message.from.id));
         const p = touch(message.from);
+        if (store.kv.get(`blocked:${p.tg_id}`)) store.run('DELETE FROM kv WHERE key = ?', `blocked:${p.tg_id}`);
         const text = (message.text ?? '').trim();
         const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
         const invited = !known && command === '/start' && registerReferral(p, text.split(/\s+/)[1]);
@@ -781,7 +812,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         }
     }
 
-    // ---- the clock: retries, weekly refills, expiry, crypto invoices ------------------------------------------------
+    // ---- the clock: retries, weekly refills, expiry ------------------------------------------------
     let ticking = false;
     async function tickNow() {
         if (ticking) return;
@@ -840,15 +871,6 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             if (lostPaid) await notify(p.tg_id, `Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`);
             else if (lostSlots) await notify(p.tg_id, 'Докупленный запрос одновременно закончился. Продлить: /buy');
         });
-        if (crypto) {
-            const pending = store.all("SELECT * FROM payments WHERE provider = 'crypto' AND status = 'pending' AND external IS NOT NULL");
-            const states = await crypto.statuses(pending.filter((payment) => now() - payment.created < 3 * 3600_000).map((payment) => payment.external)).catch((error) => { log.error?.(error.message); return new Map(); });
-            await each(pending, async (payment) => {
-                const state = states.get(payment.external);
-                if (state === 'paid') await applyPayment(payment.id, null);
-                else if (state === 'expired' || now() - payment.created > 3 * 3600_000) store.run("UPDATE payments SET status = 'expired' WHERE id = ? AND status = 'pending'", payment.id);
-            });
-        }
     }
 
     return { prepare, store, admin, handle: (update) => exclusive(() => handleNow(update)), tick: tickNow, groupIds };
@@ -859,9 +881,17 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
 // token stops the polling for a long while (hammering with a dead token is what gets a bot restricted).
 export const telegram = (botToken, fetchImpl = fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) => {
     let pausedUntil = 0;
+    const chatFree = new Map(); // chat id -> when the next message may go
     return async (method, params = {}, timeoutMs = 20_000) => {
         const wait = pausedUntil - Date.now();
         if (wait > 0) await sleep(wait);
+        // Telegram: about one message a second to one chat, 20 a minute to a group; faster ends in 429 and, for a bot that keeps at it, a ban.
+        if (params.chat_id !== undefined && /^(send|edit|forward|copy)/.test(method)) {
+            const gap = Number(params.chat_id) < 0 ? 3000 : 1100;
+            const at = Math.max(Date.now(), chatFree.get(params.chat_id) ?? 0);
+            chatFree.set(params.chat_id, at + gap);
+            if (at > Date.now()) await sleep(at - Date.now());
+        }
         const res = await fetchImpl(`https://api.telegram.org/bot${botToken}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(timeoutMs) });
         const data = await res.json().catch(() => ({}));
         if (!data.ok) {

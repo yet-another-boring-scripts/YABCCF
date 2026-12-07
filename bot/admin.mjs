@@ -19,7 +19,7 @@ export function parseTokens(text) {
 }
 
 export function createAdmin(ctx) {
-    const { pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, setCrypto, restart, tickNow, keyName } = ctx;
+    const { pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, restart, tickNow, keyName } = ctx;
     const startedAt = now();
     let sending = null; // the broadcast that is running, if any
 
@@ -35,7 +35,6 @@ export function createAdmin(ctx) {
     const field = (id, spec) => { FIELDS[id] = spec; };
     for (const [product, item] of Object.entries(PRODUCTS)) {
         field(`price_${product}_stars`, { title: `${item.title}: цена в ⭐`, optional: true, read: () => config.prices[product].stars, parse: whole, write: (value) => { config.prices[product].stars = value; } });
-        field(`price_${product}_usdt`, { title: `${item.title}: цена в USDT`, optional: true, read: () => config.prices[product].usdt, parse: price, write: (value) => { config.prices[product].usdt = value; } });
     }
     field('paid_days', { title: 'Срок платного доступа, дней', read: () => config.paidDays, parse: whole, write: (value) => { config.paidDays = value; } });
     field('max_people', { title: 'Максимум людей с ключами', read: () => config.maxPeople, parse: whole, write: (value) => { config.maxPeople = value; } });
@@ -46,7 +45,6 @@ export function createAdmin(ctx) {
         write: (value) => { config.channels = value ?? []; },
     });
     field('public_url', { title: 'Адрес API для людей (PUBLIC_API_URL)', read: () => config.publicApiUrl, parse: (text) => { if (!/^https?:\/\/\S+$/i.test(text.trim())) throw new Error('нужен адрес с http:// или https://'); return text.trim().replace(/\/+$/, ''); }, write: (value) => { config.publicApiUrl = value; } });
-    field('crypto_token', { title: 'Токен Crypto Pay (CRYPTO_PAY_TOKEN)', optional: true, secret: true, read: () => config.cryptoToken, parse: (text) => { if (!/^\S{10,}$/.test(text.trim())) throw new Error('это не похоже на токен'); return text.trim(); }, write: (value) => { config.cryptoToken = value; setCrypto(value); } });
     field('system_prompt', {
         title: 'Системный промпт', optional: true, long: true, read: () => config.systemPrompt,
         parse: (text) => { if (text.length > 8000) throw new Error('не длиннее 8000 символов'); return text; }, write: (value) => { config.systemPrompt = value; }, after: () => pushPrompt(),
@@ -228,7 +226,7 @@ export function createAdmin(ctx) {
             `По тирам (с ключом): ${byTier}`,
             `Платный безлимит сейчас: ${all.filter((p) => p.paid_until > now()).length}`,
             `Новых за сутки: ${day1} · за неделю: ${day7}`,
-            `Оплат: ${paidCount} · получено ${fmt(sum('stars'))} ⭐ и ${Math.round(sum('crypto') * 100) / 100} USDT`,
+            `Оплат: ${paidCount} · получено ${fmt(sum('stars'))} ⭐`,
             `Заявок: ждёт ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'pending'").n}, одобрено ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'approved'").n}, отклонено ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'rejected'").n}`,
             `Зачислений в очереди: ${queued}`,
             `Сервер YABCCF: ${server ? (server.enabled ? 'на связи, Production включён' : 'на связи, Production ВЫКЛЮЧЕН') : '<b>не отвечает</b>'}`,
@@ -252,7 +250,7 @@ export function createAdmin(ctx) {
 
     function paysScreen() {
         const list = store.all('SELECT * FROM payments ORDER BY id DESC LIMIT 10');
-        const lines = list.map((pay) => `№${pay.id} · ${pay.status} · ${esc(PRODUCTS[pay.product]?.title ?? pay.product)} · ${pay.amount} ${pay.provider === 'stars' ? '⭐' : 'USDT'} · id ${pay.tg_id} · ${day(pay.created)}`);
+        const lines = list.map((pay) => `№${pay.id} · ${pay.status} · ${esc(PRODUCTS[pay.product]?.title ?? pay.product)} · ${pay.amount} ⭐ · id ${pay.tg_id} · ${day(pay.created)}`);
         const rows = list.filter((pay) => pay.status === 'pending').map((pay) => [button(`Засчитать №${pay.id}`, `adm:payok:${pay.id}`), button(`Отменить №${pay.id}`, `adm:paycancel:${pay.id}`)]);
         rows.push(back());
         return { text: list.length ? `💰 <b>Последние платежи</b>\n\n${lines.join('\n')}\n\n«Засчитать» включает доступ без проверки оплаты: только если деньги точно пришли.` : '💰 Платежей пока нет.', rows };
@@ -277,8 +275,8 @@ export function createAdmin(ctx) {
         const ids = Object.keys(FIELDS).filter((id) => id.startsWith('price_'));
         const lines = ids.map((id) => `${FIELDS[id].title}: <b>${shown(FIELDS[id])}</b>`);
         const rows = ids.map((id) => [button(`✏️ ${FIELDS[id].title}`, `adm:set:${id}`)]);
-        rows.push([button(`✏️ ${FIELDS.paid_days.title}: ${config.paidDays}`, 'adm:set:paid_days')], [button(`Crypto Pay: ${config.cryptoToken ? 'подключён' : 'не подключён'}`, 'adm:set:crypto_token')], back());
-        return { text: `💵 <b>Цены и оплата</b>\n\n${lines.join('\n')}\nСрок: ${config.paidDays} дн.\nCrypto Pay: ${config.cryptoToken ? 'подключён' : 'не подключён'}\n\nТовар без цены не продаётся. «-» вместо числа убирает цену. Crypto Pay нужен для оплат в USDT (@CryptoBot, @send).`, rows };
+        rows.push([button(`✏️ ${FIELDS.paid_days.title}: ${config.paidDays}`, 'adm:set:paid_days')], back());
+        return { text: `💵 <b>Цены и оплата</b>\n\n${lines.join('\n')}\nСрок: ${config.paidDays} дн.\n\nТовар без цены не продаётся. «-» вместо числа убирает цену.  Цифровые товары Telegram разрешает продавать только за Stars.`, rows };
     }
 
     function envScreen() {
@@ -289,7 +287,7 @@ export function createAdmin(ctx) {
         ];
         const live = [
             ['PUBLIC_API_URL', 'public_url'], ['PAID_DAYS', 'paid_days'], ['MAX_PEOPLE', 'max_people'], ['TIER2_DAYS', 'tier2_days'], ['REQUIRED_CHANNELS', 'channels'],
-            ['PRICE_STARS', 'price_unlimited_stars'], ['PRICE_USDT', 'price_unlimited_usdt'], ['SLOT_PRICE_STARS', 'price_slot_stars'], ['SLOT_PRICE_USDT', 'price_slot_usdt'], ['CRYPTO_PAY_TOKEN', 'crypto_token'], ['SIGNUPS (открыта выдача)', 'signups'],
+            ['PRICE_STARS', 'price_unlimited_stars'], ['SLOT_PRICE_STARS', 'price_slot_stars'], ['SIGNUPS (открыта выдача)', 'signups'],
         ];
         const text = [
             '🔐 <b>Настройки и ENV</b>',
@@ -571,7 +569,7 @@ export function createAdmin(ctx) {
                 const spec = FIELDS[wait.field];
                 if (spec.secret) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
                 await change(adminId, wait.field, spec.optional && text === '-' ? null : spec.parse(text));
-                return reply(wait.field.startsWith('ref_') ? refScreen() : wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' || wait.field === 'crypto_token' ? pricesScreen() : wait.field === 'channels' || wait.field === 'extra_models' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
+                return reply(wait.field.startsWith('ref_') ? refScreen() : wait.field.startsWith('t') && wait.field !== 'tier2_days' ? tiersScreen() : wait.field.startsWith('price_') || wait.field === 'paid_days' ? pricesScreen() : wait.field === 'channels' || wait.field === 'extra_models' ? tiersScreen() : wait.field === 'system_prompt' ? promptScreen() : envScreen());
             }
             if (wait.kind === 'addadmin') {
                 const id = Number(text);
