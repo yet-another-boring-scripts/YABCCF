@@ -1643,3 +1643,16 @@ test('bot: the menu offers the invite button only while the referral program is 
     await on.say(171, '/start');
     assert.ok(on.buttons(171).includes('menu:ref') && !on.buttons(171).includes('menu:privacy'));
 });
+
+test('bot: the "/" menu lists every command; admins see two more', async () => {
+    const w = world();
+    await w.say(9600, '/owner letmein');
+    await w.bot.prepare();
+    const sets = w.calls.filter((c) => c.method === 'setMyCommands');
+    const names = (call) => call.params.commands.map((c) => c.command);
+    const general = sets.find((c) => !c.params.scope);
+    assert.deepEqual(['start', 'key', 'me', 'buy', 'privacy', 'forget'].filter((n) => !names(general).includes(n)), []);
+    assert.ok(general.params.commands.every((c) => /^[a-z]{1,32}$/.test(c.command) && c.description.length >= 3 && c.description.length <= 256));
+    assert.ok(!names(general).includes('admin'));
+    assert.ok(sets.some((c) => c.params.scope?.chat_id === 9600 && names(c).includes('admin') && names(c).includes('verify')));
+});

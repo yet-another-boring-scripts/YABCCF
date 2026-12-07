@@ -156,6 +156,22 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (config.ownerId) store.kv.set('owner', config.ownerId);
         await pushModels();
         await admin.pushPrompt(); // the panel's system prompt goes on the tier groups (after a restart too)
+        await publishCommands();
+    }
+
+    // The list behind the "/" button next to the input field (and the menu button on the left): every command of the bot, in plain words.
+    const COMMANDS = [
+        ['start', 'Что умеет бот'], ['key', 'Получить ключ API'], ['newkey', 'Выдать новый ключ'], ['me', 'Баланс и лимиты'],
+        ['checkin', 'Ежедневный чекин за токены'], ['tiers', 'Тиры и как их получить'], ['buy', 'Безлимит и доп. запросы за Stars'],
+        ['apply', 'Заявка на тир 3'], ['strict', 'Заявка на тир 4'], ['byok', 'Подключить свой ключ'], ['ref', 'Пригласить друга'],
+        ['status', 'Какие модели сейчас работают'], ['privacy', 'Что бот хранит о тебе'], ['paysupport', 'Вопрос по оплате'],
+        ['forget', 'Удалить мои данные'], ['cancel', 'Отменить текущее действие'],
+    ];
+    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа'], ['verify', 'Проверка оригинальности моделей']];
+    const shown = (list) => list.filter(([name]) => name !== 'ref' || config.refOn).map(([command, description]) => ({ command, description }));
+    async function publishCommands() {
+        await tg('setMyCommands', { commands: shown(COMMANDS) }).catch((error) => log.warn?.(`setMyCommands: ${error.message}`));
+        for (const id of new Set([ownerId(), ...admin.adminIds()].filter(Boolean))) await tg('setMyCommands', { commands: shown(ADMIN_COMMANDS), scope: { type: 'chat', chat_id: id } }).catch(() => {}); // an admin who never wrote to the bot has no chat yet
     }
 
     // ---- Telegram helpers ----------------------------------------------------------------------------------------------
