@@ -72,6 +72,10 @@ in a row, or a refused key, switch the person's tier off and take a verified rec
 Endpoints must be https and resolve to public addresses; the key is never stored in the bot (only its hash, to refuse the same key twice).
 The server side is `/api/admin/byok*` (`production/byok.js`).
 
+## Languages (`/lang`)
+
+The bot speaks Russian and English. A new person gets English when their Telegram app language is not one of ru, uk, be, kk, uz, ky, tg, az, hy, ka (and Russian when Telegram sends no language); `/lang` or the "Язык / Language" button switches it at any time, also before the channel gate. The choice is kept in the bot's `kv` (`lang:<tg id>`) and removed by `/forget`. The command list ("/" menu) follows it: default and `en` lists are published at start, and a chat-scope list is set when someone switches. Admin panel, owner messages (applications, `/verify` reports) and the application questions the owner reads stay Russian. A new language is one more `en`-style argument pair in `keys-bot.mjs` / `byok.mjs`: user texts are written as `t('ru', 'en')`.
+
 ## Honest limits
 
 - Tokens are counted when an answer ends, so one request can run over the balance and parallel ones more. The balance floors at 0.

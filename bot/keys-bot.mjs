@@ -30,23 +30,26 @@ const DEFAULT_TIERS = {
 export const TIERS = DEFAULT_TIERS;
 
 const PRODUCTS = {
-    unlimited: { title: 'Безлимит (тир 5)', note: 'без лимита токенов, 5 запросов одновременно' },
-    slot: { title: '+1 запрос одновременно', note: 'ещё один параллельный запрос к модели (для суб-агентов)' },
+    unlimited: { title: 'Безлимит (тир 5)', note: 'без лимита токенов, 5 запросов одновременно', en: { title: 'Unlimited (tier 5)', note: 'no token limit, 5 requests at once' } },
+    slot: { title: '+1 запрос одновременно', note: 'ещё один параллельный запрос к модели (для суб-агентов)', en: { title: '+1 request at once', note: 'one more parallel request to the model (for sub-agents)' } },
 };
+const product = (key, en) => (en ? PRODUCTS[key].en : PRODUCTS[key]);
 
 // Application forms: tier -> questions asked one by one, then a selfie when `photo` is set.
 const FORMS = {
-    3: { questions: ['Для чего тебе нужен доступ и что будешь делать с моделью? Одним сообщением.'], photo: false },
+    3: { questions: ['Для чего тебе нужен доступ и что будешь делать с моделью? Одним сообщением.'], photo: false, en: ['What do you need access for and what will you do with the model? One message.'] },
     4: {
         questions: ['Кто ты и чем занимаешься?', 'Зачем тебе такой объём (1 млрд токенов в неделю): какой проект или задача?', 'Ссылка на твой профиль или проект (GitHub, сайт, канал).'],
         photo: true,
+        en: ['Who are you and what do you do?', 'Why do you need this volume (1 billion tokens a week): which project or task?', 'A link to your profile or project (GitHub, website, channel).'],
     },
 };
 
 const publicName = (modelId) => modelId.replace(/#\d+$/, ''); // "gpt-6.1-sol#2" is shown as "gpt-6.1-sol"
 const esc = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const decimal = (x) => String(Math.round(x * 100) / 100).replace('.', ',');
-const fmt = (n) => (n >= 1e9 ? `${decimal(n / 1e9)} млрд` : n >= 1e6 ? `${decimal(n / 1e6)} млн` : new Intl.NumberFormat('ru-RU').format(n));
+const decimal = (x, en) => String(Math.round(x * 100) / 100).replace('.', en ? '.' : ',');
+const fmt = (n, en = false) => (n >= 1e9 ? `${decimal(n / 1e9, en)}${en ? 'B' : ' млрд'}` : n >= 1e6 ? `${decimal(n / 1e6, en)}${en ? 'M' : ' млн'}` : new Intl.NumberFormat(en ? 'en-US' : 'ru-RU').format(n));
+const EN_TIERS = { 1: 'Trial', 2: 'Member', 3: 'Approved', 4: 'Verified', 5: 'Unlimited', 6: 'Elite' };
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
 const button = (text, data) => ({ text, callback_data: data });
 
@@ -108,6 +111,9 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
     const TIERS = structuredClone(DEFAULT_TIERS);
     const store = openStore(config.stateDb);
+    // Language: Russian unless the person chose English (/lang) or, for a new person, Telegram says their app is not in a Russian-speaking language.
+    const isEn = (who) => store.kv.get(`lang:${typeof who === 'object' ? who.tg_id : who}`) === 'en';
+    const L = (who) => { const en = isEn(who); return (ru, english) => (en ? english : ru); };
     const groupIds = {}; // tier -> group id on the server
     const lastAsk = new Map();
     let token = null;
@@ -163,21 +169,22 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
 
     // The list behind the "/" button next to the input field (and the menu button on the left): every command of the bot, in plain words.
     const COMMANDS = [
-        ['start', 'Что умеет бот'], ['key', 'Получить ключ API'], ['newkey', 'Выдать новый ключ'], ['me', 'Баланс и лимиты'],
-        ['checkin', 'Ежедневный чекин за токены'], ['tiers', 'Тиры и как их получить'], ['buy', 'Безлимит и доп. запросы за Stars'],
-        ['apply', 'Заявка на тир 3'], ['strict', 'Заявка на тир 4'], ['byok', 'Подключить свой ключ'], ['ref', 'Пригласить друга'],
-        ['status', 'Какие модели сейчас работают'], ['privacy', 'Что бот хранит о тебе'], ['paysupport', 'Вопрос по оплате'],
-        ['forget', 'Удалить мои данные'], ['cancel', 'Отменить текущее действие'],
+        ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
+        ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
+        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['ref', 'Пригласить друга', 'Invite a friend'],
+        ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Что бот хранит о тебе', 'What the bot stores about you'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
+        ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
-    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа'], ['verify', 'Проверка оригинальности моделей']];
-    const shown = (list) => list.filter(([name]) => name !== 'ref' || config.refOn).map(([command, description]) => ({ command, description }));
+    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original']];
+    const shown = (list, en = false) => list.filter(([name]) => name !== 'ref' || config.refOn).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
     async function publishCommands() {
         await tg('setMyCommands', { commands: shown(COMMANDS) }).catch((error) => log.warn?.(`setMyCommands: ${error.message}`));
+        await tg('setMyCommands', { commands: shown(COMMANDS, true), language_code: 'en' }).catch((error) => log.warn?.(`setMyCommands en: ${error.message}`)); // Telegram apps set to English
         for (const id of new Set([ownerId(), ...admin.adminIds()].filter(Boolean))) await tg('setMyCommands', { commands: shown(ADMIN_COMMANDS), scope: { type: 'chat', chat_id: id } }).catch(() => {}); // an admin who never wrote to the bot has no chat yet
     }
 
     // ---- Telegram helpers ----------------------------------------------------------------------------------------------
-    const say = (chat, text, rows) => tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...(rows ? { reply_markup: { inline_keyboard: rows } } : {}) });
+    const say = (chat, text, rows) => tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...(rows ? { reply_markup: { inline_keyboard: rows === menu ? menuFor(chat) : rows } } : {}) });
     // Someone who blocked the bot (or deleted the chat) is never written to again until they write first: a bot that keeps messaging
     // people who left is what Telegram treats as spam.
     const notify = (chat, text, rows) => {
@@ -199,12 +206,13 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     // ---- people, tiers, tokens -----------------------------------------------------------------------------------------
     const person = (id) => store.one('SELECT * FROM people WHERE tg_id = ?', id);
     const touch = (from) => {
+        if (!person(from.id) && !store.kv.get(`lang:${from.id}`) && from.language_code && !/^(ru|uk|be|kk|uz|ky|tg|az|hy|ka)\b/i.test(from.language_code)) store.kv.set(`lang:${from.id}`, 'en');
         store.run('INSERT INTO people (tg_id, username, name, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username, name = excluded.name', from.id, from.username ?? null, from.first_name ?? null, now());
         return person(from.id);
     };
     const tierOf = (p) => Math.max(p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier), byokTier(store, p.tg_id)); // a working key of their own lifts a person (byok.mjs)
     const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
-    const label = (tier) => `${tier} · ${TIERS[tier].name}`;
+    const label = (tier, en = false) => `${tier} · ${en ? EN_TIERS[tier] : TIERS[tier].name}`;
 
     /** Records tokens to credit. They stay recorded until the server accepted them, so a failed call is retried by the next tick. */
     function queueTokens(id, { add = 0, set = null }) {
@@ -269,84 +277,97 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const settle = async (id) => { await sync(id); await flush(id); };
 
     // ---- commands ------------------------------------------------------------------------------------------------------
-    const menu = [
-        [button('🔑 Мой ключ', 'menu:key'), button('📊 Баланс', 'menu:me')],
-        [button('✅ Чекин', 'menu:checkin'), button('⬆️ Тиры', 'menu:tiers')],
-        [button('💎 Безлимит', 'menu:buy'), button('🔒 Приватность', 'menu:privacy')],
-        [button('🔌 Свой ключ', 'menu:byok'), button('📡 Статус API', 'menu:status')],
-    ];
-    const tierLines = () => [
-        `1 · Проба: ${fmt(TIERS[1].grant)} токенов сразу и ${fmt(TIERS[1].checkin)} в день за чекин, без заявки`,
-        `2 · Участник: ${fmt(TIERS[2].grant)} сразу и ${fmt(TIERS[2].checkin)} в день за чекин. Нужно: ${config.tier2Days} дн. в боте${config.channels.length ? ' и подписка на каналы' : ''}`,
-        `3 · Одобренный: ${fmt(TIERS[3].grant)} сразу и ${fmt(TIERS[3].checkin)} в день за чекин. Нужно: тир 2 и заявка, решает владелец`,
-        `4 · Проверенный: ${fmt(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`,
-        '5 · Безлимит: без лимита токенов, платный (⭐ Stars или крипта)',
-        '🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает',
-        '',
-        `Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`,
-        'Чем выше тир, тем больше моделей и провайдеров открыто.',
-        'Запрос = один вызов модели; агент с суб-агентами делает несколько сразу.',
-    ].join('\n');
+    const menu = []; // a marker: say() puts the real buttons here (menuFor), in the person's language
+    const menuFor = (chat) => {
+        const t = L(chat);
+        return [
+            [button(t('🔑 Мой ключ', '🔑 My key'), 'menu:key'), button(t('📊 Баланс', '📊 Balance'), 'menu:me')],
+            [button(t('✅ Чекин', '✅ Check-in'), 'menu:checkin'), button(t('⬆️ Тиры', '⬆️ Tiers'), 'menu:tiers')],
+            [button(t('💎 Безлимит', '💎 Unlimited'), 'menu:buy'), config.refOn ? button(t('🤝 Пригласить', '🤝 Invite'), 'menu:ref') : button(t('🔒 Приватность', '🔒 Privacy'), 'menu:privacy')], // the invite button exists only while the program is on
+            [button(t('🔌 Свой ключ', '🔌 My own key'), 'menu:byok'), button(t('📡 Статус API', '📡 API status'), 'menu:status')],
+            [button('🌐 Язык / Language', 'menu:lang')],
+        ];
+    };
+    const tierLines = (en = false) => {
+        const t = (ru, english) => (en ? english : ru);
+        const f = (n) => fmt(n, en);
+        return [
+            t(`1 · Проба: ${f(TIERS[1].grant)} токенов сразу и ${f(TIERS[1].checkin)} в день за чекин, без заявки`, `1 · Trial: ${f(TIERS[1].grant)} tokens at once and ${f(TIERS[1].checkin)} a day for a check-in, no application`),
+            t(`2 · Участник: ${f(TIERS[2].grant)} сразу и ${f(TIERS[2].checkin)} в день за чекин. Нужно: ${config.tier2Days} дн. в боте${config.channels.length ? ' и подписка на каналы' : ''}`, `2 · Member: ${f(TIERS[2].grant)} at once and ${f(TIERS[2].checkin)} a day for a check-in. Needed: ${config.tier2Days} days in the bot${config.channels.length ? ' and a subscription to the channels' : ''}`),
+            t(`3 · Одобренный: ${f(TIERS[3].grant)} сразу и ${f(TIERS[3].checkin)} в день за чекин. Нужно: тир 2 и заявка, решает владелец`, `3 · Approved: ${f(TIERS[3].grant)} at once and ${f(TIERS[3].checkin)} a day for a check-in. Needed: tier 2 and an application, the owner decides`),
+            t(`4 · Проверенный: ${f(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`, `4 · Verified: ${f(TIERS[4].weekly)} tokens every week. Needed: a strict application with a selfie`),
+            t('5 · Безлимит: без лимита токенов, платный (⭐ Stars)', '5 · Unlimited: no token limit, paid (⭐ Stars)'),
+            t('🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает', '🔌 Your own key (/byok): a temporary tier 4, tier 5 after the owner checks it, while the key works'),
+            '',
+            t(`Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`, `Requests at once: ${TIERS[1].concurrent} on tiers 1–3, ${TIERS[4].concurrent} on tier 4, ${TIERS[5].concurrent} on tier 5; more can be bought.`),
+            t('Чем выше тир, тем больше моделей и провайдеров открыто.', 'The higher the tier, the more models and providers are open.'),
+            t('Запрос = один вызов модели; агент с суб-агентами делает несколько сразу.', 'A request = one call of the model; an agent with sub-agents makes several at once.'),
+        ].join('\n');
+    };
 
     async function start(p) {
-        await say(p.tg_id, [`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, '', tierLines(), '', 'Начни с /key: ключ и пробные токены выдаются сразу.', '', 'Данные и условия: /privacy · оплата и возвраты: /paysupport · удалить мои данные: /forget', ...(admin.isAdmin(p.tg_id) ? ['', '/admin: панель админа'] : [])].join('\n'), menu);
+        const t = L(p), en = isEn(p);
+        await say(p.tg_id, [t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Данные и условия: /privacy · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Data and terms: /privacy · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
-        if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        const t = L(p);
+        if (tooFast(p.tg_id)) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
         const accountId = await ensureAccount(p);
-        if (!accountId) return say(p.tg_id, 'Набор закрыт: ключи закончились. Попробуй позже.');
-        if (!(await api('GET', `/users/${accountId}`)).user.active) return say(p.tg_id, 'Твой аккаунт отключён администратором.');
+        if (!accountId) return say(p.tg_id, t('Набор закрыт: ключи закончились. Попробуй позже.', 'Sign-ups are closed: the keys have run out. Try again later.'));
+        if (!(await api('GET', `/users/${accountId}`)).user.active) return say(p.tg_id, t('Твой аккаунт отключён администратором.', 'Your account was disabled by the administrator.'));
         if (person(p.tg_id).base_tier === 0) promote(p.tg_id, 1); // the trial
         await settle(p.tg_id);
         const existing = (await api('GET', `/users/${accountId}/api-keys`)).keys.filter((key) => key.name === KEY_NAME);
         if (existing.length && !rotate) {
-            return say(p.tg_id, `Ключ уже выдан: <code>${esc(existing[0].preview)}</code>\nПолный ключ показывается один раз. Потерял? /newkey выпустит новый, старый перестанет работать.`, menu);
+            return say(p.tg_id, t(`Ключ уже выдан: <code>${esc(existing[0].preview)}</code>\nПолный ключ показывается один раз. Потерял? /newkey выпустит новый, старый перестанет работать.`, `The key was already issued: <code>${esc(existing[0].preview)}</code>\nThe full key is shown once. Lost it? /newkey issues a new one and the old one stops working.`), menu);
         }
         for (const key of existing) await api('DELETE', `/users/${accountId}/api-keys/${key.id}`);
         const made = (await api('POST', `/users/${accountId}/api-keys`, { name: KEY_NAME })).key.key;
         const model = esc(publicName(config.modelId));
         return say(p.tg_id, [
-            'Твой ключ (показан один раз, сохрани):', `<code>${esc(made)}</code>`, '',
-            `Адрес: <code>${esc(config.publicApiUrl)}</code>`, `Модель: <code>${model}</code>`, ...(config.extraModels.length ? [`Ещё модели: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
-            `Пример: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer КЛЮЧ" -H "Content-Type: application/json" -d '{"model":"${model}","input":"Привет"}'</code>`, 'API: OpenAI Responses (/responses), как в Codex CLI.', '',
-            'Баланс и лимиты: /me',
+            t('Твой ключ (показан один раз, сохрани):', 'Your key (shown once, save it):'), `<code>${esc(made)}</code>`, '',
+            t('Адрес', 'Address') + `: <code>${esc(config.publicApiUrl)}</code>`, t('Модель', 'Model') + `: <code>${model}</code>`, ...(config.extraModels.length ? [t('Ещё модели', 'More models') + `: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
+            t('Пример', 'Example') + `: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer ${t('КЛЮЧ', 'KEY')}" -H "Content-Type: application/json" -d '{"model":"${model}","input":"${t('Привет', 'Hello')}"}'</code>`, t('API: OpenAI Responses (/responses), как в Codex CLI.', 'API: OpenAI Responses (/responses), as in Codex CLI.'), '',
+            t('Баланс и лимиты: /me', 'Balance and limits: /me'),
         ].join('\n'), menu);
     }
 
     async function meCommand(p) {
-        if (!p.account_id) return say(p.tg_id, 'Ключа ещё нет. Набери /key.', menu);
-        if (tooFast(p.tg_id, 'me')) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        const t = L(p), en = isEn(p), f = (n) => fmt(n, en);
+        if (!p.account_id) return say(p.tg_id, t('Ключа ещё нет. Набери /key.', 'No key yet. Send /key.'), menu);
+        if (tooFast(p.tg_id, 'me')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
         const usage = await api('GET', `/users/${p.account_id}/usage`);
         const tier = tierOf(p);
         const spec = TIERS[tier];
         const slots = slotsOf(p.tg_id);
-        const lines = [`Тир ${label(tier)}`];
-        lines.push(spec.unlimited ? `Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}` : `Баланс: <b>${fmt(usage.balance)}</b> токенов`);
-        if (spec.unlimited && usage.balance > 0) lines.push(`Остаток на обычных тирах: ${fmt(usage.balance)}`);
-        lines.push(`Сегодня (UTC): потрачено ${fmt(usage.tokens)} токенов, запросов ${usage.requests}`);
-        if (config.extraModels.length) lines.push(spec.extra ? `Доп. модели: сегодня ${fmt(usage.extraTokens ?? 0)} из ${fmt(spec.extra)} токенов` : 'Доп. модели: без лимита');
-        lines.push(spec.concurrent === null ? 'Запросов одновременно: без ограничений' : `Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`);
+        const lines = [t(`Тир ${label(tier)}`, `Tier ${label(tier, en)}`)];
+        lines.push(spec.unlimited ? t(`Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}`, `Tokens: no limit${tier === 6 ? '' : ` (until ${day(p.paid_until)})`}`) : t(`Баланс: <b>${f(usage.balance)}</b> токенов`, `Balance: <b>${f(usage.balance)}</b> tokens`));
+        if (spec.unlimited && usage.balance > 0) lines.push(t(`Остаток на обычных тирах: ${f(usage.balance)}`, `Left for the regular tiers: ${f(usage.balance)}`));
+        lines.push(t(`Сегодня (UTC): потрачено ${f(usage.tokens)} токенов, запросов ${usage.requests}`, `Today (UTC): ${f(usage.tokens)} tokens spent, ${usage.requests} requests`));
+        if (config.extraModels.length) lines.push(spec.extra ? t(`Доп. модели: сегодня ${f(usage.extraTokens ?? 0)} из ${f(spec.extra)} токенов`, `Extra models: ${f(usage.extraTokens ?? 0)} of ${f(spec.extra)} tokens today`) : t('Доп. модели: без лимита', 'Extra models: no limit'));
+        lines.push(spec.concurrent === null ? t('Запросов одновременно: без ограничений', 'Requests at once: unlimited') : t(`Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`, `Requests at once: ${spec.concurrent + slots}${slots ? ` (${slots} of them bought)` : ''}`));
         const base = TIERS[p.base_tier];
-        if (base?.checkin) lines.push(p.last_checkin === day(now()) ? 'Чекин сегодня уже получен.' : `Чекин доступен: /checkin (+${fmt(base.checkin)})`);
-        if (base?.weekly) lines.push(`Следующее недельное пополнение: ${day(p.weekly_next)}`);
-        if (p.paid_until > now() && spec.unlimited) lines.push(`Безлимит до ${day(p.paid_until)}`);
+        if (base?.checkin) lines.push(p.last_checkin === day(now()) ? t('Чекин сегодня уже получен.', 'Today\'s check-in is already taken.') : t(`Чекин доступен: /checkin (+${f(base.checkin)})`, `Check-in available: /checkin (+${f(base.checkin)})`));
+        if (base?.weekly) lines.push(t(`Следующее недельное пополнение: ${day(p.weekly_next)}`, `Next weekly refill: ${day(p.weekly_next)}`));
+        if (p.paid_until > now() && spec.unlimited) lines.push(t(`Безлимит до ${day(p.paid_until)}`, `Unlimited until ${day(p.paid_until)}`));
         return say(p.tg_id, lines.join('\n'), menu);
     }
 
     async function checkinCommand(p) {
+        const t = L(p), f = (n) => fmt(n, isEn(p));
         const spec = TIERS[p.base_tier];
         if (!spec?.checkin) {
-            const text = spec?.weekly ? `На твоём тире токены пополняются сами раз в неделю (следующий раз ${day(p.weekly_next)}).` : 'Чекин открывается с тира 2: /upgrade.';
+            const text = spec?.weekly ? t(`На твоём тире токены пополняются сами раз в неделю (следующий раз ${day(p.weekly_next)}).`, `On your tier the tokens are refilled by themselves once a week (next time ${day(p.weekly_next)}).`) : t('Чекин открывается с тира 2: /upgrade.', 'The check-in opens at tier 2: /upgrade.');
             return say(p.tg_id, text, menu);
         }
-        if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        if (tooFast(p.tg_id)) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
         if (!store.run('UPDATE people SET last_checkin = ? WHERE tg_id = ? AND (last_checkin IS NULL OR last_checkin <> ?)', day(now()), p.tg_id, day(now())).changes) {
-            return say(p.tg_id, 'Сегодня чекин уже был. Новый откроется в 00:00 UTC.', menu);
+            return say(p.tg_id, t('Сегодня чекин уже был. Новый откроется в 00:00 UTC.', 'You already checked in today. The next one opens at 00:00 UTC.'), menu);
         }
         queueTokens(p.tg_id, { add: spec.checkin });
         await flush(p.tg_id);
-        return say(p.tg_id, `Чекин: +${fmt(spec.checkin)} токенов. Баланс смотри в /me.`, menu);
+        return say(p.tg_id, t(`Чекин: +${f(spec.checkin)} токенов. Баланс смотри в /me.`, `Check-in: +${f(spec.checkin)} tokens. See the balance in /me.`), menu);
     }
 
     async function subscriptions(userId) {
@@ -382,9 +403,10 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         }
         return chatInfo.get(channel);
     }
-    async function subscribePrompt(id, missing, intro = 'Чтобы пользоваться ботом и ключом, подпишись:') {
+    async function subscribePrompt(id, missing, intro) {
+        const t = L(id);
         const infos = await Promise.all(missing.map(channelLine));
-        return say(id, `${intro}\n${infos.map((info) => `• ${esc(info.title)}`).join('\n')}\n\nПосле подписки нажми кнопку.`, [...infos.filter((info) => info.url).map((info) => [{ text: `📢 ${info.title}`, url: info.url }]), [button('✅ Я подписался', 'sub:ok')]]);
+        return say(id, `${intro ?? t('Чтобы пользоваться ботом и ключом, подпишись:', 'To use the bot and the key, subscribe:')}\n${infos.map((info) => `• ${esc(info.title)}`).join('\n')}\n\n${t('После подписки нажми кнопку.', 'Press the button after subscribing.')}`, [...infos.filter((info) => info.url).map((info) => [{ text: `📢 ${info.title}`, url: info.url }]), [button(t('✅ Я подписался', '✅ I subscribed'), 'sub:ok')]]);
     }
     async function mustSubscribe(p) {
         if (!config.channels.length || admin.isAdmin(p.tg_id)) return false;
@@ -395,59 +417,63 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     async function tier2(p) {
-        if (p.base_tier >= 2) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
-        if (p.base_tier === 0) return say(p.tg_id, 'Сначала возьми пробный ключ: /key.', menu);
-        if (tooFast(p.tg_id)) return say(p.tg_id, 'Не так быстро, подожди пару секунд.');
+        const t = L(p), en = isEn(p), f = (n) => fmt(n, en);
+        if (p.base_tier >= 2) return say(p.tg_id, t(`У тебя уже тир ${label(p.base_tier)}.`, `You already have tier ${label(p.base_tier, en)}.`), menu);
+        if (p.base_tier === 0) return say(p.tg_id, t('Сначала возьми пробный ключ: /key.', 'Take the trial key first: /key.'), menu);
+        if (tooFast(p.tg_id)) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
         const waitDays = Math.ceil((p.first_seen + config.tier2Days * DAY - now()) / DAY);
         const missing = await subscriptions(p.tg_id);
         if (waitDays > 0 || missing.length) {
-            const lines = ['Тир 2 пока недоступен:'];
-            if (waitDays > 0) lines.push(`• в боте нужно побыть ${config.tier2Days} дн., осталось ${waitDays}`);
-            if (missing.length) lines.push(`• подпишись: ${missing.map(esc).join(', ')}`);
-            return say(p.tg_id, lines.join('\n'), [[button('Проверить снова', 'up:2')]]);
+            const lines = [t('Тир 2 пока недоступен:', 'Tier 2 is not available yet:')];
+            if (waitDays > 0) lines.push(t(`• в боте нужно побыть ${config.tier2Days} дн., осталось ${waitDays}`, `• you need to be in the bot for ${config.tier2Days} days, ${waitDays} left`));
+            if (missing.length) lines.push(t(`• подпишись: ${missing.map(esc).join(', ')}`, `• subscribe: ${missing.map((name) => esc(name.replace('не удалось проверить', 'could not check'))).join(', ')}`));
+            return say(p.tg_id, lines.join('\n'), [[button(t('Проверить снова', 'Check again'), 'up:2')]]);
         }
         promote(p.tg_id, 2);
         await settle(p.tg_id);
-        return say(p.tg_id, `Тир ${label(2)}: +${fmt(TIERS[2].grant)} токенов. Теперь каждый день /checkin даёт ещё ${fmt(TIERS[2].checkin)}.`, menu);
+        return say(p.tg_id, t(`Тир ${label(2)}: +${f(TIERS[2].grant)} токенов. Теперь каждый день /checkin даёт ещё ${f(TIERS[2].checkin)}.`, `Tier ${label(2, en)}: +${f(TIERS[2].grant)} tokens. Now /checkin gives you ${f(TIERS[2].checkin)} more every day.`), menu);
     }
 
     async function tiersCommand(p) {
+        const t = L(p), en = isEn(p);
         const rows = [];
-        if (p.base_tier < 2) rows.push([button('Тир 2: проверить условия', 'up:2')]);
-        if (p.base_tier < 3) rows.push([button('Тир 3: подать заявку', 'apply:3')]);
-        if (p.base_tier < 4) rows.push([button('Тир 4: строгая заявка с селфи', 'apply:4')]);
-        if (p.base_tier < 6) rows.push([button('Тир 5: купить безлимит', 'menu:buy')]);
-        return say(p.tg_id, `${tierLines()}\n\nТвой тир: <b>${label(tierOf(p))}</b>`, rows);
+        if (p.base_tier < 2) rows.push([button(t('Тир 2: проверить условия', 'Tier 2: check the conditions'), 'up:2')]);
+        if (p.base_tier < 3) rows.push([button(t('Тир 3: подать заявку', 'Tier 3: apply'), 'apply:3')]);
+        if (p.base_tier < 4) rows.push([button(t('Тир 4: строгая заявка с селфи', 'Tier 4: a strict application with a selfie'), 'apply:4')]);
+        if (p.base_tier < 6) rows.push([button(t('Тир 5: купить безлимит', 'Tier 5: buy unlimited'), 'menu:buy')]);
+        return say(p.tg_id, t(`${tierLines()}\n\nТвой тир: <b>${label(tierOf(p))}</b>`, `${tierLines(true)}\n\nYour tier: <b>${label(tierOf(p), en)}</b>`), rows);
     }
 
     // ---- applications (tier 3 and 4) -------------------------------------------------------------------------------
+    const questionsOf = (tier, en) => (en ? FORMS[tier].en : FORMS[tier].questions); // the owner always reads the Russian ones
     async function startForm(p, tier) {
-        if (p.base_tier >= tier) return say(p.tg_id, `У тебя уже тир ${label(p.base_tier)}.`, menu);
-        if (p.base_tier < 2) return say(p.tg_id, 'Заявки принимаются с тира 2. Сначала получи его: /upgrade.', menu);
-        if (!ownerId()) return say(p.tg_id, 'Приём заявок пока не настроен, попробуй позже.');
+        const t = L(p), en = isEn(p);
+        if (p.base_tier >= tier) return say(p.tg_id, t(`У тебя уже тир ${label(p.base_tier)}.`, `You already have tier ${label(p.base_tier, en)}.`), menu);
+        if (p.base_tier < 2) return say(p.tg_id, t('Заявки принимаются с тира 2. Сначала получи его: /upgrade.', 'Applications are accepted from tier 2. Get it first: /upgrade.'), menu);
+        if (!ownerId()) return say(p.tg_id, t('Приём заявок пока не настроен, попробуй позже.', 'Applications are not set up yet, try again later.'));
         const open = store.one("SELECT id FROM applications WHERE tg_id = ? AND status = 'pending'", p.tg_id);
-        if (open) return say(p.tg_id, `Твоя заявка №${open.id} ещё на рассмотрении.`);
+        if (open) return say(p.tg_id, t(`Твоя заявка №${open.id} ещё на рассмотрении.`, `Your application #${open.id} is still under review.`));
         const refused = store.one("SELECT decided FROM applications WHERE tg_id = ? AND tier = ? AND status = 'rejected' ORDER BY id DESC LIMIT 1", p.tg_id, tier);
-        if (refused && now() - refused.decided < DAY) return say(p.tg_id, 'Заявку отклонили недавно. Подай новую через сутки.');
+        if (refused && now() - refused.decided < DAY) return say(p.tg_id, t('Заявку отклонили недавно. Подай новую через сутки.', 'Your application was rejected recently. Apply again in a day.'));
         store.run('INSERT INTO sessions (tg_id, tier, step, data) VALUES (?, ?, 0, ?) ON CONFLICT (tg_id) DO UPDATE SET tier = excluded.tier, step = 0, data = excluded.data', p.tg_id, tier, '[]');
-        return say(p.tg_id, `Заявка на тир ${label(tier)}. Отменить: /cancel\n\n${FORMS[tier].questions[0]}`);
+        return say(p.tg_id, t(`Заявка на тир ${label(tier)}. Отменить: /cancel\n\n${questionsOf(tier, false)[0]}`, `Application for tier ${label(tier, en)}. Cancel: /cancel\n\n${questionsOf(tier, true)[0]}`));
     }
 
     async function formInput(p, message, session) {
-        const form = FORMS[session.tier];
+        const t = L(p), form = FORMS[session.tier], questions = questionsOf(session.tier, isEn(p));
         const answers = JSON.parse(session.data);
         if (session.step < form.questions.length) {
             const text = (message.text ?? '').trim();
-            if (!text || text.length > 1000) return say(p.tg_id, 'Нужен текст до 1000 символов.');
+            if (!text || text.length > 1000) return say(p.tg_id, t('Нужен текст до 1000 символов.', 'Send text up to 1000 characters.'));
             answers.push(text);
             const step = session.step + 1;
             store.run('UPDATE sessions SET step = ?, data = ? WHERE tg_id = ?', step, JSON.stringify(answers), p.tg_id);
-            if (step < form.questions.length) return say(p.tg_id, form.questions[step]);
-            if (form.photo) return say(p.tg_id, `Теперь селфи: лицо и листок с твоим @username и сегодняшней датой (${day(now())}). Отправляя фото, ты соглашаешься, что его увидит только владелец ради проверки заявки; бот его не хранит. Передумал: /cancel.`);
+            if (step < form.questions.length) return say(p.tg_id, questions[step]);
+            if (form.photo) return say(p.tg_id, t(`Теперь селфи: лицо и листок с твоим @username и сегодняшней датой (${day(now())}). Отправляя фото, ты соглашаешься, что его увидит только владелец ради проверки заявки; бот его не хранит. Передумал: /cancel.`, `Now a selfie: your face and a sheet of paper with your @username and today's date (${day(now())}). By sending the photo you agree that only the owner will see it, to check the application; the bot does not store it. Changed your mind: /cancel.`));
             return submit(p, session, answers, null);
         }
         const photo = message.photo?.at(-1)?.file_id;
-        if (!photo) return say(p.tg_id, 'Пришли фото (селфи), или /cancel.');
+        if (!photo) return say(p.tg_id, t('Пришли фото (селфи), или /cancel.', 'Send a photo (selfie), or /cancel.'));
         return submit(p, session, answers, photo);
     }
 
@@ -460,7 +486,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const body = [`Заявка №${id} на тир <b>${label(session.tier)}</b>`, `От: ${who}`, `Сейчас: тир ${label(tierOf(p))}, в боте с ${day(p.first_seen)}`, '', ...answers.map((answer, i) => `<b>${esc(questions[i])}</b>\n${esc(answer)}`)].join('\n');
         if (photo) await tg('sendPhoto', { chat_id: owner, photo, caption: `Селфи к заявке №${id}` });
         await say(owner, body, [[button('✅ Одобрить', `app:ok:${id}`), button('❌ Отклонить', `app:no:${id}`)]]);
-        return say(p.tg_id, `Заявка №${id} отправлена владельцу. Ответ придёт сюда.`, menu);
+        return say(p.tg_id, L(p)(`Заявка №${id} отправлена владельцу. Ответ придёт сюда.`, `Application #${id} was sent to the owner. The answer will come here.`), menu);
     }
 
     async function decide(query, verdict, id) {
@@ -470,12 +496,13 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Эта заявка уже решена.' });
         }
         await tg('answerCallbackQuery', { callback_query_id: query.id, text: verdict === 'ok' ? 'Одобрено' : 'Отклонено' });
-        if (verdict === 'no') return notify(app.tg_id, `Заявку №${id} на тир ${label(app.tier)} отклонили. Новую можно подать через сутки.`);
+        const t = L(app.tg_id), en = isEn(app.tg_id);
+        if (verdict === 'no') return notify(app.tg_id, t(`Заявку №${id} на тир ${label(app.tier)} отклонили. Новую можно подать через сутки.`, `Your application #${id} for tier ${label(app.tier, en)} was rejected. You can apply again in a day.`));
         const p = person(app.tg_id);
         await ensureAccount(p);
         promote(app.tg_id, app.tier);
         await settle(app.tg_id).catch((error) => log.error?.(`settle ${app.tg_id}: ${error.message}`)); // the tick retries what failed
-        return notify(app.tg_id, `Заявка №${id} одобрена: у тебя тир <b>${label(app.tier)}</b>. Подробности в /me.`, menu);
+        return notify(app.tg_id, t(`Заявка №${id} одобрена: у тебя тир <b>${label(app.tier)}</b>. Подробности в /me.`, `Application #${id} was approved: you now have tier <b>${label(app.tier, en)}</b>. Details in /me.`), menu);
     }
 
     // ---- extra models and the API status ----------------------------------------------------------------------------
@@ -572,22 +599,25 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const main = publicName(config.modelId);
         return rows.toSorted((a, b) => order.indexOf(family(a.model)) - order.indexOf(family(b.model)) || (b.model === main) - (a.model === main) || sizeOf(a.model) - sizeOf(b.model) || a.model.localeCompare(b.model, 'en', { numeric: true }));
     };
-    const statusScreen = (saved) => {
-        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? (row.alive > 0 && row.alive === row.unsure ? '🟡' : '🟢') : '🔴'} <code>${esc(row.model)}</code>${row.total ? ` (${row.alive}/${row.total})` : ''} · ${row.ok ? `${row.tps ? `${row.tps} tps · ` : ''}${row.ms} мс` : 'не отвечает'}`]);
+    const statusScreen = (saved, en = false) => {
+        const t = (ru, english) => (en ? english : ru);
+        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? (row.alive > 0 && row.alive === row.unsure ? '🟡' : '🟢') : '🔴'} <code>${esc(row.model)}</code>${row.total ? ` (${row.alive}/${row.total})` : ''} · ${row.ok ? `${row.tps ? `${row.tps} tps · ` : ''}${row.ms} ${t('мс', 'ms')}` : t('не отвечает', 'no answer')}`]);
         const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
-        return [`📡 <b>Статус API</b>`, ...rows, '', `Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${Math.round(config.statusEveryMs / 60_000) || 1} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`].join('\n');
+        const every = Math.round(config.statusEveryMs / 60_000) || 1;
+        return [t('📡 <b>Статус API</b>', '📡 <b>API status</b>'), ...rows, '', t(`Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${every} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`, `Checked ${ago ? `${ago} min ago` : 'just now'}.${config.statusEveryMs > 0 ? ` Background check every ${every} min.` : ' The background check is off, use the button to refresh.'}`)].join('\n');
     };
     /** Shows the last scan; the button asks for a new one, but not more often than every statusRefreshMs. */
     async function statusCommand(p, refresh = false) {
-        const refreshButton = [[button('🔄 Обновить', 'st:go')]];
+        const t = L(p), en = isEn(p);
+        const refreshButton = [[button(t('🔄 Обновить', '🔄 Refresh'), 'st:go')]];
         let saved = lastStatus();
         const wait = saved ? saved.at + config.statusRefreshMs - now() : 0;
         if (!saved || (refresh && wait <= 0)) {
-            await say(p.tg_id, 'Проверяю, это займёт до полуминуты…');
-            scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus()) : 'Проверить не удалось, попробуй позже.', refreshButton)).catch(() => {}); // not awaited: the bot keeps answering others
+            await say(p.tg_id, t('Проверяю, это займёт до полуминуты…', 'Checking, this takes up to half a minute…'));
+            scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus(), en) : t('Проверить не удалось, попробуй позже.', 'The check failed, try again later.'), refreshButton)).catch(() => {}); // not awaited: the bot keeps answering others
             return;
         }
-        return say(p.tg_id, `${statusScreen(saved)}${refresh ? `\nОбновлять можно раз в минуту, статус один на всех. Следующий раз через ${Math.ceil(wait / 1000)} сек.` : ''}`, refreshButton);
+        return say(p.tg_id, `${statusScreen(saved, en)}${refresh ? t(`\nОбновлять можно раз в минуту, статус один на всех. Следующий раз через ${Math.ceil(wait / 1000)} сек.`, `\nYou can refresh once a minute, the status is the same for everyone. Next time in ${Math.ceil(wait / 1000)} s.`) : ''}`, refreshButton);
     }
 
     // ---- referrals -------------------------------------------------------------------------------------------------
@@ -602,16 +632,19 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (!config.refOn || !refId || refId === p.tg_id || !person(refId)) return false;
         return store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = 'pending' WHERE tg_id = ? AND referrer IS NULL", refId, now(), p.tg_id).changes > 0;
     }
-    const refTerms = () => `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.`;
+    const refTerms = (en = false) => (en
+        ? `Terms: a friend comes through your link, takes a key (/key), stays ${config.refHours} h in the ${config.channels.length ? 'group and channel' : 'bot'} and makes at least one request to the model. Then you get +${fmt(config.refInviter, true)} tokens and they get +${fmt(config.refInvited, true)}.`
+        : `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.`);
     async function refCommand(p) {
-        if (!config.refOn) return say(p.tg_id, 'Реферальная программа сейчас выключена.', menu);
+        const t = L(p), en = isEn(p);
+        if (!config.refOn) return say(p.tg_id, t('Реферальная программа сейчас выключена.', 'The referral program is off at the moment.'), menu);
         const name = await botName();
         const mine = store.all('SELECT ref_status FROM people WHERE referrer = ?', p.tg_id);
         const count = (status) => mine.filter((row) => row.ref_status === status).length;
         return say(p.tg_id, [
-            '🤝 <b>Пригласи друга</b>', name ? `Твоя ссылка: <code>https://t.me/${esc(name)}?start=ref${p.tg_id}</code>` : 'Ссылка пока недоступна, попробуй позже.', '', refTerms(),
-            `Больше ${config.refMax} засчитанных друзей награда тебе не начисляется (другу она всё равно придёт).`, '',
-            `Приглашено: ${mine.length} · засчитано: ${count('paid') + count('capped')} · ждут условий: ${count('pending')}`,
+            t('🤝 <b>Пригласи друга</b>', '🤝 <b>Invite a friend</b>'), name ? t('Твоя ссылка', 'Your link') + `: <code>https://t.me/${esc(name)}?start=ref${p.tg_id}</code>` : t('Ссылка пока недоступна, попробуй позже.', 'The link is not available yet, try again later.'), '', refTerms(en),
+            t(`Больше ${config.refMax} засчитанных друзей награда тебе не начисляется (другу она всё равно придёт).`, `After ${config.refMax} counted friends you get no more rewards (the friend still gets theirs).`), '',
+            t(`Приглашено: ${mine.length} · засчитано: ${count('paid') + count('capped')} · ждут условий: ${count('pending')}`, `Invited: ${mine.length} · counted: ${count('paid') + count('capped')} · waiting for the terms: ${count('pending')}`),
         ].join('\n'), menu);
     }
     async function checkReferral(p) {
@@ -631,38 +664,51 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (!capped) queueTokens(inviter.tg_id, { add: config.refInviter });
         await ensureAccount(inviter).catch(() => {});
         for (const id of capped ? [p.tg_id] : [p.tg_id, inviter.tg_id]) await flush(id).catch((error) => log.error?.(`referral flush ${id}: ${error.message}`)); // the tick retries what failed
-        await notify(p.tg_id, `🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`);
-        if (!capped) await notify(inviter.tg_id, `🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`);
+        await notify(p.tg_id, L(p)(`🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`, `🤝 Invitation bonus: +${fmt(config.refInvited, true)} tokens. Balance: /me`));
+        if (!capped) await notify(inviter.tg_id, L(inviter)(`🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`, `🤝 Your friend ${esc(p.name || p.username || p.tg_id)} met the terms: +${fmt(config.refInviter, true)} tokens. Balance: /me`));
     }
 
     // ---- Telegram's bot rules: a privacy policy, payment support, deletion of a person's data --------------------------------------
-    const privacyCommand = (p) => say(p.tg_id, [
+    const privacyCommand = (p) => say(p.tg_id, (isEn(p) ? [
+        '🔒 <b>What the bot stores</b>',
+        '• your Telegram id, name and @username, the date of the first visit, tier, token balance, payments;',
+        '• the answers to applications (tiers 3 and 4); the selfie goes only to the owner\'s chat, the bot does not store it;',
+        '• if you connect your own key (/byok): the address, the model and the key itself are kept on the API server, and once checked the key works for all users of that model, not only for you; you can delete it in /byok or with /forget;',
+        '• the API server counts tokens and remembers up to three addresses a key is used from (protection against passing the key on);',
+        '• your language choice (/lang).',
+        '',
+        '⚠️ Your requests to the models are passed to third-party model providers, under their rules. Do not send passwords, documents or personal data there.',
+        'The data is not sold and not passed to anyone except these providers. Delete everything: /forget. Questions: /paysupport.',
+    ] : [
         '🔒 <b>Что бот хранит</b>',
         '• твой Telegram id, имя и @username, дату первого визита, тир, баланс токенов, оплаты;',
         '• ответы на заявки (тир 3 и 4); селфи уходит только владельцу в чат, бот сам его не хранит;',
         '• если подключаешь свой ключ (/byok): адрес, модель и сам ключ лежат на сервере API, и после проверки ключ работает для всех пользователей этой модели, а не только для тебя; удалить его можно в /byok или через /forget;',
-        '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа).',
+        '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа);',
+        '• выбранный язык (/lang).',
         '',
         '⚠️ Твои запросы к моделям передаются сторонним провайдерам моделей, по их правилам. Не отправляй туда пароли, документы и личные данные.',
         'Данные не продаются и не передаются никому, кроме этих провайдеров. Удалить всё: /forget. Вопросы: /paysupport.',
-    ].join('\n'), menu);
+    ]).join('\n'), menu);
 
     const paysupportCommand = async (p, text) => {
+        const t = L(p);
         const note = text.replace(/^\/\S+\s*/, '').trim().slice(0, 800);
-        if (!note) return say(p.tg_id, 'Проблема с оплатой? Напиши так: <code>/paysupport что случилось</code>. Владелец ответит здесь. Если платёж не дошёл, Stars возвращаются.', menu);
-        if (!ownerId()) return say(p.tg_id, 'Владелец пока не подключён, попробуй позже.');
+        if (!note) return say(p.tg_id, t('Проблема с оплатой? Напиши так: <code>/paysupport что случилось</code>. Владелец ответит здесь. Если платёж не дошёл, Stars возвращаются.', 'A problem with a payment? Write like this: <code>/paysupport what happened</code>. The owner will answer here. If a payment did not go through, the Stars are returned.'), menu);
+        if (!ownerId()) return say(p.tg_id, t('Владелец пока не подключён, попробуй позже.', 'The owner is not connected yet, try again later.'));
         await notify(ownerId(), `💬 Вопрос по оплате от ${esc(p.name ?? '')} (${p.username ? `@${esc(p.username)}, ` : ''}id ${p.tg_id}):\n${esc(note)}`);
-        return say(p.tg_id, 'Отправлено владельцу. Ответ придёт сюда.', menu);
+        return say(p.tg_id, t('Отправлено владельцу. Ответ придёт сюда.', 'Sent to the owner. The answer will come here.'), menu);
     };
 
-    const forgetCommand = (p) => say(p.tg_id, '⚠️ Это удалит твой ключ, баланс, заявки и подключённые ключи, вернуть нельзя. Записи об оплатах остаются как финансовый учёт. Удалить?', [[button('🗑 Да, удалить всё', 'forget:yes'), button('Отмена', 'forget:no')]]);
+    const forgetCommand = (p) => say(p.tg_id, L(p)('⚠️ Это удалит твой ключ, баланс, заявки и подключённые ключи, вернуть нельзя. Записи об оплатах остаются как финансовый учёт. Удалить?', '⚠️ This deletes your key, balance, applications and connected keys, and cannot be undone. The payment records stay as financial accounting. Delete?'), [[button(L(p)('🗑 Да, удалить всё', '🗑 Yes, delete everything'), 'forget:yes'), button(L(p)('Отмена', 'Cancel'), 'forget:no')]]);
     async function forget(p) {
+        const t = L(p); // read before the language setting goes
         for (const row of store.all("SELECT record_id FROM byok WHERE tg_id = ? AND status = 'active'", p.tg_id)) await api('DELETE', `/byok/${row.record_id}`).catch((error) => log.warn?.(`forget byok ${row.record_id}: ${error.message}`));
         if (p.account_id) await api('DELETE', `/users/${p.account_id}`).catch((error) => log.warn?.(`forget account ${p.account_id}: ${error.message}`));
         for (const table of ['applications', 'sessions', 'slots', 'byok']) store.run(`DELETE FROM ${table} WHERE tg_id = ?`, p.tg_id);
-        store.run('DELETE FROM kv WHERE key = ?', `blocked:${p.tg_id}`);
+        for (const key of ['blocked', 'lang']) store.run('DELETE FROM kv WHERE key = ?', `${key}:${p.tg_id}`);
         store.run('DELETE FROM people WHERE tg_id = ?', p.tg_id);
-        return say(p.tg_id, 'Готово: твои данные удалены. Если захочешь вернуться, напиши /start.');
+        return say(p.tg_id, t('Готово: твои данные удалены. Если захочешь вернуться, напиши /start.', 'Done: your data was deleted. If you want to come back, send /start.'));
     }
 
     // ---- payments --------------------------------------------------------------------------------------------------------
@@ -672,21 +718,23 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const priceText = (offer) => `${offer.amount} ⭐`;
 
     async function buyCommand(p) {
+        const t = L(p), en = isEn(p);
         const list = offers();
-        if (!list.length) return say(p.tg_id, 'Оплата пока не подключена. Загляни позже.', menu);
-        const text = Object.entries(PRODUCTS).filter(([product]) => list.some((offer) => offer.product === product))
-            .map(([product, item]) => `<b>${item.title}</b> на ${config.paidDays} дн.: ${item.note}`).join('\n');
-        return say(p.tg_id, `${text}\n\nОплата только через ⭐ Telegram Stars. Вопросы по оплате и возврату: /paysupport.`, list.map((offer) => [button(`${PRODUCTS[offer.product].title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]));
+        if (!list.length) return say(p.tg_id, t('Оплата пока не подключена. Загляни позже.', 'Payment is not connected yet. Look in later.'), menu);
+        const text = Object.keys(PRODUCTS).filter((key) => list.some((offer) => offer.product === key))
+            .map((key) => `<b>${product(key, en).title}</b> ${t(`на ${config.paidDays} дн.`, `for ${config.paidDays} days`)}: ${product(key, en).note}`).join('\n');
+        return say(p.tg_id, `${text}\n\n${t('Оплата только через ⭐ Telegram Stars. Вопросы по оплате и возврату: /paysupport.', 'Payment only through ⭐ Telegram Stars. Questions about payments and refunds: /paysupport.')}`, list.map((offer) => [button(`${product(offer.product, en).title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]));
     }
 
-    async function startPayment(p, product, provider) {
-        const offer = offers().find((item) => item.product === product && item.provider === provider);
-        if (!offer) return say(p.tg_id, 'Этот способ оплаты сейчас недоступен.');
-        if (!(await ensureAccount(p))) return say(p.tg_id, 'Набор закрыт: ключи закончились. Попробуй позже.');
-        const id = Number(store.run('INSERT INTO payments (tg_id, product, provider, amount, created) VALUES (?, ?, ?, ?, ?)', p.tg_id, product, provider, String(offer.amount), now()).lastInsertRowid);
-        const title = `${PRODUCTS[product].title}, ${config.paidDays} дн.`;
+    async function startPayment(p, key, provider) {
+        const t = L(p), item = product(key, isEn(p));
+        const offer = offers().find((entry) => entry.product === key && entry.provider === provider);
+        if (!offer || !PRODUCTS[key]) return say(p.tg_id, t('Этот способ оплаты сейчас недоступен.', 'This payment method is not available now.'));
+        if (!(await ensureAccount(p))) return say(p.tg_id, t('Набор закрыт: ключи закончились. Попробуй позже.', 'Sign-ups are closed: the keys have run out. Try again later.'));
+        const id = Number(store.run('INSERT INTO payments (tg_id, product, provider, amount, created) VALUES (?, ?, ?, ?, ?)', p.tg_id, key, provider, String(offer.amount), now()).lastInsertRowid);
+        const title = t(`${item.title}, ${config.paidDays} дн.`, `${item.title}, ${config.paidDays} days`);
         if (provider === 'stars') {
-            return tg('sendInvoice', { chat_id: p.tg_id, title, description: PRODUCTS[product].note, payload: `pay:${id}`, currency: 'XTR', prices: [{ label: title, amount: offer.amount }] });
+            return tg('sendInvoice', { chat_id: p.tg_id, title, description: item.note, payload: `pay:${id}`, currency: 'XTR', prices: [{ label: title, amount: offer.amount }] });
         }
     }
 
@@ -699,14 +747,15 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (payment.product === 'unlimited') store.run('UPDATE people SET paid_until = ? WHERE tg_id = ?', Math.max(p.paid_until ?? 0, now()) + config.paidDays * DAY, p.tg_id);
         else store.run('INSERT INTO slots (tg_id, until) VALUES (?, ?)', p.tg_id, now() + config.paidDays * DAY);
         await settle(p.tg_id).catch((error) => log.error?.(`settle ${p.tg_id}: ${error.message}`));
-        return notify(p.tg_id, payment.product === 'unlimited' ? `Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.` : `Оплата получена: +1 запрос одновременно до ${day(now() + config.paidDays * DAY)}.`, menu);
+        const t = L(p), en = isEn(p);
+        return notify(p.tg_id, payment.product === 'unlimited' ? t(`Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.`, `Payment received: tier <b>${label(5, en)}</b> until ${day(person(p.tg_id).paid_until)}.`) : t(`Оплата получена: +1 запрос одновременно до ${day(now() + config.paidDays * DAY)}.`, `Payment received: +1 request at once until ${day(now() + config.paidDays * DAY)}.`), menu);
     }
 
     async function preCheckout(query) {
         const id = Number(/^pay:(\d+)$/.exec(query.invoice_payload ?? '')?.[1]);
         const payment = id && store.one('SELECT * FROM payments WHERE id = ?', id);
         const ok = payment && payment.status === 'pending' && payment.provider === 'stars' && payment.tg_id === query.from.id && String(query.total_amount) === payment.amount && query.currency === 'XTR';
-        return tg('answerPreCheckoutQuery', { pre_checkout_query_id: query.id, ok: Boolean(ok), ...(ok ? {} : { error_message: 'Этот счёт больше недействителен, создай новый в /buy.' }) });
+        return tg('answerPreCheckoutQuery', { pre_checkout_query_id: query.id, ok: Boolean(ok), ...(ok ? {} : { error_message: L(query.from.id)('Этот счёт больше недействителен, создай новый в /buy.', 'This invoice is no longer valid, create a new one in /buy.') }) });
     }
 
     async function starsPaid(message) {
@@ -723,7 +772,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
     const verifier = givenVerifier ?? createVerifier({ api, store, notify, ownerId, button, esc, now, log });
-    const byok = createByok({ verifier, exclusive, log, config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu });
+    const byok = createByok({ verifier, exclusive, log, config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu, L });
 
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
@@ -733,6 +782,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '/checkin': (p) => checkinCommand(p),
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
+        '/lang': (p) => langScreen(p),
         '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
@@ -742,6 +792,14 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         },
         '/admin': (p) => (admin.isAdmin(p.tg_id) ? admin.open(p.tg_id) : undefined),
     };
+
+    const langScreen = (p) => say(p.tg_id, 'Выбери язык / Choose a language:', [[button('🇷🇺 Русский', 'lang:ru'), button('🇬🇧 English', 'lang:en')]]);
+    async function setLanguage(p, lang) {
+        store.kv.set(`lang:${p.tg_id}`, lang);
+        // a chat-scope list beats the app-language lists, so the command menu follows the choice
+        await tg('setMyCommands', { commands: shown(admin.isAdmin(p.tg_id) ? ADMIN_COMMANDS : COMMANDS, lang === 'en'), scope: { type: 'chat', chat_id: p.tg_id } }).catch((error) => log.warn?.(`setMyCommands ${p.tg_id}: ${error.message}`));
+        return say(p.tg_id, lang === 'en' ? 'Language: English.' : 'Язык: русский.', menu);
+    }
 
     async function onCallback(query) {
         const [kind, a, b] = (query.data ?? '').split(':');
@@ -757,7 +815,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             const person = store.one('SELECT * FROM people WHERE tg_id = ?', Number(a));
             if (person?.account_id) await api('DELETE', `/frozen/${person.account_id}`);
             await tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Разморожен' }).catch(() => {});
-            return person && notify(person.tg_id, 'Ключ разморожен владельцем. Не отдавай его другим: с 4 разных IP за сутки он замораживается снова.');
+            return person && notify(person.tg_id, L(person)('Ключ разморожен владельцем. Не отдавай его другим: с 4 разных IP за сутки он замораживается снова.', 'The key was unfrozen by the owner. Do not give it to others: from 4 different IPs a day it is frozen again.'));
         }
         if (kind === 'adm') {
             if (!admin.isAdmin(query.from.id)) return tg('answerCallbackQuery', { callback_query_id: query.id, text: 'Только для админов.' });
@@ -766,8 +824,10 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         }
         await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
         const p = touch(query.from);
-        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
-        if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, '✅ Подписка есть, можно пользоваться.', menu); }
+        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, L(p)('Доступ закрыт администратором.', 'Access was closed by the administrator.'));
+        if (kind === 'lang' && (a === 'ru' || a === 'en')) return setLanguage(p, a); // before the subscription gate: the language is for reading that very prompt
+        if (kind === 'menu' && a === 'lang') return langScreen(p);
+        if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, L(p)('✅ Подписка есть, можно пользоваться.', '✅ Subscribed, you can use the bot now.'), menu); }
         if (await mustSubscribe(p)) return;
         if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
@@ -775,7 +835,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
         if (kind === 'buy') return startPayment(p, a, b);
-        if (kind === 'forget') return a === 'yes' ? forget(p) : say(p.tg_id, 'Оставил всё как есть.', menu);
+        if (kind === 'forget') return a === 'yes' ? forget(p) : say(p.tg_id, L(p)('Оставил всё как есть.', 'Left everything as it was.'), menu);
     }
 
     async function onMessage(message) {
@@ -786,12 +846,12 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
         const invited = !known && command === '/start' && registerReferral(p, text.split(/\s+/)[1]);
         const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
-        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
-        if (command !== '/owner' && command !== '/cancel' && await mustSubscribe(p)) return;
+        if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, L(p)('Доступ закрыт администратором.', 'Access was closed by the administrator.'));
+        if (!['/owner', '/cancel', '/lang'].includes(command) && await mustSubscribe(p)) return;
         if (command === '/cancel') {
             admin.clearAwait(p.tg_id);
             store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
-            return say(p.tg_id, 'Отменено.', menu);
+            return say(p.tg_id, L(p)('Отменено.', 'Cancelled.'), menu);
         }
         if (command === '/owner') {
             const code = text.split(/\s+/)[1];
@@ -804,17 +864,15 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
             admin.clearAwait(p.tg_id);
             await commands[command](p, text);
-            if (invited) await say(p.tg_id, `🤝 Тебя пригласил друг. ${refTerms()}`);
+            if (invited) await say(p.tg_id, L(p)(`🤝 Тебя пригласил друг. ${refTerms()}`, `🤝 A friend invited you. ${refTerms(true)}`));
             return;
         }
         if (!command && admin.waiting(p.tg_id)) return admin.input(p.tg_id, message);
         if (session && !command) return session.tier === byok.FORM_TIER ? byok.input(p, message, session) : formInput(p, message, session);
     }
 
-    const refButton = button('🤝 Пригласить', 'menu:ref'), privacyButton = menu[2][1];
     const seenChats = new Set();
     async function handleNow(update) {
-        menu[2][1] = config.refOn ? refButton : privacyButton; // the invite button exists only while the program is on
         try {
             if (update.pre_checkout_query) return await preCheckout(update.pre_checkout_query);
             if (update.callback_query) return await onCallback(update.callback_query);
@@ -828,7 +886,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         catch (error) {
             log.error?.(`update ${update.update_id}: ${error.message}`);
             const chat = update.message?.chat?.id ?? update.callback_query?.from?.id;
-            if (chat) await say(chat, 'Что-то пошло не так, попробуй через минуту.').catch(() => {});
+            if (chat) await say(chat, L(chat)('Что-то пошло не так, попробуй через минуту.', 'Something went wrong, try again in a minute.')).catch(() => {});
         }
     }
 
@@ -856,19 +914,19 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             if (missing.length && !p.unsub) {
                 store.run('UPDATE people SET unsub = 1 WHERE tg_id = ?', p.tg_id);
                 await api('PATCH', `/users/${p.account_id}`, { active: false });
-                await subscribePrompt(p.tg_id, missing, 'Ключ отключён: ты не подписан на обязательные каналы. Подпишись, и он заработает снова:').catch((error) => log.warn?.(`cannot message ${p.tg_id}: ${error.message}`));
+                await subscribePrompt(p.tg_id, missing, L(p)('Ключ отключён: ты не подписан на обязательные каналы. Подпишись, и он заработает снова:', 'The key is disabled: you are not subscribed to the required channels. Subscribe and it will work again:')).catch((error) => log.warn?.(`cannot message ${p.tg_id}: ${error.message}`));
             }
             else if (!missing.length && p.unsub) {
                 store.run('UPDATE people SET unsub = 0 WHERE tg_id = ?', p.tg_id);
                 await api('PATCH', `/users/${p.account_id}`, { active: !p.banned });
-                await notify(p.tg_id, 'Подписка на месте, ключ снова работает.');
+                await notify(p.tg_id, L(p)('Подписка на месте, ключ снова работает.', 'The subscription is back, the key works again.'));
             }
         });
         await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
             queueTokens(row.tg_id, { set: TIERS[4].weekly });
             await flush(row.tg_id);
-            await notify(row.tg_id, `Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`);
+            await notify(row.tg_id, L(row)(`Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`, `Weekly refill: the balance is ${fmt(TIERS[4].weekly, true)} tokens again.`));
         });
         await byok.tick(each);
         verifier.tick();
@@ -877,7 +935,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             const person = store.one('SELECT * FROM people WHERE account_id = ?', row.userId);
             if (!person || store.kv.get(`frozen:${row.userId}`) === String(row.at)) continue;
             store.kv.set(`frozen:${row.userId}`, row.at);
-            await notify(person.tg_id, 'Ключ заморожен: им пользовались с 4 и более разных IP за сутки. Если это ты, напиши владельцу.');
+            await notify(person.tg_id, L(person)('Ключ заморожен: им пользовались с 4 и более разных IP за сутки. Если это ты, напиши владельцу.', 'The key is frozen: it was used from 4 or more different IPs in a day. If it was you, write to the owner.'));
             if (ownerId()) await notify(ownerId(), `🧊 Заморожен ключ ${esc(person.username ? `@${person.username}` : person.tg_id)} (${person.tg_id}): ${row.ips.length} IP за сутки.`, [[button('Разморозить', `frz:${person.tg_id}`)]]);
         }
         if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
@@ -888,8 +946,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             const lostPaid = p.synced_group === groupIds[5] && tierOf(p) < 5;
             const lostSlots = p.synced_slots > slots;
             await sync(p.tg_id);
-            if (lostPaid) await notify(p.tg_id, `Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`);
-            else if (lostSlots) await notify(p.tg_id, 'Докупленный запрос одновременно закончился. Продлить: /buy');
+            if (lostPaid) await notify(p.tg_id, L(p)(`Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`, `Unlimited has ended, you are on tier <b>${label(tierOf(p), isEn(p))}</b> again. Renew: /buy`));
+            else if (lostSlots) await notify(p.tg_id, L(p)('Докупленный запрос одновременно закончился. Продлить: /buy', 'The bought extra request has ended. Renew: /buy'));
         });
     }
 

@@ -1656,3 +1656,85 @@ test('bot: the "/" menu lists every command; admins see two more', async () => {
     assert.ok(!names(general).includes('admin'));
     assert.ok(sets.some((c) => c.params.scope?.chat_id === 9600 && names(c).includes('admin') && names(c).includes('verify')));
 });
+
+test('bot: English for a person whose Telegram is not Russian; /lang switches both ways, also before the subscription gate', async () => {
+    const w = world({ REQUIRED_CHANNELS: '@news' });
+    await w.bot.prepare();
+    const from = (id, language_code) => ({ id, username: `u${id}`, first_name: `N${id}`, ...(language_code ? { language_code } : {}) });
+    const hello = async (id, language_code, text = '/start') => { await w.raw({ message: { message_id: w.state.uid, text, from: from(id, language_code), chat: { id, type: 'private' } } }); return w.last(id); };
+
+    // a stranger with an English app is asked for the channels in English; the language buttons answer before the gate
+    assert.match(await hello(8200, 'en-GB'), /To use the bot and the key, subscribe/);
+    assert.deepEqual(w.buttons(8200).filter((b) => b === 'sub:ok'), ['sub:ok']);
+    assert.match(await hello(8200, 'en-GB', '/lang'), /Choose a language/);
+    assert.deepEqual(w.buttons(8200), ['lang:ru', 'lang:en']);
+
+    // a Russian, an Ukrainian and a person with no language code stay on Russian
+    for (const [id, code] of [[8201, 'ru'], [8202, 'uk'], [8203, undefined]]) assert.match(await hello(id, code), /Чтобы пользоваться ботом и ключом, подпишись/);
+
+    channelMembers.add(8200); channelMembers.add(8201);
+    assert.equal(await w.press(8200, 'sub:ok'), '✅ Subscribed, you can use the bot now.'); // the button clears the five-minute memory of the gate
+    assert.equal(await w.press(8201, 'sub:ok'), '✅ Подписка есть, можно пользоваться.');
+    const english = await hello(8200, 'en-GB');
+    assert.match(english, /Free and paid API keys/);
+    assert.match(english, /1 · Trial: 5M tokens at once and 500,000 a day for a check-in/);
+    assert.doesNotMatch(english, /[А-Яа-яЁё]/);
+    assert.ok(w.buttons(8200).includes('menu:lang') && w.buttons(8200).includes('menu:key'));
+    const menuTexts = w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 8200).at(-1).params.reply_markup.inline_keyboard.flat().map((b) => b.text);
+    assert.ok(menuTexts.includes('🔑 My key') && menuTexts.includes('📊 Balance'));
+
+    const key = await hello(8200, 'en-GB', '/key');
+    assert.match(key, /Your key \(shown once, save it\)/);
+    assert.match(await hello(8200, 'en-GB', '/me'), /Balance: <b>5M<\/b> tokens/);
+    assert.match(await hello(8200, 'en-GB', '/checkin'), /Check-in: \+500,000 tokens/);
+    assert.match(await hello(8200, 'en-GB', '/checkin'), /already checked in today/);
+    assert.match(await hello(8200, 'en-GB', '/privacy'), /What the bot stores/);
+    assert.match(await hello(8200, 'en-GB', '/byok'), /connect your own key/);
+    assert.match(await hello(8200, 'en-GB', '/buy'), /Payment only through ⭐ Telegram Stars/);
+    assert.match(await hello(8200, 'en-GB', '/apply'), /Applications are accepted from tier 2/);
+    assert.match(await hello(8200, 'en-GB', '/ref'), /Invite a friend/);
+    assert.doesNotMatch(w.last(8200), /[А-Яа-яЁё]/);
+
+    // the choice is kept and is stronger than the app language: back to Russian, then English again
+    assert.equal(await w.press(8200, 'lang:ru'), 'Язык: русский.');
+    const sets = w.calls.filter((c) => c.method === 'setMyCommands' && c.params.scope?.chat_id === 8200);
+    assert.equal(sets.at(-1).params.commands.find((c) => c.command === 'key').description, 'Получить ключ API');
+    assert.match(await hello(8200, 'en-GB', '/me'), /Баланс: <b>5,5 млн<\/b> токенов/);
+    assert.equal(await w.press(8200, 'lang:en'), 'Language: English.');
+    assert.equal(w.calls.filter((c) => c.method === 'setMyCommands' && c.params.scope?.chat_id === 8200).at(-1).params.commands.find((c) => c.command === 'key').description, 'Get an API key');
+    assert.match(await w.press(8200, 'menu:lang'), /Choose a language/);
+
+    // Russian stays Russian: the 8201 person picks English by the button, the Russian default is unchanged for everyone else
+    assert.match(await hello(8201, 'ru', '/me'), /Ключа ещё нет/);
+    assert.equal(await w.press(8201, 'lang:en'), 'Language: English.');
+    assert.match(await hello(8201, 'ru', '/me'), /No key yet/);
+
+    // /forget removes the language too: the next visit is detected anew
+    assert.match(await hello(8200, 'en-GB', '/forget'), /This deletes your key/);
+    assert.match(await w.press(8200, 'forget:yes'), /Done: your data was deleted/);
+    assert.equal(w.bot.store.kv.get('lang:8200'), null);
+});
+
+test('bot: the English application form, a rejection and the payment texts', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(9700, '/owner letmein');
+    const en = { language_code: 'en' };
+    const as = async (id, text, extra = {}) => { await w.raw({ message: { message_id: w.state.uid, text, from: { id, username: `u${id}`, first_name: `N${id}`, ...en }, chat: { id, type: 'private' }, ...extra } }); return w.last(id); };
+    await as(8300, '/key');
+    w.bot.store.run('UPDATE people SET base_tier = 2 WHERE tg_id = ?', 8300);
+    assert.match(await as(8300, '/apply'), /Application for tier 3 · Approved\. Cancel: \/cancel\n\nWhat do you need access for/);
+    assert.match(await as(8300, 'to build a bot'), /Application #\d+ was sent to the owner/);
+    assert.match(await as(8300, '/apply'), /still under review/);
+    assert.match(w.last(9700), /Заявка №\d+ на тир/); // the owner reads Russian
+    const id = Number(/№(\d+)/.exec(w.last(9700))[1]);
+    await w.raw({ callback_query: { id: 'x1', from: { id: 9700, username: 'owner' }, data: `app:no:${id}` } });
+    assert.match(w.last(8300), /Your application #\d+ for tier 3 · Approved was rejected\. You can apply again in a day\./);
+    assert.match(await as(8300, '/apply'), /rejected recently/);
+    assert.match(await as(8300, '/buy'), /<b>Unlimited \(tier 5\)<\/b> for 30 days: no token limit/);
+    assert.deepEqual(w.buttons(8300), ['buy:unlimited:stars', 'buy:slot:stars']);
+    await w.raw({ callback_query: { id: 'x2', from: { id: 8300, ...en }, data: 'buy:unlimited:stars' } });
+    const invoice = w.calls.filter((c) => c.method === 'sendInvoice').at(-1).params;
+    assert.match(invoice.title, /^Unlimited \(tier 5\), \d+ days$/);
+    assert.match(invoice.description, /no token limit/);
+});
