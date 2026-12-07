@@ -1634,11 +1634,11 @@ test('the Telegram client waits out "retry after" and flags the status code of a
 });
 
 test('bot: the menu offers the invite button only while the referral program is on', async () => {
-    const off = world();
+    const off = world({ REF_ON: '0' });
     await off.bot.prepare();
     await off.say(170, '/start');
     assert.ok(off.buttons(170).includes('menu:privacy') && !off.buttons(170).includes('menu:ref'));
-    const on = world({ REF_ON: '1' });
+    const on = world();
     await on.bot.prepare();
     await on.say(171, '/start');
     assert.ok(on.buttons(171).includes('menu:ref') && !on.buttons(171).includes('menu:privacy'));

@@ -52,7 +52,7 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `PAID_DAYS` | 30 | length of a purchase |
 | `PRICE_STARS` | none | unlimited tier; a product without a price is not offered |
 | `SLOT_PRICE_STARS` | none | one extra simultaneous request |
-| `REF_ON` | off | `1` turns the referral rewards on (see Telegram's rules below) |
+| `REF_ON` | on | `0` turns the referral rewards off (see Telegram's rules below) |
 
 Payments: Stars only. Telegram's bot terms (6.2) allow digital goods to be sold for Stars alone; crypto and card payments inside the bot were removed because a bot that takes other payment is terminated.
 
@@ -122,7 +122,7 @@ What the bot does about them, and what stays your job:
 
 - Digital goods: Stars only (6.2). The bot has `/paysupport`, which Telegram requires of a bot that sells for Stars.
 - No unsolicited messages (5.2b): nobody is written to who blocked the bot (until they write first); broadcasts only reach people who started the bot; sending stays under 1 message/s per chat, 3 s per group, and waits out `retry_after`.
-- No social growth manipulation (5.2d): the referral rewards and required channel subscriptions are **off** by default. Turning them on is your risk.
+- Social growth manipulation (5.2d) is forbidden. Required channel subscriptions are off. The referral rewards are on at the owner's decision; if Telegram objects, `REF_ON=0` or the panel switch turns them off.
 - Privacy (4): `/privacy` says what is kept and that requests go to third-party model providers; `/forget` deletes a person (account, key, applications, own keys). Set a privacy policy link in @BotFather (the bot cannot do that).
 - Do not name or brand the bot after Telegram, and do not describe models as something they are not (5.2c, 5.2d).
 - Reselling access to third-party AI services is the grey zone (5.2h): Telegram decides what is "questionable"; code cannot fix that.

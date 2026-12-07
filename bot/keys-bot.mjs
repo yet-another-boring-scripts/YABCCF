@@ -83,7 +83,7 @@ export function configFromEnv(env = process.env) {
         cooldownMs: 3000, // between two requests of one person that touch the server
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
         // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
-        refOn: env.REF_ON === '1', // off: paying people for invitations and for staying in channels is "social growth manipulation" in Telegram's bot terms
+        refOn: env.REF_ON !== '0', // the owner's choice; Telegram's bot terms list "social growth manipulation" among forbidden practices, so this is a risk he took
         refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
         // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
         extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
@@ -622,7 +622,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         '🔒 <b>Что бот хранит</b>',
         '• твой Telegram id, имя и @username, дату первого визита, тир, баланс токенов, оплаты;',
         '• ответы на заявки (тир 3 и 4); селфи уходит только владельцу в чат, бот сам его не хранит;',
-        '• если подключаешь свой ключ (/byok): адрес и модель, сам ключ лежит на сервере API и нужен только для твоих запросов;',
+        '• если подключаешь свой ключ (/byok): адрес, модель и сам ключ лежат на сервере API, и после проверки ключ работает для всех пользователей этой модели, а не только для тебя; удалить его можно в /byok или через /forget;',
         '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа).',
         '',
         '⚠️ Твои запросы к моделям передаются сторонним провайдерам моделей, по их правилам. Не отправляй туда пароли, документы и личные данные.',
