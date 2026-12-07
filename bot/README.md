@@ -10,7 +10,7 @@ token balance and stops a key at zero; the bot fills the balance and moves the p
 | 2 Member | 3 days in the bot and a subscription to the channels (`/upgrade`) | 100M once, then 5M a day with `/checkin` | 1 |
 | 3 Approved | `/apply`, the owner approves | 500M once, then 50M a day with `/checkin` | 1 |
 | 4 Verified | `/strict`: three answers and a selfie, the owner approves | balance set to 1B every week | 2 |
-| 5 Paid | `/buy` with Telegram Stars or crypto (@CryptoBot / @send) | no limit | 5 |
+| 5 Paid | `/buy` with Telegram Stars | no limit | 5 |
 
 "Requests at once" are model calls running at the same moment (a sub-agent starts several). An extra simultaneous request is
 sold as a separate product (`/buy`, `SLOT_PRICE_*`), or set by hand in `/admin` (Extra slots). Tokens are counted from the
@@ -50,12 +50,11 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `MAX_PEOPLE` | 5000 | accounts the bot may create |
 | `STATE_DB` | `keys-bot.sqlite` | the bot's memory (tiers, applications, payments) |
 | `PAID_DAYS` | 30 | length of a purchase |
-| `PRICE_STARS`, `PRICE_USDT` | none | unlimited tier; a product without a price is not offered |
-| `SLOT_PRICE_STARS`, `SLOT_PRICE_USDT` | none | one extra simultaneous request |
-| `CRYPTO_PAY_TOKEN`, `CRYPTO_PAY_URL` | none, `https://pay.crypt.bot/api` | create the app in @CryptoBot or @send with `/pay` |
+| `PRICE_STARS` | none | unlimited tier; a product without a price is not offered |
+| `SLOT_PRICE_STARS` | none | one extra simultaneous request |
+| `REF_ON` | off | `1` turns the referral rewards on (see Telegram's rules below) |
 
-Payments: Stars need nothing else. Crypto invoices are polled every 30 s, so no webhook or open port is needed. More providers
-(Platega) plug in next to Stars and Crypto Pay in `keys-bot.mjs` (`offers`, `startPayment`, `tickNow`).
+Payments: Stars only. Telegram's bot terms (6.2) allow digital goods to be sold for Stars alone; crypto and card payments inside the bot were removed because a bot that takes other payment is terminated.
 
 ## Bring Your Key (`/byok`)
 
@@ -90,7 +89,7 @@ The owner (and the admins the owner adds) get a button menu inside Telegram. Not
   restart the bot) and **Log** of every admin action.
 - **Tiers and limits**: reward, check-in, weekly amount and simultaneous requests per tier (the last goes to the server group at
   once), days in the bot before tier 2, channels for tier 2.
-- **Prices and payment**: prices in ⭐ and USDT for both products, paid days, the Crypto Pay token (the message with it is deleted).
+- **Prices and payment**: prices in ⭐ for both products, paid days.
 - **Settings / ENV**: every setting with its current value (secrets masked); the editable ones are marked ✏️ when the panel
   overrides the env file. Also the switch for new keys (`SIGNUPS=closed` in the env file does the same at start).
 - **Broadcast**: to everyone or a group (banned people are skipped); a preview first, then it is sent in the background at about
@@ -100,7 +99,7 @@ The owner (and the admins the owner adds) get a button menu inside Telegram. Not
 Values set in the panel are stored in the bot's SQLite file and win over the env file; "reset panel changes" clears them (the env
 values come back after a restart). The Telegram token, the server login, the model and the state file stay in the env file.
 At start the bot puts each tier's simultaneous-request limit on the server group, so a value changed by hand in the web `/admin`
-is overwritten by the bot's own. The SQLite file holds the Crypto Pay token when it was set from the panel: keep it private (0600).
+is overwritten by the bot's own. Keep the SQLite file private (0600).
 
 ## Referrals (`/ref`)
 
@@ -116,3 +115,14 @@ Limits: it cannot tell one person with several Telegram accounts from several pe
 - Модели открываются вместе с тиром: поле `model_tiers` в `/admin` (`имя=тир`). Не указанная модель — с тира 1, фронтир — с тира 4.
 - Провайдеры открываются вместе с тиром: поле `provider_tiers` (`хост=тир`). Ниже этого тира группа получает `except-host` для хоста.
 - Уже выданные балансы не уменьшались.
+
+## Telegram's rules (bot developer terms, checked 2026-12-07)
+
+What the bot does about them, and what stays your job:
+
+- Digital goods: Stars only (6.2). The bot has `/paysupport`, which Telegram requires of a bot that sells for Stars.
+- No unsolicited messages (5.2b): nobody is written to who blocked the bot (until they write first); broadcasts only reach people who started the bot; sending stays under 1 message/s per chat, 3 s per group, and waits out `retry_after`.
+- No social growth manipulation (5.2d): the referral rewards and required channel subscriptions are **off** by default. Turning them on is your risk.
+- Privacy (4): `/privacy` says what is kept and that requests go to third-party model providers; `/forget` deletes a person (account, key, applications, own keys). Set a privacy policy link in @BotFather (the bot cannot do that).
+- Do not name or brand the bot after Telegram, and do not describe models as something they are not (5.2c, 5.2d).
+- Reselling access to third-party AI services is the grey zone (5.2h): Telegram decides what is "questionable"; code cannot fix that.
