@@ -371,7 +371,9 @@ const relay = async (req, res, build, body, attempts) => {
     if (!upstream.ok) return void res.end(errorText);
     let tail = ''; // the end of the stream: a stream that stops without its closing event was cut
     let firstAt = null; // when the first bytes of the answer arrived
-    const watch = (chunk) => { firstAt ??= Date.now(); tail = (tail + Buffer.from(chunk).toString('latin1')).slice(-600); };
+    const CLOSING = /response\.(completed|incomplete|failed)|\[DONE\]|message_stop|"type":"error"|event: error/;
+    let closed = false; // seen before the tail is cut: a closing event that carries the whole response is longer than the tail
+    const watch = (chunk) => { firstAt ??= Date.now(); const seen = tail + Buffer.from(chunk).toString('latin1'); closed ||= CLOSING.test(seen); tail = seen.slice(-600); };
     const meter = upstream.ok ? meterOf(type.includes('text/event-stream'), JSON.stringify(body).length) : null;
     try {
         if (translating && type.includes('text/event-stream')) {
@@ -401,7 +403,7 @@ const relay = async (req, res, build, body, attempts) => {
         }
     }
     catch (error) { if (!controller.signal.aborted) logError(req, 'stream-cut', { record: served.modelId, message: error?.message, ms: Date.now() - startedAt }); /* the client left or the upstream cut the stream: what arrived is still billed below */ }
-    if (type.includes('text/event-stream') && !controller.signal.aborted && !/response\.(completed|incomplete|failed)|\[DONE\]|message_stop|"type":"error"|event: error/.test(tail)) logError(req, 'stream-incomplete', { record: served.modelId, ms: Date.now() - startedAt, message: tail.slice(-200) });
+    if (type.includes('text/event-stream') && !controller.signal.aborted && !closed) logError(req, 'stream-incomplete', { record: served.modelId, ms: Date.now() - startedAt, message: tail.slice(-200) });
     res.end();
     if (meter && type.includes('text/event-stream') && !controller.signal.aborted) {
         meter.tokens(); // reads the usage the provider sent last

@@ -402,6 +402,29 @@ test('the speed of the last streamed answer of a model is kept (tokens per secon
     finally { slow.close(); db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, ''); }
 });
 
+test('a stream whose closing event is longer than the log tail is not reported as cut; a stream that stops is', async () => {
+    const make = (cut) => http.createServer((req, res) => {
+        req.resume();
+        req.on('end', () => {
+            res.writeHead(200, { 'content-type': 'text/event-stream' });
+            res.write(`event: response.output_text.delta\ndata: ${JSON.stringify({ type: 'response.output_text.delta', delta: 'Hi' })}\n\n`);
+            if (cut) return setTimeout(() => res.end(), 20);
+            res.end(`event: response.completed\ndata: ${JSON.stringify({ type: 'response.completed', response: { instructions: 'x'.repeat(3000), usage: { input_tokens: 5, output_tokens: 2 } } })}\n\n`);
+        });
+    });
+    const [whole, broken] = [make(false), make(true)];
+    await Promise.all([whole, broken].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    const rec = (id, model, server) => db.providerModelsDb.createCustomProviderModel('codex', { id, model, config: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'T-KEY' } });
+    const made = [rec('tail-whole#2', 'tail-whole', whole), rec('tail-cut#2', 'tail-cut', broken)];
+    try {
+        for (const model of ['tail-whole', 'tail-cut']) await (await call('/v1/responses', { apiKey: key, body: { model, stream: true, input: 'hi' } })).text();
+        const logged = readFileSync(process.env.YABCCF_ERROR_LOG, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+        assert.ok(!logged.some((entry) => entry.kind === 'stream-incomplete' && entry.record === 'tail-whole#2'));
+        assert.ok(logged.some((entry) => entry.kind === 'stream-incomplete' && entry.record === 'tail-cut#2'));
+    }
+    finally { [whole, broken].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
+});
+
 test('byok: the probe falls back to /responses when the upstream has chat/completions switched off', async () => {
     const fake = http.createServer((req, res) => {
         res.writeHead(req.url.endsWith('/responses') ? 200 : 400, { 'content-type': 'application/json' });
