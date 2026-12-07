@@ -53,6 +53,12 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `PRICE_STARS` | none | unlimited tier; a product without a price is not offered |
 | `SLOT_PRICE_STARS` | none | one extra simultaneous request |
 | `REF_ON` | on | `0` turns the referral rewards off (see Telegram's rules below) |
+| `WEBHOOK_URL` / `WEBHOOK_SECRET` / `WEBHOOK_PORT` | none / none / 8788 | webhook instead of long polling (see below) |
+
+Webhook (optional): with `WEBHOOK_URL` (an https address that forwards to `WEBHOOK_PORT` of this machine, e.g. a secret path on your reverse proxy with the
+prefix stripped) and `WEBHOOK_SECRET` (16-256 characters of `A-Za-z0-9_-`, checked on every request) Telegram pushes the updates to the bot. At start the bot
+sends a test request to the address through the internet and only then registers it; if that fails, or Telegram keeps failing to deliver for 6 minutes, the bot
+goes back to long polling by itself. Without `WEBHOOK_URL` it polls as before.
 
 Payments: Stars only. Telegram's bot terms (6.2) allow digital goods to be sold for Stars alone; crypto and card payments inside the bot were removed because a bot that takes other payment is terminated.
 

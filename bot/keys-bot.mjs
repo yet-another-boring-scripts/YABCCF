@@ -4,11 +4,13 @@
 // at once) and how the token balance is filled; the server spends the balance and stops a key at zero. The bot talks only to
 // the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
 import { randomBytes } from 'node:crypto';
+import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
 import { createVerifier } from './verify.mjs';
 import { openStore } from './store.mjs';
+import { webhookFromEnv, webhookListener } from './webhook.mjs';
 
 const DAY = 86_400_000;
 const WEEK = 7 * DAY;
@@ -922,34 +924,81 @@ export const telegram = (botToken, fetchImpl = fetch, sleep = (ms) => new Promis
     };
 };
 
+const ALLOWED_UPDATES = ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member', 'channel_post'];
+
 async function main() {
     const config = configFromEnv();
+    const hook = webhookFromEnv();
     const call = telegram(config.telegramToken);
     const bot = createBot(config, { tg: call, restart: () => setTimeout(() => process.exit(0), 500) });
     await bot.prepare();
-    let offset = Number(bot.store.kv.get('offset') ?? 0);
+    const kv = bot.store.kv;
     setInterval(() => bot.tick().catch((error) => console.error(`tick: ${error.message}`)), 30_000);
-    console.info('keys bot is running');
-    let failures = 0;
-    for (;;) {
-        let updates;
-        try {
-            updates = await call('getUpdates', { offset, timeout: 30, allowed_updates: ['message', 'callback_query', 'pre_checkout_query', 'my_chat_member', 'channel_post'] }, 65_000);
+
+    // One update, from polling or from the webhook: an update older than the offset is a repeat; a failing one is logged and skipped, not retried forever.
+    const take = async (update) => {
+        if (update.update_id < Number(kv.get('offset') ?? 0)) return;
+        await bot.handle(update).catch((error) => console.error(`update ${update.update_id}: ${error.message}`));
+        kv.set('offset', update.update_id + 1);
+    };
+
+    const poll = async () => {
+        const info = await call('getWebhookInfo').catch(() => ({}));
+        if (info.url) await call('deleteWebhook'); // Telegram refuses getUpdates while a webhook is set
+        let failures = 0;
+        for (;;) {
+            let updates;
+            try {
+                updates = await call('getUpdates', { offset: Number(kv.get('offset') ?? 0), timeout: 30, allowed_updates: ALLOWED_UPDATES }, 65_000);
+            }
+            catch (error) {
+                console.error(error.message);
+                failures += 1;
+                const wait = error.code === 401 || error.code === 404 ? 600_000 : Math.min(5000 * 2 ** (failures - 1), 60_000); // a rejected token will not heal in seconds
+                await new Promise((resolve) => setTimeout(resolve, wait));
+                continue;
+            }
+            failures = 0;
+            for (const update of updates) await take(update);
         }
-        catch (error) {
-            console.error(error.message);
-            failures += 1;
-            const wait = error.code === 401 || error.code === 404 ? 600_000 : Math.min(5000 * 2 ** (failures - 1), 60_000); // a rejected token will not heal in seconds
-            await new Promise((resolve) => setTimeout(resolve, wait));
-            continue;
-        }
-        failures = 0;
-        for (const update of updates) {
-            await bot.handle(update);
-            offset = update.update_id + 1;
-            bot.store.kv.set('offset', offset);
-        }
+    };
+
+    if (!hook) {
+        console.info('keys bot is running (long polling)');
+        return poll();
     }
+    // Webhook: the public address must reach this port before Telegram is told about it; if it does not, the bot polls instead.
+    let queue = Promise.resolve();
+    const server = createServer(webhookListener({ secret: hook.secret, onUpdate: (update) => { queue = queue.then(() => take(update)); } }));
+    const register = () => call('setWebhook', { url: hook.url, secret_token: hook.secret, allowed_updates: ALLOWED_UPDATES, max_connections: 1 }); // one at a time keeps the order
+    try {
+        await new Promise((resolve, reject) => server.once('error', reject).listen(hook.port, '0.0.0.0', resolve));
+        const probe = await fetch(hook.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': hook.secret }, body: '{"update_id":-1}', signal: AbortSignal.timeout(10_000) });
+        if (probe.status !== 200) throw new Error(`the address answers ${probe.status}`);
+        await register();
+    }
+    catch (error) {
+        console.error(`webhook not used, long polling instead: ${error.message}`);
+        server.close();
+        console.info('keys bot is running (long polling)');
+        return poll();
+    }
+    console.info('keys bot is running (webhook)');
+    // Every 5 minutes: the address is still the registered one; if Telegram keeps failing to deliver, go back to polling.
+    const watch = setInterval(async () => {
+        try {
+            const info = await call('getWebhookInfo');
+            if (info.url !== hook.url) return await register();
+            if (info.pending_update_count > 0 && info.last_error_date * 1000 > Date.now() - 6 * 60_000) {
+                console.error(`webhook fails (${info.last_error_message}), long polling instead`);
+                clearInterval(watch);
+                server.close();
+                await queue;
+                await poll();
+            }
+        }
+        catch (error) { console.error(`webhook check: ${error.message}`); }
+    }, 5 * 60_000);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
