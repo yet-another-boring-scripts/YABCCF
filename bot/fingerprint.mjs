@@ -51,7 +51,8 @@ export const challenges = () => loaded().challenges;
 /** The reference id for a name like "claude-sonnet-5:ABK#2" or "Claude-Sonnet-5": null when the library has no such model. */
 export const referenceId = (name) => {
     const id = String(name).toLowerCase().replace(/#\d+$/, '').replace(/:abk$/, '').trim();
-    return loaded().models[id] ? id : null;
+    const dotted = id.replace(/-(\d)-(\d)(?=-|$)/, '-$1.$2'); // records say "claude-sonnet-5-5", the library "claude-sonnet-5.5"
+    return [id, dotted].find((candidate) => loaded().models[candidate]) ?? null;
 };
 
 const TEMPERATURE = 0.01; // calibrated on held-out records of the library (tools/build-fingerprint.mjs); lower is stricter

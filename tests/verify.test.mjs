@@ -28,6 +28,8 @@ test('fingerprint: the reference knows its models, parses numbers and tells a co
     assert.equal(features('1 2 3', 3).length, 34);
     assert.equal(referenceId('Claude-Opus-5:ABK#2'), 'claude-opus-5');
     assert.equal(referenceId('gpt-sol'), null);
+    assert.equal(referenceId('claude-sonnet-5-5#4'), 'claude-sonnet-5.5'); // a dashed record id finds its dotted library model
+    assert.equal(referenceId('claude-opus-5#2'), 'claude-opus-5');
     assert.ok(challenges().length >= 30 && challenges().every((c) => c.prompt && c.expected > 100));
     const counting = Array.from({ length: 300 }, (_, i) => i + 1).join(', ');
     assert.ok(similarity('claude-opus-5', [counting], [300]) < 80);
