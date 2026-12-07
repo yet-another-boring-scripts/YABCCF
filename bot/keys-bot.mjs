@@ -254,7 +254,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const menu = [
         [button('🔑 Мой ключ', 'menu:key'), button('📊 Баланс', 'menu:me')],
         [button('✅ Чекин', 'menu:checkin'), button('⬆️ Тиры', 'menu:tiers')],
-        [button('💎 Безлимит', 'menu:buy'), button('🤝 Пригласить', 'menu:ref')],
+        [button('💎 Безлимит', 'menu:buy'), button('🔒 Приватность', 'menu:privacy')],
         [button('🔌 Свой ключ', 'menu:byok'), button('📡 Статус API', 'menu:status')],
     ];
     const tierLines = () => [
@@ -751,7 +751,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, 'Доступ закрыт администратором.');
         if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, '✅ Подписка есть, можно пользоваться.', menu); }
         if (await mustSubscribe(p)) return;
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'byok') return byok.callback(p, a, b);
         if (kind === 'up' && a === '2') return tier2(p);
@@ -793,8 +793,10 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (session && !command) return session.tier === byok.FORM_TIER ? byok.input(p, message, session) : formInput(p, message, session);
     }
 
+    const refButton = button('🤝 Пригласить', 'menu:ref'), privacyButton = menu[2][1];
     const seenChats = new Set();
     async function handleNow(update) {
+        menu[2][1] = config.refOn ? refButton : privacyButton; // the invite button exists only while the program is on
         try {
             if (update.pre_checkout_query) return await preCheckout(update.pre_checkout_query);
             if (update.callback_query) return await onCallback(update.callback_query);
