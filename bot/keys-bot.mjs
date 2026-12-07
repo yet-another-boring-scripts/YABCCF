@@ -935,10 +935,16 @@ async function main() {
     const kv = bot.store.kv;
     setInterval(() => bot.tick().catch((error) => console.error(`tick: ${error.message}`)), 30_000);
 
-    // One update, from polling or from the webhook: an update older than the offset is a repeat; a failing one is logged and skipped, not retried forever.
+    // One update, from polling or from the webhook: an update older than the offset is a repeat; a failing one (a network blip) is tried 3 times, then logged and skipped.
     const take = async (update) => {
         if (update.update_id < Number(kv.get('offset') ?? 0)) return;
-        await bot.handle(update).catch((error) => console.error(`update ${update.update_id}: ${error.message}`));
+        for (let attempt = 1; attempt <= 3; attempt += 1) {
+            try { await bot.handle(update); break; }
+            catch (error) {
+                console.error(`update ${update.update_id} (try ${attempt}): ${error.message}`);
+                if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
+            }
+        }
         kv.set('offset', update.update_id + 1);
     };
 
