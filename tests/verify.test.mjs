@@ -18,7 +18,7 @@ function setup({ records, scores, reachable = true }) {
         return { ok: true };
     };
     const queue = [...scores];
-    const verifier = createVerifier({ api, store, notify: async (chat, text, rows) => told.push({ chat, text, rows }), ownerId: () => 900, button: (text, data) => ({ text, callback_data: data }), esc: String, similarity: () => queue.shift(), closest: () => 'some-other-model' });
+    const verifier = createVerifier({ retryPauseMs: 0, api, store, notify: async (chat, text, rows) => told.push({ chat, text, rows }), ownerId: () => 900, button: (text, data) => ({ text, callback_data: data }), esc: String, similarity: () => queue.shift(), closest: () => 'some-other-model' });
     return { verifier, calls, told };
 }
 const asks = (calls) => calls.filter(([, route]) => /\/ask$/.test(route)).length;
@@ -86,7 +86,7 @@ test('verify: one record at a time per host (its 5 prompts together), different 
         open[host] -= 1; both -= 1;
         return { ok: true, text: '5, 9, 200, 11, 12, 13, 14, 15, 16, 17, 18, 19' };
     };
-    const verifier = createVerifier({ api, store, notify: async () => {}, ownerId: () => 0, button: () => ({}), esc: String, similarity: () => 95 });
+    const verifier = createVerifier({ retryPauseMs: 0, api, store, notify: async () => {}, ownerId: () => 0, button: () => ({}), esc: String, similarity: () => 95 });
     const seen = [];
     const { tally } = await verifier.run({ act: false, onResult: (r, x) => seen.push([r.recordId, x.status]) });
     assert.deepEqual(tally, { ok: 4, fail: 0, unreachable: 0, skipped: 0 });
@@ -100,8 +100,8 @@ test('verify: records that did not answer are tried again every 30 minutes and j
     const records = [record('claude-opus-5#1', { recordId: 7, name: 'claude-opus-5' })];
     const told = [];
     const api = async (method, route) => (route === '/records' ? { records } : /\/ask$/.test(route) ? (up ? { ok: true, text: '5, 9, 200, 11, 12, 13, 14, 15, 16, 17, 18, 19' } : { ok: false, status: 402, text: '' }) : { ok: true });
-    const verifier = createVerifier({ api, store, notify: async (chat, text) => told.push(text), ownerId: () => 1, button: () => ({}), esc: String, similarity: () => 95, now: () => clock });
-    const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+    const verifier = createVerifier({ retryPauseMs: 0, api, store, notify: async (chat, text) => told.push(text), ownerId: () => 1, button: () => ({}), esc: String, similarity: () => 95, now: () => clock });
+    const settle = async () => { await new Promise((resolve) => setTimeout(resolve, 20)); while (verifier.busy()) await new Promise((resolve) => setTimeout(resolve, 5)); };
     verifier.tick(); await settle();
     assert.deepEqual(JSON.parse(kv.get('verify:waiting')), ['codex.7']);
     const sent = told.length;
@@ -112,4 +112,25 @@ test('verify: records that did not answer are tried again every 30 minutes and j
     up = true; clock += 31 * 60_000; verifier.tick(); await settle();
     assert.equal(told.length, sent + 1);
     assert.deepEqual(JSON.parse(kv.get('verify:waiting')), []);
+});
+
+test('a provider that answers few of five prompts at once is asked again one by one before it counts as unreachable', async () => {
+    let inFlight = 0, calls = 0;
+    const answer = '5, 9, 12, 27, 31, 44, 58, 63, 71, 86, 92, 14';
+    const api = async (method, route) => {
+        if (route.endsWith('/ask')) {
+            calls += 1;
+            const burst = inFlight > 0; // another request is still running when this one starts
+            inFlight += 1;
+            await new Promise((resolve) => setTimeout(resolve, 5));
+            inFlight -= 1;
+            return burst ? { ok: false, status: 429, text: '' } : { ok: true, status: 200, text: answer }; // a burst is refused, a single request is served
+        }
+        return {};
+    };
+    const store = { kv: { get: () => null, set() {} } };
+    const verifier = createVerifier({ retryPauseMs: 0, api, store, notify: async () => {}, ownerId: () => 1, button: () => ({}), esc: String, similarity: () => 95 });
+    const result = await verifier.check({ provider: 'codex', recordId: 1, modelId: 'claude-sonnet-5-5#9', host: 'rate-limited.test' });
+    assert.equal(result.status, 'ok');
+    assert.ok(calls > 5, `asked again one by one: ${calls} requests`);
 });

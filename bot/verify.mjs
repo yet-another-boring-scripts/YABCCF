@@ -8,7 +8,7 @@ import { challenges, numbersOf, referenceId, similarity as defaultSimilarity, cl
 const DAY = 24 * 3600_000;
 const PASS = 90, FAIL = 80, ROUND = 5;
 
-export function createVerifier({ api, store, notify, ownerId, button, esc, now = Date.now, log = {}, similarity = defaultSimilarity, closest = defaultClosest, random = Math.random, everyMs = DAY, retryMs = 30 * 60_000 }) {
+export function createVerifier({ api, store, notify, ownerId, button, esc, now = Date.now, log = {}, similarity = defaultSimilarity, closest = defaultClosest, random = Math.random, retryPauseMs = 4000, everyMs = DAY, retryMs = 30 * 60_000 }) {
     let running = null;
     const exemptKey = (record) => `verify:exempt:${record.provider}.${record.recordId}`;
 
@@ -29,8 +29,16 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
     const round = async (record, pool) => {
         const picked = pool.splice(0, ROUND);
         // the 5 prompts go out together, each in its own request (a fresh context)
-        const replies = await Promise.all(picked.map(async (challenge) => ({ text: await ask(record, challenge), expected: challenge.expected })));
-        const answers = replies.filter((reply) => reply.text !== null);
+        const replies = await Promise.all(picked.map(async (challenge) => ({ challenge, text: await ask(record, challenge) })));
+        // A provider with a rate limit or a small queue answers few of five at once: the missing ones are asked again, one by one.
+        if (replies.filter((reply) => reply.text !== null).length < ROUND - 2) {
+            for (const reply of replies) {
+                if (reply.text !== null) continue;
+                await new Promise((resolve) => setTimeout(resolve, retryPauseMs));
+                reply.text = await ask(record, reply.challenge);
+            }
+        }
+        const answers = replies.filter((reply) => reply.text !== null).map((reply) => ({ text: reply.text, expected: reply.challenge.expected }));
         return { answers, failed: picked.length - answers.length };
     };
 
