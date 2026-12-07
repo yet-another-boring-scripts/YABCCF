@@ -855,11 +855,23 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
 }
 
 // ---- Telegram long polling -----------------------------------------------------------------------------------------------
-const telegram = (botToken) => async (method, params = {}, timeoutMs = 20_000) => {
-    const res = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(timeoutMs) });
-    const data = await res.json().catch(() => ({}));
-    if (!data.ok) throw new Error(`telegram ${method}: ${data.description || res.status}`);
-    return data.result;
+// Telegram answers "Too Many Requests: retry after N" and means it: every call waits until that time has passed, and a rejected
+// token stops the polling for a long while (hammering with a dead token is what gets a bot restricted).
+export const telegram = (botToken, fetchImpl = fetch, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) => {
+    let pausedUntil = 0;
+    return async (method, params = {}, timeoutMs = 20_000) => {
+        const wait = pausedUntil - Date.now();
+        if (wait > 0) await sleep(wait);
+        const res = await fetchImpl(`https://api.telegram.org/bot${botToken}/${method}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), signal: AbortSignal.timeout(timeoutMs) });
+        const data = await res.json().catch(() => ({}));
+        if (!data.ok) {
+            if (data.error_code === 429) pausedUntil = Date.now() + Math.min(Number(data.parameters?.retry_after) || 5, 300) * 1000 + 1000;
+            const error = new Error(`telegram ${method}: ${data.description || res.status}`);
+            error.code = data.error_code ?? res.status;
+            throw error;
+        }
+        return data.result;
+    };
 };
 
 async function main() {
@@ -870,6 +882,7 @@ async function main() {
     let offset = Number(bot.store.kv.get('offset') ?? 0);
     setInterval(() => bot.tick().catch((error) => console.error(`tick: ${error.message}`)), 30_000);
     console.info('keys bot is running');
+    let failures = 0;
     for (;;) {
         let updates;
         try {
@@ -877,9 +890,12 @@ async function main() {
         }
         catch (error) {
             console.error(error.message);
-            await new Promise((resolve) => setTimeout(resolve, 5000));
+            failures += 1;
+            const wait = error.code === 401 || error.code === 404 ? 600_000 : Math.min(5000 * 2 ** (failures - 1), 60_000); // a rejected token will not heal in seconds
+            await new Promise((resolve) => setTimeout(resolve, wait));
             continue;
         }
+        failures = 0;
         for (const update of updates) {
             await bot.handle(update);
             offset = update.update_id + 1;

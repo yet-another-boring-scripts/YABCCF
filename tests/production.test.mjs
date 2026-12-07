@@ -1616,3 +1616,14 @@ test('anti-abuse: a key used from 4 addresses is frozen, the person and the owne
     assert.match(w.last(8801), /разморожен/);
     assert.equal((await from('4.4.4.4')).status, 200);
 });
+
+test('the Telegram client waits out "retry after" and flags the status code of a failure', async () => {
+    const { telegram } = await import(pathToFileURL(path.join(here, '..', 'bot', 'keys-bot.mjs')).href);
+    const answers = [{ ok: false, error_code: 429, description: 'Too Many Requests: retry after 7', parameters: { retry_after: 7 } }, { ok: true, result: 1 }, { ok: false, error_code: 401, description: 'Unauthorized' }];
+    const waits = [];
+    const call = telegram('T', async () => ({ json: async () => answers.shift() }), async (ms) => { waits.push(ms); });
+    await assert.rejects(call('getMe'), (error) => error.code === 429);
+    assert.equal(await call('getMe'), 1);
+    assert.ok(waits.length === 1 && waits[0] > 7000 && waits[0] <= 8100, `waited ${waits}`);
+    await assert.rejects(call('getMe'), (error) => error.code === 401);
+});
