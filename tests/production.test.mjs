@@ -1981,6 +1981,10 @@ test('site: pages, API and the security headers over real HTTP', async () => {
         assert.match(await (await fetch(`${url}/terms.html`)).text(), /Условия использования/);
         assert.match(await (await fetch(`${url}/privacy.html`)).text(), /Как обрабатываются данные/);
         assert.equal((await fetch(`${url}/nope`)).status, 404);
+        const catalog = await (await fetch(`${url}/api/info`)).json();
+        assert.deepEqual(catalog.prices.map((price) => [price.id, price.rub]), [['unlimited', 650]]); // the public page shows the price before login
+        assert.match(catalog.url, /^https?:\/\//);
+        assert.ok(catalog.model && catalog.days > 0);
         const post = (route, body) => fetch(`${url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
         assert.equal((await post('/api/account', { key: 'x' })).status, 401);
         const ok = await (await post('/api/account', { key })).json();

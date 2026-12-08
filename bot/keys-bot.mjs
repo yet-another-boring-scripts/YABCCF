@@ -995,7 +995,9 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             await settle(id);
             return { key: await issueKey(person(id)) };
         }),
-        status: () => { const saved = lastStatus(); return saved ? { at: saved.at, rows: grouped(saved.rows).map((row) => ({ model: row.model, ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0 })) } : null; },
+        status: () => { const saved = lastStatus(); return saved ? { at: saved.at, rows: grouped(saved.rows).map((row) => ({ model: row.model, tier: minTierOf(row.model), ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0 })) } : null; },
+        /** What the public page shows before anyone logs in: the address, the default model and the prices. */
+        catalog: () => ({ url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, prices: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) }),
         tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
         /** A payment page for one product; returns its address. */
         order: (key, productKey) => exclusive(async () => {
