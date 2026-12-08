@@ -1757,7 +1757,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
 
   // Which GitHub: this fork or the official project. Plain links, opened in a new tab.
   const GITHUB_LINKS = [
-    ["This fork (YABCCF)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"],
+    ["This fork (CloudCLI)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"],
     ["Official CloudCLI", "The project this UI is built on", "https://github.com/siteboon/claudecodeui"],
   ];
 
@@ -1818,7 +1818,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     ["/status", "лимиты, ПК, комбо, агенты"],
   ];
 
-  // Estonian time, the zone the owner reads times in.
+  // Times are shown in a fixed zone.
   const tallinn = (iso, withDate) => new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Tallinn", ...(withDate ? { day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit" });
 
   function TelegramBody() {

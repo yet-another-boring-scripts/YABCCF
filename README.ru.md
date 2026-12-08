@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/CloudCLI-1.37.11-3a6ea5" alt="CloudCLI 1.37.11">
 </p>
 
-# YABCCF — Yet Another Boring CloudCLI Fork
+# Форк CloudCLI
 
 [English](README.md) · Русский
 
@@ -161,7 +161,7 @@ Plugin) внутри каждого чата Claude Code, а пункт сайд
 
 ```sh
 npm install -g @cloudcli-ai/cloudcli@1.37.11
-git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd YABCCF
+git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd CloudCLI
 ./install.sh            # или ./install.sh /path/to/@cloudcli-ai/cloudcli
 ```
 

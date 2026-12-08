@@ -3,7 +3,7 @@
 // (the pack goes through the CloudCLI host, with the compaction cap of that preset). It ends with a markdown table:
 // turns, input and output in tokens and in $ (list price of the model, see yabtsp-usage.service.js), reply time, % saved against A.
 //   BENCH_API_KEY=... BENCH_BASE_URL=https://host BENCH_MODEL=name [BENCH_N=3] [BENCH_TASKS=a,b] [BENCH_ARMS=A,M,T]
-//   CLOUDCLI_APP=<@cloudcli-ai/cloudcli dir with the YABCCF overlay> YABTSP_DIR=<yabtsp/plugins> node tools/savings-bench.mjs
+//   CLOUDCLI_APP=<@cloudcli-ai/cloudcli dir with the CloudCLI overlay> YABTSP_DIR=<yabtsp/plugins> node tools/savings-bench.mjs
 // The key goes only to the child process environment; the CLI gets a throwaway config dir and HOME, so neither your Claude login
 // nor the real plugin settings/stats are touched.
 import { execFileSync, execSync } from 'node:child_process';

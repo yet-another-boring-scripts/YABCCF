@@ -16,7 +16,8 @@ const p = await ctx.newPage();
 const errs = [];
 p.on('pageerror', e => errs.push('pageerror: ' + e.message));
 p.on('console', m => m.type() === 'error' && errs.push('console: ' + m.text().slice(0, 200)));
-await p.goto('http://localhost:3001/', { waitUntil: 'networkidle', timeout: 30000 }).catch(e => errs.push(String(e)));
+await p.goto('http://localhost:3001/', { waitUntil: 'networkidle', timeout: 90000 }).catch(e => errs.push(String(e)));
+if (process.env.THEME) await p.addStyleTag({ path: process.env.THEME });
 await p.waitForTimeout(2500);
 if (script) { try { await eval(`(async () => { ${script} })()`); } catch (e) { errs.push('script: ' + e.message); } await p.waitForTimeout(1500); }
 await p.screenshot({ path: out });

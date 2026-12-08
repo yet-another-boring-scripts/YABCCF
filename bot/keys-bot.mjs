@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Telegram bot that sells and hands out API keys of one model on a YABCCF Production Server, in five tiers (see bot/README.md).
+// Telegram bot that sells and hands out API keys of one model on a CloudCLI Production Server, in five tiers (see bot/README.md).
 // Every person becomes an "api" account (tg<id>) on the server. The tier decides the model group (how many requests may run
 // at once) and how the token balance is filled; the server spends the balance and stops a key at zero. The bot talks only to
 // the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
@@ -119,7 +119,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         return next;
     };
 
-    // ---- the YABCCF admin API ------------------------------------------------------------------------------------------
+    // ---- the CloudCLI admin API ------------------------------------------------------------------------------------------
     async function login() {
         const res = await fetchImpl(`${config.serverUrl}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: config.adminUser, password: config.adminPassword }) });
         const data = await res.json().catch(() => ({}));

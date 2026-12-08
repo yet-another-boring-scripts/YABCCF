@@ -1,10 +1,10 @@
 #!/bin/sh
-# Applies YABCCF on top of an installed @cloudcli-ai/cloudcli 1.37.11. Usage: ./install.sh [path-to-package]
+# Applies CloudCLI on top of an installed @cloudcli-ai/cloudcli 1.37.11. Usage: ./install.sh [path-to-package]
 set -eu
 APP="${1:-$(npm root -g)/@cloudcli-ai/cloudcli}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 VERSION=$(node -p "require('$APP/package.json').version")
-[ "$VERSION" = "1.37.11" ] || { echo "YABCCF targets @cloudcli-ai/cloudcli 1.37.11, found $VERSION at $APP" >&2; exit 1; }
+[ "$VERSION" = "1.37.11" ] || { echo "CloudCLI targets @cloudcli-ai/cloudcli 1.37.11, found $VERSION at $APP" >&2; exit 1; }
 BACKUP="$APP.yabccf-backup-$(date +%Y%m%d%H%M%S)"
 mkdir -p "$BACKUP"
 cp -a "$APP/dist/index.html" "$APP/dist/sw.js" "$APP/dist-server" "$BACKUP/"
@@ -26,6 +26,6 @@ if [ -z "${YABCCF_NO_PLUGINS:-}" ] && [ -z "$(find "$PLUGINS" -maxdepth 1 \( -na
     echo "Could not fetch the yabtsp plugins; add them later, see the README." >&2
   fi
 fi
-echo "YABCCF installed into $APP"
+echo "CloudCLI installed into $APP"
 echo "Backup of the replaced files: $BACKUP"
 echo "Restart CloudCLI to load the server changes."

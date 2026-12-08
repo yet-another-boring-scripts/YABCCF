@@ -2,7 +2,7 @@
   "name": "yabccf-client",
   "version": "0.3.0",
   "private": true,
-  "description": "Native shell that opens a YABCCF server (CloudCLI fork) in a window",
+  "description": "Native shell that opens a CloudCLI server (CloudCLI fork) in a window",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

@@ -15,6 +15,10 @@ sudo rm -rf $D/assets/$TAG && sudo cp -r $CC/out/$TAG $D/assets/$TAG
 IDX=$D/index.html; SW=$D/sw.js
 if [ -n "${STAGE:-}" ]; then IDX=$D/index.$TAG.html; SW=$D/sw.$TAG.js; sudo cp $D/index.html $IDX; sudo cp $D/sw.js $SW; fi
 sudo sed -i -E "s#/assets/([a-z0-9]+/)?(index-BYQr8OGp[^\"]*|vendor-[^\"]*)\.js#/assets/$TAG/\2.js#g; s#/assets/$TAG/index-BYQr8OGp[^\"]*\.js#/assets/$TAG/index-BYQr8OGp.js#" $IDX
+# Design layer: theme.css sits next to index.html (outside /assets/, which the service worker caches first) and is linked after the stock stylesheet.
+sudo cp $CC/theme.css $D/theme.css
+grep -q 'theme.css' $IDX || sudo sed -i -E "s#(<link rel=\"stylesheet\"[^>]*href=\"/assets/index-[^\"]*\.css\"[^>]*>)#\1\n    <link rel=\"stylesheet\" href=\"/theme.css?v=$TAG\">#" $IDX
+sudo sed -i -E "s#/theme.css\?v=[^\"]*#/theme.css?v=$TAG#" $IDX
 sudo sed -i -E "s#const CACHE_NAME = 'claude-ui-[^']*'#const CACHE_NAME = 'claude-ui-$TAG'#" $SW
 grep -o 'src="[^"]*"\|href="/assets/[^"]*"' $IDX; grep CACHE_NAME $SW | head -1
 curl -s -o /dev/null -w "served %{http_code} %{size_download}B\n" localhost:3001/assets/$TAG/index-BYQr8OGp.js

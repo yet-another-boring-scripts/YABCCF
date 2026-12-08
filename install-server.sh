@@ -1,5 +1,5 @@
 #!/bin/sh
-# Rolls YABCCF out on a fresh Debian/Ubuntu/Fedora-family server. The desktop client pipes this file into `sh -s` over SSH.
+# Rolls CloudCLI out on a fresh Debian/Ubuntu/Fedora-family server. The desktop client pipes this file into `sh -s` over SSH.
 #   YABCCF_MODE=personal|production   YABCCF_ADMIN_USER / YABCCF_ADMIN_PASS   YABCCF_PORT (3001)
 # Safe to run again: it upgrades in place. Last line on success: YABCCF_RESULT {json}.
 # YABCCF_ROOT=<dir> puts the service files under that dir instead of the system ones (used by tests, with stub commands).
@@ -61,7 +61,7 @@ if ! id "$SVC_USER" >/dev/null 2>&1; then
 fi
 $SUDO mkdir -p "$HOME_DIR/.cloudcli/agent-plugins"
 
-say "Applying YABCCF"
+say "Applying CloudCLI"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 curl -fsSL "$REPO_TARBALL" | tar xz --strip-components=1 -C "$WORK"
@@ -74,7 +74,7 @@ if [ -d /run/systemd/system ] || [ -n "${YABCCF_ROOT:-}" ]; then
   $SUDO mkdir -p "$(dirname "$UNIT")"
   $SUDO tee "$UNIT" >/dev/null <<EOF
 [Unit]
-Description=YABCCF
+Description=CloudCLI
 After=network-online.target
 
 [Service]

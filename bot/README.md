@@ -1,6 +1,6 @@
 # Keys bot
 
-A Telegram bot for a YABCCF **Production Server** that hands out and sells API keys (`ck_...`) for one model, in five tiers.
+A Telegram bot for a CloudCLI **Production Server** that hands out and sells API keys (`ck_...`) for one model, in five tiers.
 For every person it creates an `api` account (`tg<id>`) on the server: no workspace, no process, no RAM. The server spends the
 token balance and stops a key at zero; the bot fills the balance and moves the person between model groups.
 

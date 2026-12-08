@@ -219,7 +219,7 @@ export function createAdmin(ctx) {
             `Оплат: ${paidCount} · получено ${fmt(sum('stars'))} ⭐ и ${Math.round(sum('crypto') * 100) / 100} USDT`,
             `Заявок: ждёт ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'pending'").n}, одобрено ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'approved'").n}, отклонено ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'rejected'").n}`,
             `Зачислений в очереди: ${queued}`,
-            `Сервер YABCCF: ${server ? (server.enabled ? 'на связи, Production включён' : 'на связи, Production ВЫКЛЮЧЕН') : '<b>не отвечает</b>'}`,
+            `Сервер CloudCLI: ${server ? (server.enabled ? 'на связи, Production включён' : 'на связи, Production ВЫКЛЮЧЕН') : '<b>не отвечает</b>'}`,
             `Бот работает: ${Math.floor((now() - startedAt) / 60_000)} мин с последнего запуска`,
         ].join('\n');
         return { text, rows: [[button('🔄 Обновить', 'adm:stats'), ...back()]] };
@@ -299,7 +299,7 @@ export function createAdmin(ctx) {
         const unsynced = store.all('SELECT * FROM people WHERE account_id IS NOT NULL').filter((p) => p.synced_group !== groupIds[tierOf(p)] || p.synced_slots !== slotsOf(p.tg_id)).length;
         const text = [
             '🛠 <b>Сервер</b>',
-            status ? `YABCCF: на связи (${esc(config.serverUrl)}), Production ${status.enabled ? 'включён' : '<b>ВЫКЛЮЧЕН</b>'}` : `YABCCF: <b>не отвечает</b> (${esc(config.serverUrl)})`,
+            status ? `CloudCLI: на связи (${esc(config.serverUrl)}), Production ${status.enabled ? 'включён' : '<b>ВЫКЛЮЧЕН</b>'}` : `CloudCLI: <b>не отвечает</b> (${esc(config.serverUrl)})`,
             `Модель: ${esc(config.provider)}/${esc(config.modelId)}`,
             ...groups.filter((group) => Object.values(groupIds).includes(group.id)).map((group) => `• ${esc(group.name)}: одновременно ${group.limits?.concurrent ?? '∞'}${group.limits?.useBalance ? ', со списанием баланса' : ', без лимита токенов'}`),
             `Зачислений в очереди: ${queued} · людей с неверной группой: ${unsynced}`,

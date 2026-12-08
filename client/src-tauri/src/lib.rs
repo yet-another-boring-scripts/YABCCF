@@ -476,7 +476,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("error while building YABCCF client")
+        .expect("error while building CloudCLI client")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 stop_tunnel(app);

@@ -1,4 +1,4 @@
-# YABCCF Production Server mode
+# CloudCLI Production Server mode
 
 Status: stage 1 implemented (server, admin API, `/admin` page, instances, model groups), covered by `tests/production.test.mjs`.
 Not done yet: the DANGER ZONE switch inside the chat app's Settings (needs a client build); the switch lives on `/admin` until then.

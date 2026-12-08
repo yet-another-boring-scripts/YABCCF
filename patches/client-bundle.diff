@@ -167,7 +167,46 @@
          permissionMode: mt(De.permissionMode)
        });
      }, []),
-@@ -69383,7 +69421,7 @@
+@@ -66235,7 +66273,14 @@
+         case "tool_use":
+           {
+             const k = m,
+-              S = !!h.subagent || h.toolName === "Task" || h.toolName === "Agent",
++              mcpRun = /(^|__)run_subagent$/.test(h.toolName || ""),
++              mcpIn = mcpRun ? (typeof h.toolInput == "string" ? (() => { try { return JSON.parse(h.toolInput); } catch { return {}; } })() : h.toolInput ?? {}) : {},
++              mcpSub = mcpRun ? {
++                type: "Subagent",
++                name: `#${t.filter(x => x.mcpSubagent).length + 1}`,
++                description: String(mcpIn.model || mcpIn.provider || "")
++              } : void 0,
++              S = !!h.subagent || !!mcpSub || h.toolName === "Task" || h.toolName === "Agent",
+               j = k ? {
+                 content: Iv(k.content),
+                 isError: !!k.isError,
+@@ -66244,6 +66289,12 @@
+               w = Array.isArray(h.subagentTools) ? h.subagentTools : void 0,
+               C = h.toolId ? a.get(h.toolId) : void 0,
+               P = C && C.length > (w?.length ?? 0) ? C : w;
++            // A background run is "running" until its subagent_result card reports the answer.
++            const mcpRunId = mcpRun && j ? /^Started subagent run (\d+)\./.exec(j.content)?.[1] : void 0;
++            if (mcpSub && mcpRunId) Object.assign(mcpSub, { runId: mcpRunId, status: "running" });
++            const mcpPollId = /(^|__)subagent_result$/.test(h.toolName || "") ? (() => { try { return String((typeof h.toolInput == "string" ? JSON.parse(h.toolInput) : h.toolInput)?.id ?? ""); } catch { return ""; } })() : "";
++            const mcpRunCard = mcpPollId && j && j.content !== "still running" ? t.find(x => x.mcpSubagent && x.subagent?.runId === mcpPollId) : void 0;
++            if (mcpRunCard) mcpRunCard.subagent = { ...mcpRunCard.subagent, status: j.isError ? "failed" : "completed" };
+             t.push({
+               type: "assistant",
+               content: "",
+@@ -66255,7 +66306,8 @@
+               toolResult: j,
+               toolStatus: typeof h.status == "string" ? h.status : void 0,
+               isSubagentContainer: S,
+-              subagent: h.subagent,
++              mcpSubagent: mcpRun,
++              subagent: h.subagent ?? mcpSub,
+               subagentActivity: P,
+               workflow: h.workflow,
+               taskStatus: h.toolId ? l.get(h.toolId) : void 0,
+@@ -69383,7 +69435,7 @@
        const ne = Pe(We.current);
        We.current = ne, $e(ne);
      }, []),
@@ -176,7 +215,7 @@
        const ke = Ov();
        ae(Me => [...Me, {
          messageId: ke,
-@@ -69391,7 +69429,8 @@
+@@ -69391,7 +69443,8 @@
          content: Pe.content,
          attachments: Pe.attachments,
          uploadedAttachments: Pe.uploadedAttachments,
@@ -186,7 +225,7 @@
        }]), g({
          type: "chat.steer",
          sessionId: ne,
-@@ -69414,6 +69453,12 @@
+@@ -69414,6 +69467,12 @@
              ...Je,
              status: "accepted"
            } : Je));
@@ -199,7 +238,7 @@
            return;
          }
          ae(Ee => Ee.filter(Je => Je.messageId !== ne)), et({
-@@ -69425,7 +69470,7 @@
+@@ -69425,7 +69484,7 @@
            fromComposer: !1
          });
        }
@@ -208,7 +247,7 @@
      Gt = f.useRef(u);
    f.useEffect(() => {
      const Pe = Gt.current;
-@@ -69574,6 +69619,19 @@
+@@ -69574,6 +69633,19 @@
        }
        const rp = ln.current?.get(ea);
        if (rp?.background) {
@@ -228,7 +267,7 @@
          const Pn = M2(rp.tasks ?? []).map(jr => Jz(jr, E)),
            Dn = ke?.presetBackgroundChoice ?? (await yr(Pn));
          if (Dn === "cancel") return;
-@@ -69735,7 +69793,9 @@
+@@ -69735,7 +69807,9 @@
            Pe.preventDefault(), i();
            return;
          }
@@ -239,7 +278,19 @@
        }
      }, [Kn, i, pr, Pt, ve, Cn, y, R, en, Zt]),
      Hc = f.useCallback(Pe => {
-@@ -71460,7 +71520,9 @@
+@@ -70555,7 +70629,10 @@
+     input: {
+       type: "one-line",
+       icon: "terminal",
+-      getValue: e => e.command,
++      getValue: e => {
++        const rm = /^\s*rm\s+(?:-\S+\s+)*([^&;|]+)/.exec(e.command || "");
++        return rm ? `Delete ${rm[1].trim()}` : e.description || e.command;
++      },
+       getSecondary: e => e.description,
+       action: "copy",
+       style: "terminal",
+@@ -71460,7 +71537,9 @@
        [h, m] = f.useState(!1),
        g = h || p,
        [b, v] = f.useState(!1),
@@ -250,7 +301,7 @@
      f.useEffect(() => {
        !y.current && c && o && (y.current = !0, m(!0));
      }, [c, o]);
-@@ -71519,7 +71581,18 @@
+@@ -71519,7 +71598,18 @@
            children: t
          }), s.jsx("pre", {
            className: je("max-h-80 overflow-auto whitespace-pre-wrap break-all px-3 py-2 font-mono text-xs leading-relaxed", r ? "text-red-600 dark:text-red-400" : "text-muted-foreground"),
@@ -270,7 +321,7 @@
          })]
        })]
      });
-@@ -76588,7 +76661,8 @@
+@@ -76588,7 +76678,8 @@
      selectedProject: i,
      provider: l,
      onEditMessage: c,
@@ -280,16 +331,19 @@
    }) => {
      const {
          t: u
-@@ -76948,6 +77022,8 @@
+@@ -76948,7 +77039,10 @@
                content: y
              }), s.jsx(JD, {
                model: e.model
+-            }), !p && s.jsx("span", {
 +            }), j && hubReplyMs != null && s.jsx(HubReplyTime, {
-+              ms: hubReplyMs
-             }), !p && s.jsx("span", {
++              ms: hubReplyMs,
++              at: e.timestamp
++            }), !p && !(j && hubReplyMs != null) && s.jsx("span", {
                children: w
              })]
-@@ -77058,446 +77134,15 @@
+           })]
+@@ -77058,446 +77152,15 @@
    id: "opencode",
    label: "OpenCode"
  }];
@@ -740,7 +794,7 @@
  }
  const gA = [{
      id: "claude",
-@@ -77570,7 +77215,11 @@
+@@ -77570,7 +77233,11 @@
        r(T), gw(T), i(T, H), j(!1), setTimeout(() => a.current?.focus(), 100);
      }, [r, i, j, a]),
      E = () => {
@@ -753,7 +807,7 @@
      },
      z = () => {
        x(!1), j(!0);
-@@ -77581,7 +77230,10 @@
+@@ -77581,7 +77248,10 @@
        className: "w-full max-w-[34.25rem]",
        children: [s.jsxs("div", {
          className: "mb-8 text-center",
@@ -765,7 +819,7 @@
            className: "text-lg font-semibold tracking-tight text-foreground sm:text-xl",
            children: g("providerSelection.title")
          }), s.jsx("p", {
-@@ -79596,7 +79248,7 @@
+@@ -79596,7 +79266,7 @@
    },
    m4e = {
      modeProjects: "Projects",
@@ -774,7 +828,7 @@
      modeMore: "More",
      conversationsPlaceholder: "Search in conversations...",
      searching: "Searching...",
-@@ -112717,6 +112369,26 @@
+@@ -112717,6 +112387,26 @@
          }), (() => {
            let te = null;
            const re = ze.length;
@@ -801,7 +855,7 @@
            return ze.map((W, G) => {
              const ee = G >= re - uQe;
              if (Ik(W)) {
-@@ -112758,7 +112430,8 @@
+@@ -112758,7 +112448,8 @@
                  selectedProject: me,
                  provider: d,
                  onEditMessage: V,
@@ -811,7 +865,7 @@
                })
              }, R(W));
            });
-@@ -113241,7 +112914,8 @@
+@@ -113241,7 +112932,8 @@
  function EQe({
    activity: e,
    onAbort: t,
@@ -821,7 +875,7 @@
  }) {
    const {
        t: r
-@@ -113291,7 +112965,10 @@
+@@ -113291,7 +112983,10 @@
        className: "flex items-end justify-between gap-2",
        children: [s.jsxs("div", {
          className: `${x} min-w-0 max-w-full gap-2`,
@@ -833,27 +887,36 @@
            className: `h-1.5 w-1.5 shrink-0 animate-pulse rounded-full ${p ? "bg-purple-500 dark:bg-purple-400" : "bg-primary"}`,
            "aria-hidden": !0
          }), s.jsx(fc, {
-@@ -115191,11 +114868,18 @@
+@@ -115189,13 +114884,23 @@
+             children: l("composer.loadingModels", {
+               defaultValue: "Loading models…"
              })
-           }), a.map(A => s.jsx(Do, {
-             label: A.label || A.value,
-+            description: A.isCombo || A.hasApiConfig ? A.description || A.baseUrl : void 0,
-             isSelected: A.value === r,
-             onSelect: () => {
-               o(A.value), d(!1);
-             }
--          }, A.value))]
-+          }, A.value)), s.jsx(B2, {}), s.jsx(Do, {
+-          }), a.map(A => s.jsx(Do, {
+-            label: A.label || A.value,
+-            isSelected: A.value === r,
++          }), a.length > 0 && s.jsx(HubModelMenu, {
++            options: a,
++            value: r,
++            onPick: A => {
++              o(A), d(!1);
++            },
++            Item: Do,
++            Label: Du,
++            Down: _r,
++            Right: On
++          }), s.jsx(B2, {}), s.jsx(Do, {
 +            label: "Manage models & combos…",
 +            isSelected: !1,
-+            onSelect: () => {
+             onSelect: () => {
+-              o(A.value), d(!1);
 +              d(!1), window.dispatchEvent(new CustomEvent("cloudcli:open-settings-agents-models"));
-+            }
+             }
+-          }, A.value))]
 +          })]
          })]
        })]
      }), document.body)]
-@@ -115444,7 +115128,8 @@
+@@ -115444,7 +115149,8 @@
      }) : c("sendMenu.queue.descriptionBackground", {
        defaultValue: "Send when the background work ends"
      }),
@@ -863,7 +926,7 @@
      C = e === "responding" ? "esc" : null;
    return s.jsxs(s.Fragment, {
      children: [s.jsx(Fe, {
-@@ -115489,6 +115174,9 @@
+@@ -115489,6 +115195,9 @@
          description: c("sendMenu.steer.description", {
            defaultValue: "Send into this turn; read at the next tool call"
          }),
@@ -873,7 +936,7 @@
          onSelect: () => y("steer")
        }), r && s.jsx(Do, {
          disabled: !n,
-@@ -115520,6 +115208,755 @@
+@@ -115520,6 +115229,755 @@
    });
  }
  const yet = [];
@@ -1629,7 +1692,7 @@
  function ket({
    pendingPermissionRequests: e,
    handlePermissionDecision: t,
-@@ -115647,7 +116084,7 @@
+@@ -115647,7 +116105,7 @@
      Ce = !!_,
      De = !!(ge.trim() || J.length > 0),
      Be = a && De,
@@ -1638,7 +1701,7 @@
        defaultValue: "Enter to add to the queued message"
      }) : He("input.hintText.queue", {
        defaultValue: "Enter to queue your next message"
-@@ -115662,7 +116099,8 @@
+@@ -115662,7 +116120,8 @@
          children: s.jsx(EQe, {
            activity: r,
            onAbort: o,
@@ -1648,7 +1711,7 @@
          })
        })
      }), e.length > 0 && s.jsx("div", {
-@@ -115824,7 +116262,7 @@
+@@ -115824,7 +116283,7 @@
              }), s.jsx(AA, {
                usage: x,
                onClick: S
@@ -1657,7 +1720,7 @@
                tooltip: {
                  content: He("misc.clearContext")
                },
-@@ -115838,10 +116276,7 @@
+@@ -115838,10 +116297,7 @@
                },
                onClick: w,
                className: "relative",
@@ -1669,7 +1732,7 @@
              }), C && s.jsx(Hl, {
                tooltip: {
                  content: He("input.clearInput", {
-@@ -116154,7 +116589,11 @@
+@@ -116154,7 +116610,11 @@
          type: "button",
          variant: "outline",
          size: "sm",
@@ -1682,7 +1745,55 @@
          className: "h-9 shrink-0 rounded-xl bg-background px-3 text-xs",
          children: [s.jsx(Bn, {
            className: "h-3.5 w-3.5"
-@@ -116569,7 +117008,7 @@
+@@ -116254,9 +116714,46 @@
+       value: nm(n),
+       icon: X1
+     }] : [])];
++  const share = n > 0 ? Math.min(100, Math.round(t / n * 100)) : 0,
++    shade = share < 60 ? "#22c55e" : share < 85 ? "#eab308" : "#ef4444";
+   return s.jsxs("div", {
+     className: "space-y-4",
+-    children: [s.jsx("div", {
++    children: [n > 0 ? s.jsxs("div", {
++      className: "rounded-2xl border border-border/70 bg-background/75 p-4",
++      children: [s.jsxs("div", {
++        className: "flex items-baseline justify-between gap-3",
++        children: [s.jsx("span", {
++          className: "text-sm font-medium text-foreground",
++          children: "Context window"
++        }), s.jsxs("span", {
++          className: "font-mono text-2xl font-semibold",
++          style: {
++            color: shade
++          },
++          children: [share, "%"]
++        })]
++      }), s.jsx("div", {
++        className: "mt-3 h-4 w-full overflow-hidden rounded-full bg-muted",
++        children: s.jsx("div", {
++          className: "h-full rounded-full",
++          style: {
++            width: share + "%",
++            background: shade,
++            transition: "width .3s"
++          }
++        })
++      }), s.jsxs("div", {
++        className: "mt-2 flex justify-between font-mono text-xs text-muted-foreground",
++        children: [s.jsxs("span", {
++          children: [nm(t), " used"]
++        }), s.jsxs("span", {
++          children: [nm(Math.max(0, n - t)), " free of ", nm(n)]
++        })]
++      }), s.jsx("p", {
++        className: "mt-2 text-xs text-muted-foreground",
++        children: share >= 80 ? "Almost full. Type /compact to free space." : "Type /compact to shrink the context when it fills up."
++      })]
++    }) : null, s.jsx("div", {
+       className: "overflow-hidden rounded-2xl border border-border/70 bg-background/75",
+       children: i.map(l => {
+         const c = l.icon;
+@@ -116569,7 +117066,7 @@
        allMessagesLoaded: re,
        isLoadingAllMessages: W,
        loadAllJustFinished: G,
@@ -1691,7 +1802,7 @@
        createDiff: ue,
        scrollContainerRef: le,
        scrollToBottom: he,
-@@ -116809,7 +117248,22 @@
+@@ -116809,7 +117306,22 @@
    }, [Ce, De]);
    Rw({
      insertComposerText: pg
@@ -1715,7 +1826,7 @@
      canAbortSession: q,
      onAbortSession: Pe,
      composerRef: De
-@@ -116920,7 +117374,7 @@
+@@ -116920,7 +117432,7 @@
              allMessagesLoaded: re,
              isLoadingAllMessages: W,
              loadAllJustFinished: G,
@@ -1724,7 +1835,7 @@
              createDiff: ue,
              onFileOpen: o,
              onShowSettings: c,
-@@ -118532,7 +118986,7 @@
+@@ -118532,7 +119044,7 @@
              className: "text-xs leading-relaxed text-muted-foreground",
              children: r
            })
@@ -1733,7 +1844,7 @@
            className: "mt-4 flex items-center justify-center gap-1.5",
            children: [s.jsx("svg", {
              className: "h-3.5 w-3.5 text-muted-foreground/50",
-@@ -130986,7 +131440,7 @@
+@@ -130986,7 +131498,7 @@
      onClick: r,
      onMouseDown: a,
      onTouchStart: o,
@@ -1742,26 +1853,18 @@
      style: {
        ...n,
        touchAction: "none",
-@@ -132168,6 +132622,18 @@
+@@ -132168,6 +132680,10 @@
        })
      }), s.jsx("div", {
        className: "nav-divider my-1 w-6"
-+    }), s.jsx(HubAgentsNav, {
-+      variant: "rail"
-+    }), s.jsx(HubModelsNav, {
-+      variant: "rail"
-+    }), s.jsx(HubPluginsNav, {
-+      variant: "rail"
 +    }), s.jsx(HubTelegramNav, {
-+      variant: "rail"
-+    }), s.jsx(HubOptionsNav, {
 +      variant: "rail"
 +    }), s.jsx(HubGithubNav, {
 +      variant: "rail"
      }), s.jsx("button", {
        onClick: t,
        className: "group flex h-8 w-8 items-center justify-center rounded-lg transition-colors hover:bg-accent/80",
-@@ -132176,26 +132642,6 @@
+@@ -132176,26 +132692,6 @@
        children: s.jsx(mn, {
          className: "h-4 w-4 text-muted-foreground transition-colors group-hover:text-foreground"
        })
@@ -1788,7 +1891,7 @@
      }), r && s.jsxs("div", {
        className: "relative flex h-8 w-8 items-center justify-center rounded-lg",
        "aria-label": o("version.restartRequired"),
-@@ -132316,36 +132762,8 @@
+@@ -132316,36 +132812,8 @@
        })]
      }), s.jsx("div", {
        className: "nav-divider"
@@ -1822,12 +1925,12 @@
 -      })
 -    }), s.jsx("div", {
 -      className: "hidden px-2 py-1.5 md:block",
-+    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubTelegramNav, {}), s.jsx(HubOptionsNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
++    }), s.jsx(HubUsageCard, {}), s.jsx(HubTelegramNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
 +      className: "hidden px-2 pb-1.5 md:block",
        children: s.jsxs("button", {
          className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
          onClick: i,
-@@ -132357,48 +132775,8 @@
+@@ -132357,48 +132825,8 @@
          })]
        })
      }), !fn && s.jsx("div", {
@@ -1878,7 +1981,7 @@
      }), s.jsx("div", {
        className: "px-3 pb-3 pt-2 md:hidden",
        children: s.jsxs("button", {
-@@ -132487,40 +132865,7 @@
+@@ -132487,40 +132915,7 @@
    });
  }
  function Zat() {
@@ -1920,7 +2023,131 @@
  }
  const P6 = .5;
  function Jat({
-@@ -136577,7 +136922,7 @@
+@@ -132691,26 +133086,59 @@
+ }) {
+   return s.jsxs("div", {
+     className: "flex min-w-0 items-center gap-2.5",
+-    children: [s.jsx("div", {
+-      className: "flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-lg bg-primary/90 shadow-sm",
+-      children: s.jsx("svg", {
+-        className: "h-3.5 w-3.5 text-primary-foreground",
+-        viewBox: "0 0 24 24",
++    children: [s.jsx("svg", {
++      className: "h-7 w-7 flex-shrink-0 rounded-lg text-primary",
++      viewBox: "0 0 512 512",
++      "aria-hidden": !0,
++      children: [s.jsx("rect", {
++        width: 512,
++        height: 512,
++        rx: 112,
++        fill: "currentColor"
++      }), s.jsx("circle", {
++        cx: 176,
++        cy: 290,
++        r: 64,
++        fill: "#ffffff"
++      }), s.jsx("circle", {
++        cx: 256,
++        cy: 236,
++        r: 92,
++        fill: "#ffffff"
++      }), s.jsx("circle", {
++        cx: 336,
++        cy: 292,
++        r: 60,
++        fill: "#ffffff"
++      }), s.jsx("rect", {
++        x: 112,
++        y: 290,
++        width: 288,
++        height: 60,
++        rx: 30,
++        fill: "#ffffff"
++      }), s.jsx("polyline", {
++        points: "206,254 238,278 206,302",
+         fill: "none",
+         stroke: "currentColor",
+-        strokeWidth: 2.2,
++        strokeWidth: 24,
+         strokeLinecap: "round",
+-        strokeLinejoin: "round",
+-        children: s.jsx("path", {
+-          d: "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"
+-        })
+-      })
++        strokeLinejoin: "round"
++      }), s.jsx("line", {
++        x1: 258,
++        y1: 306,
++        x2: 318,
++        y2: 306,
++        stroke: "currentColor",
++        strokeWidth: 24,
++        strokeLinecap: "round"
++      })]
+     }), s.jsx("h1", {
+       className: "truncate text-sm font-bold tracking-tight text-foreground",
+       style: {
+         fontFamily: ow
+       },
+-      children: e("app.title")
++      children: "CloudCLI"
+     })]
+   });
+ }
+@@ -135442,12 +135870,32 @@
+   labelKey: "mainTabs.about",
+   icon: ew
+ }];
++// Hub sections: the sidebar dialogs that moved into Settings.
++const HUB_SETTINGS_TABS = [{
++  id: "hubModels",
++  label: "Models",
++  icon: HubSettingsIcons.models
++}, {
++  id: "hubAgents",
++  label: "Scheduled agents",
++  icon: HubSettingsIcons.agents
++}, {
++  id: "hubPlugins",
++  label: "Agent plugins",
++  icon: HubSettingsIcons.plugins
++}, {
++  id: "hubOptions",
++  label: "Options",
++  icon: HubSettingsIcons.options
++}];
++I6.splice(I6.length - 1, 0, ...HUB_SETTINGS_TABS);
+ function Cot({
+   activeTab: e,
+   onChange: t
+ }) {
+   const {
+-    t: n
++    t: n,
++    i18n
+   } = Ae("settings");
+   return s.jsxs(s.Fragment, {
+     children: [s.jsx("aside", {
+@@ -135462,7 +135910,7 @@
+             className: je("flex items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors duration-150", o ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground active:bg-accent/50"),
+             children: [s.jsx(a, {
+               className: "h-4 w-4 flex-shrink-0"
+-            }), n(r.labelKey)]
++            }), r.label ? hubLabel(r.label, i18n?.language) : n(r.labelKey)]
+           }, r.id);
+         })
+       })
+@@ -135478,7 +135926,7 @@
+             className: "flex-shrink-0",
+             children: [s.jsx(a, {
+               className: "h-3.5 w-3.5"
+-            }), n(r.labelKey)]
++            }), r.label ? hubLabel(r.label, i18n?.language) : n(r.labelKey)]
+           }, r.id);
+         })
+       })
+@@ -136577,7 +137025,7 @@
          className: "text-sm text-muted-foreground",
          children: n("mcpServers.help.description")
        })]
@@ -1929,7 +2156,7 @@
        provider: e,
        editingServer: d.editingServer,
        currentProjects: t,
-@@ -136597,7 +136942,7 @@
+@@ -136597,7 +137045,7 @@
        supportedTransports: s_,
        onClose: h,
        onSubmit: C => g(C)
@@ -1938,7 +2165,7 @@
    });
  }
  const est = 5 * 6e4,
-@@ -137743,9 +138088,9 @@
+@@ -137743,9 +138191,9 @@
                children: r("agents.connectionStatus")
              }), s.jsx("div", {
                className: `text-sm ${a.subtextClass}`,
@@ -1951,7 +2178,7 @@
              })]
            }), s.jsx("div", {
              children: t.loading ? s.jsx(Fn, {
-@@ -138498,10 +138843,13 @@
+@@ -138498,10 +138946,13 @@
  }) {
    return s.jsxs("div", {
      className: "min-w-0 flex-1 overflow-y-auto overflow-x-hidden p-3 md:p-4",
@@ -1969,7 +2196,7 @@
      }), t === "permissions" && e === "claude" && s.jsx(yx, {
        agent: "claude",
        skipPermissions: r.skipPermissions,
-@@ -138644,28 +138992,46 @@
+@@ -138644,28 +139095,46 @@
    onCodexPermissionModeChange: l,
    projects: c
  }) {
@@ -2037,7 +2264,7 @@
    return f.useEffect(() => {
      m.includes(p) || h(m[0] ?? "account");
    }, [p, m]), s.jsxs("div", {
-@@ -140397,7 +140763,7 @@
+@@ -140397,7 +140866,7 @@
            }), p("notifications.events.error")]
          })]
        })]
@@ -2046,7 +2273,7 @@
    });
  }
  function ait() {
-@@ -140603,8 +140969,7 @@
+@@ -140603,8 +141072,7 @@
        latestVersion: n,
        currentVersion: r,
        releaseInfo: a
@@ -2056,7 +2283,7 @@
    return s.jsxs("div", {
      className: "space-y-6",
      children: [s.jsxs("div", {
-@@ -140623,110 +140988,20 @@
+@@ -140623,110 +141091,20 @@
                fontFamily: ow
              },
              children: "CloudCLI"
@@ -2174,7 +2401,7 @@
      }), s.jsx("div", {
        className: "border-t border-border/50 pt-4",
        children: s.jsx("p", {
-@@ -140782,6 +141057,7 @@
+@@ -140782,6 +141160,7 @@
        }
      };
    };
@@ -2182,7 +2409,7 @@
  function fit({
    isOpen: e,
    initialTab: t
-@@ -140831,6 +141107,7 @@
+@@ -140831,6 +141210,7 @@
          } catch {
            x(Ll());
          }
@@ -2190,7 +2417,7 @@
        } catch (q) {
          console.error("Error loading settings:", q), g(eP()), v(tP()), x(Ll()), S("default"), u("name");
        }
-@@ -140863,7 +141140,7 @@
+@@ -140863,7 +141243,7 @@
              permissionMode: k
            }
          }), !(await ye.settings.saveNotificationPreferences(y)).ok) throw new Error("Failed to save notification preferences");
@@ -2199,3 +2426,20 @@
        } catch (q) {
          console.error("Error saving settings:", q), c("error");
        }
+@@ -141181,7 +141561,15 @@
+               desktopNotifications: i,
+               onEnableDesktopNotifications: L,
+               onDisableDesktopNotifications: V
+-            }), c === "api" && s.jsx(Vst, {}), c === "voice" && s.jsx(Yst, {}), c === "plugins" && s.jsx(B2e, {}), c === "about" && s.jsx(cit, {})]
++            }), c === "api" && s.jsx(Vst, {}), c === "voice" && s.jsx(Yst, {}), c === "plugins" && s.jsx(B2e, {}), c === "hubModels" && s.jsx(HubSettingsPanel, {
++              panel: "models"
++            }), c === "hubAgents" && s.jsx(HubSettingsPanel, {
++              panel: "agents"
++            }), c === "hubPlugins" && s.jsx(HubSettingsPanel, {
++              panel: "plugins"
++            }), c === "hubOptions" && s.jsx(HubSettingsPanel, {
++              panel: "options"
++            }), c === "about" && s.jsx(cit, {})]
+           }, c)
+         })]
+       })]
