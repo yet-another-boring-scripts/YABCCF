@@ -663,14 +663,13 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         catch (error) { log.error?.(`status records: ${error.message}`); }
         return counts;
     }
-    // Uptime: the share of status scans in the last 24 h where the model answered (a coding-clients-only answer counts as up). Scans closer than 5 minutes
+    // Uptime: the share of all status scans since they were first kept where the model answered (a coding-clients-only answer counts as up). Scans closer than 5 minutes
     // (people pressing "check") are not counted again, and under 3 samples there is no percentage yet.
     function recordUptime(rows) {
         if (now() - (store.one('SELECT MAX(at) AS at FROM uptime')?.at ?? 0) >= 300_000) for (const row of rows) if (row.model) store.run('INSERT INTO uptime (at, model, ok) VALUES (?, ?, ?)', now(), row.model, row.ok ? 1 : 0);
-        store.run('DELETE FROM uptime WHERE at < ?', now() - 7 * DAY);
     }
     function uptimeOf(model) {
-        const { n, up } = store.one('SELECT COUNT(*) AS n, COALESCE(SUM(ok), 0) AS up FROM uptime WHERE model = ? AND at > ?', model, now() - DAY);
+        const { n, up } = store.one('SELECT COUNT(*) AS n, COALESCE(SUM(ok), 0) AS up FROM uptime WHERE model = ?', model);
         return n >= 3 ? Math.round((100 * up) / n) : null;
     }
     let scanning = null;
@@ -719,7 +718,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const every = Math.round(config.statusEveryMs / 60_000) || 1;
         const head = `${up === rows.length ? '✅' : up ? '⚠️' : '⛔'} ${t(`Работает ${up} из ${rows.length}`, `${up} of ${rows.length} working`)}`;
         const foot = t(`Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Дальше автоматически раз в ${every} мин.` : ' Автопроверка выключена, обновить можно кнопкой.'}`, `Checked ${ago ? `${ago} min ago` : 'just now'}.${config.statusEveryMs > 0 ? ` Then automatically every ${every} min.` : ' The automatic check is off, use the button to refresh.'}`);
-        const legend = t('🟢 работает · 🟡 отвечает только кодинг-клиентам · 🔴 не отвечает · % — аптайм за 24 ч', '🟢 working · 🟡 answers coding clients only · 🔴 no answer · % — uptime over 24 h');
+        const legend = t('🟢 работает · 🟡 отвечает только кодинг-клиентам · 🔴 не отвечает · % — аптайм за всё время', '🟢 working · 🟡 answers coding clients only · 🔴 no answer · % — uptime of all time');
         const families = [];
         for (const row of rows) { if (family(families.at(-1)?.[0]?.model ?? '') !== family(row.model) || !families.length) families.push([]); families.at(-1).push(row); }
         return { head, foot, legend, families, t };

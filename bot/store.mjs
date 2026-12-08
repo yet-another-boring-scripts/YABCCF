@@ -41,9 +41,10 @@ CREATE TABLE IF NOT EXISTS byok (
     status TEXT NOT NULL DEFAULT 'active',   -- active, removed (by the person), rejected (by the owner)
     created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0
 );
--- one row per model per status scan, the base of the uptime percentage (kept 7 days)
+-- one row per model per status scan (a few thousand a day), the base of the all-time uptime percentage
 CREATE TABLE IF NOT EXISTS uptime (at INTEGER NOT NULL, model TEXT NOT NULL, ok INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS uptime_at ON uptime (at);
+CREATE INDEX IF NOT EXISTS uptime_model ON uptime (model);
 CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL, admin INTEGER NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL);
 `);
     // Columns added after the first release: databases made by an older bot get them here.

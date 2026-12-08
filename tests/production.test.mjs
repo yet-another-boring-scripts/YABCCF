@@ -1535,14 +1535,16 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     // uptime: three scans at least 5 minutes apart answered, so 100% (fewer samples show no percentage); the site's button follows the one-scan-per-minute rule
     assert.equal(w.bot.site.status().rows.find((row) => row.model === 'sol-test').uptime, 100);
     assert.deepEqual(w.bot.site.checkStatus(), { scanning: false, wait: 60 });
+    for (let i = 0; i < 2; i++) w.bot.store.run('INSERT INTO uptime (at, model, ok) VALUES (?, ?, 0)', w.state.clock - 3 * 86_400_000, 'sol-test'); // two failed scans three days ago still count: uptime is of all time
     w.state.clock += 61_000;
     assert.deepEqual(w.bot.site.checkStatus(), { scanning: true, wait: 0 });
     assert.equal(w.bot.site.status().scanning, true);
     await until(() => JSON.parse(w.bot.store.kv.get('status')).at === w.state.clock);
     assert.equal(w.bot.site.status().scanning, false);
-    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM uptime WHERE model = ?', 'sol-test').n, 3); // the check pressed a minute later is not counted again
+    assert.equal(w.bot.site.status().rows.find((row) => row.model === 'sol-test').uptime, 60); // 3 answered of 5
+    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM uptime WHERE model = ?', 'sol-test').n, 5); // 3 scans + 2 old ones; the check pressed a minute later is not counted again
     await w.say(9200, '/status');
-    assert.match(shown(), /<code>sol-test<\/code> · \d+ мс · 100% · /);
+    assert.match(shown(), /<code>sol-test<\/code> · \d+ мс · 60% · /);
 });
 
 test('a record with a coefficient counts its tokens times that coefficient against every limit', async () => {
