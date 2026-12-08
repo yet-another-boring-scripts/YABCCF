@@ -111,6 +111,7 @@ export function configFromEnv(env = process.env) {
         promptOn: true,
         // Perks: a word that must stand in the person's name (and, for the promo, in the bio); the owner sets them in the environment
         perkNameMark: env.PERK_NAME_MARK || null, perkBioMark: env.PERK_BIO_MARK || null, promoTokens: 30_000_000,
+        githubTokens: int('GITHUB_BONUS', 5_000_000), githubMonths: int('GITHUB_MONTHS', 12), githubToken: env.GITHUB_TOKEN || null, // one-time bonus for a GitHub account at least `githubMonths` old; 0 = off; the token only lifts GitHub's rate limit
         boostChats: (env.BOOST_CHATS || '').split(',').map((name) => name.trim()).filter(Boolean), // groups/channels where a boost counts; the bot must be an admin there
         boostTier5From: env.BOOST_TIER5_FROM === undefined || env.BOOST_TIER5_FROM === '' ? 3 : int('BOOST_TIER5_FROM', 3), // boosts: 1..from-1 = tier 4, from and more = tier 5
         richOn: env.RICH_MESSAGES !== '0', // rich messages (Bot API 10); "0" = plain messages only
@@ -239,12 +240,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const COMMANDS = [
         ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
-        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
+        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
     const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original'], ['contest', 'Рефконкурс: запуск и итоги', 'Referral contest: start and results']];
-    const shown = (list, en = false) => list.filter(([name]) => !['ref', 'top'].includes(name) || config.refOn).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
+    const shown = (list, en = false) => list.filter(([name]) => (!['ref', 'top'].includes(name) || config.refOn) && (name !== 'github' || config.githubTokens > 0)).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
     async function publishCommands() {
         for (const [name, bot] of Object.entries(bots)) {
             const set = (params) => bot.call('setMyCommands', params);
@@ -299,15 +300,17 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const label = (tier, en = false) => `${tier} · ${en ? EN_TIERS[tier] : TIERS[tier].name}`;
 
     /** Records tokens to credit. They stay recorded until the server accepted them, so a failed call is retried by the next tick. */
-    function queueTokens(id, { add = 0, set = null }) {
-        if (set !== null) store.run('UPDATE people SET pending_set = ?, pending_add = 0 WHERE tg_id = ?', set, id); // a set replaces everything older
+    function queueTokens(id, { add = 0, set = null, floor = null }) {
+        // set = exactly this balance (admin); floor = at least this balance, a bigger one stays (tiers: earned or bought tokens must not be cut). Either replaces everything older.
+        if (set !== null || floor !== null) store.run('UPDATE people SET pending_set = ?, pending_floor = ?, pending_add = 0 WHERE tg_id = ?', set ?? floor, set === null ? 1 : 0, id);
         if (add) store.run('UPDATE people SET pending_add = pending_add + ? WHERE tg_id = ?', add, id);
     }
     async function flush(id) {
         const p = person(id);
         if (!p?.account_id) return;
         if (p.pending_set !== null) {
-            await api('POST', `/users/${p.account_id}/balance`, { set: p.pending_set });
+            const have = p.pending_floor ? (await api('GET', `/users/${p.account_id}/usage`)).balance : -1;
+            if (!(have >= p.pending_set)) await api('POST', `/users/${p.account_id}/balance`, { set: p.pending_set });
             store.run('UPDATE people SET pending_set = NULL WHERE tg_id = ? AND pending_set = ?', id, p.pending_set);
         }
         if (p.pending_add > 0) {
@@ -352,7 +355,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (!store.run('UPDATE people SET base_tier = ? WHERE tg_id = ? AND base_tier < ?', tier, id, tier).changes) return false;
         const spec = TIERS[tier];
         if (spec.weekly) {
-            queueTokens(id, { set: spec.weekly });
+            queueTokens(id, { floor: spec.weekly });
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, id);
         }
         else if (spec.grant) queueTokens(id, { add: spec.grant });
@@ -384,6 +387,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             t('5 · Безлимит: без лимита токенов, платный (⭐ Stars)', '5 · Unlimited: no token limit, paid (⭐ Stars)'),
             t('🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает', '🔌 Your own key (/byok): a temporary tier 4, tier 5 after the owner checks it, while the key works'),
             ...(config.boostChats.length ? [t('🚀 Бусты (/boost): буст нашего чата даёт тир 4, а несколько бустов тир 5, пока они действуют', '🚀 Boosts (/boost): boosting our chat gives tier 4, several boosts tier 5, while they last')] : []),
+            ...(config.githubTokens ? [t(`🐙 GitHub (/github): +${fmt(config.githubTokens)} токенов один раз за аккаунт старше ${config.githubMonths} мес.`, `🐙 GitHub (/github): +${fmt(config.githubTokens, true)} tokens once for an account older than ${config.githubMonths} months`)] : []),
             ...(config.perkNameMark && config.perkBioMark ? [t(`🎁 Акция (/promo): ${fmt(config.promoTokens)} токенов в день`, `🎁 Promo (/promo): ${fmt(config.promoTokens, true)} tokens a day`)] : []),
             '',
             t(`Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`, `Requests at once: ${TIERS[1].concurrent} on tiers 1–3, ${TIERS[4].concurrent} on tier 4, ${TIERS[5].concurrent} on tier 5; more can be bought.`),
@@ -867,7 +871,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         store.run('UPDATE people SET boost_tier = ?, boost_count = ? WHERE tg_id = ?', tier, count, p.tg_id);
         if (tier) {
             await ensureAccount(p);
-            if (tier === 4 && p.boost_tier !== 4 && p.base_tier < 4) { queueTokens(p.tg_id, { set: TIERS[4].weekly }); store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, p.tg_id); }
+            if (tier === 4 && p.boost_tier !== 4 && p.base_tier < 4) { queueTokens(p.tg_id, { floor: TIERS[4].weekly }); store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, p.tg_id); }
         }
         if (tier !== p.boost_tier) await settle(p.tg_id).catch((error) => log.error?.(`settle ${p.tg_id}: ${error.message}`));
         return { tier, count, mark };
@@ -897,6 +901,53 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         queueTokens(p.tg_id, { add: config.promoTokens });
         await flush(p.tg_id);
         return say(p.tg_id, t(`🎁 +${f(config.promoTokens)} токенов. Баланс: /me`, `🎁 +${f(config.promoTokens)} tokens. Balance: /me`), menu);
+    }
+
+    // ---- GitHub: an account old enough (proved by a code in its bio) gives a one-time bonus ----------------------------------------
+    const githubSecret = () => { let secret = store.kv.get('github:secret'); if (!secret) { secret = randomBytes(16).toString('hex'); store.kv.set('github:secret', secret); } return secret; };
+    const githubCode = (id) => `yabccf-${createHash('sha256').update(`${githubSecret()}:${id}`).digest('hex').slice(0, 8)}`; // bound to the Telegram id: a copied code opens nothing
+    const githubUsedKey = (githubId) => `github:${createHash('sha256').update(String(githubId)).digest('hex').slice(0, 32)}`; // kept after /forget: one GitHub account, one bonus
+    let githubHits = [];
+    /** The public profile of a GitHub login -> { id, login, type, created, bio } or { error: 'none' | 'busy' }. */
+    async function githubUser(login) {
+        githubHits = githubHits.filter((at) => at > now() - 3600_000);
+        if (githubHits.length >= (config.githubToken ? 4000 : 50)) return { error: 'busy' }; // GitHub allows 60 calls an hour without a token
+        githubHits.push(now());
+        const res = await fetchImpl(`https://api.github.com/users/${login}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'yabccf-bot', ...(config.githubToken ? { authorization: `Bearer ${config.githubToken}` } : {}) }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        if (res?.status === 404) return { error: 'none' };
+        const user = res?.ok ? await res.json().catch(() => null) : null;
+        return user?.id && user.created_at ? { id: user.id, login: user.login, type: user.type, created: Date.parse(user.created_at), bio: user.bio ?? '' } : { error: 'busy' };
+    }
+    async function githubCommand(p, text) {
+        const t = L(p), f = (n) => fmt(n, isEn(p)), months = config.githubMonths;
+        if (!config.githubTokens) return say(p.tg_id, t('Бонус за GitHub сейчас выключен.', 'The GitHub bonus is off at the moment.'), menu);
+        const code = githubCode(p.tg_id);
+        const rule = t(`🐙 <b>Бонус за GitHub</b>: +${f(config.githubTokens)} токенов один раз, если аккаунту GitHub ${months} месяцев и больше (младше бонус не начисляется).\n\n1. На GitHub открой Settings → Public profile и впиши в Bio код <code>${code}</code> (потом его можно убрать).\n2. Пришли сюда: <code>/github твой_логин</code>\n\nОдин GitHub-аккаунт даёт бонус один раз, личный код подходит только тебе.`,
+            `🐙 <b>GitHub bonus</b>: +${f(config.githubTokens)} tokens once, if your GitHub account is ${months} months old or more (a younger one gets nothing).\n\n1. On GitHub open Settings → Public profile and put the code <code>${code}</code> into Bio (you can remove it later).\n2. Send here: <code>/github your_login</code>\n\nOne GitHub account gives the bonus once, your code works only for you.`);
+        if (p.github_login) return say(p.tg_id, t(`Бонус за GitHub уже получен (${esc(p.github_login)}).`, `The GitHub bonus is already taken (${esc(p.github_login)}).`), menu);
+        if (!p.account_id) return say(p.tg_id, `${rule}\n\n${t('Сначала возьми ключ: /key.', 'Take a key first: /key.')}`, menu);
+        const login = (text.trim().split(/\s+/)[1] ?? '').replace(/^https?:\/\/github\.com\//i, '').replace(/^@/, '').replace(/\/+$/, '');
+        if (!login) return say(p.tg_id, rule, menu);
+        if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login)) return say(p.tg_id, `${rule}\n\n${t('❌ Логин GitHub выглядит неверно.', '❌ That does not look like a GitHub login.')}`, menu);
+        if (tooFast(p.tg_id, 'github')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
+        const user = await githubUser(login);
+        const no = (ru, en) => say(p.tg_id, t(ru, en), menu);
+        if (user.error === 'none') return no('❌ Такого аккаунта на GitHub нет.', '❌ There is no such account on GitHub.');
+        if (user.error) return no('GitHub сейчас не отвечает, попробуй чуть позже.', 'GitHub does not answer now, try a bit later.');
+        if (user.type !== 'User') return no('❌ Нужен личный аккаунт GitHub, не организация.', '❌ A personal GitHub account is needed, not an organization.');
+        const border = new Date(now()); border.setUTCMonth(border.getUTCMonth() - months);
+        if (user.created > border.getTime()) {
+            const opens = new Date(user.created); opens.setUTCMonth(opens.getUTCMonth() + months);
+            return no(`❌ Аккаунту ${esc(user.login)} меньше ${months} месяцев (создан ${day(user.created)}). Бонус не начисляется; станет доступен ${day(opens.getTime())}.`, `❌ The account ${esc(user.login)} is younger than ${months} months (created ${day(user.created)}). No bonus; it opens on ${day(opens.getTime())}.`);
+        }
+        if (!user.bio.includes(code)) return say(p.tg_id, `${rule}\n\n${t(`❌ В Bio аккаунта ${esc(user.login)} нет кода. Если только что добавил, подожди минуту: GitHub отдаёт профиль с задержкой.`, `❌ The bio of ${esc(user.login)} has no code. If you just added it, wait a minute: GitHub serves the profile with a delay.`)}`, menu);
+        const used = githubUsedKey(user.id);
+        if (store.kv.get(used)) return no('❌ Этот аккаунт GitHub уже получил бонус.', '❌ This GitHub account has already taken the bonus.');
+        store.kv.set(used, p.tg_id);
+        store.run('UPDATE people SET github_id = ?, github_login = ? WHERE tg_id = ?', user.id, user.login, p.tg_id);
+        queueTokens(p.tg_id, { add: config.githubTokens });
+        await flush(p.tg_id).catch((error) => log.error?.(`github flush ${p.tg_id}: ${error.message}`)); // the tick retries what failed
+        return say(p.tg_id, t(`🐙 Аккаунт ${esc(user.login)} старше ${months} месяцев: +${f(config.githubTokens)} токенов. Баланс: /me`, `🐙 The account ${esc(user.login)} is older than ${months} months: +${f(config.githubTokens)} tokens. Balance: /me`), menu);
     }
 
     // ---- the website: pay in roubles with the key as the login (site.mjs is the HTTP side) ----------------------------------------
@@ -1050,6 +1101,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '• the API server counts tokens and remembers up to three addresses a key is used from (protection against passing the key on);',
         '• your language choice (/lang);',
         '• your public profile (name, @username, bio) is read only when you press /promo or /boost, to check the marks; the bio is not stored.',
+        '• if you claim the GitHub bonus (/github): your GitHub login and id are kept; the bio is read once to find the code and is not stored. A hash of the GitHub id stays after /forget so that the bonus is not given twice.',
         '• while a referral contest runs, your name (or @username) and the number of your friends are shown to everyone in /top.',
         '',
         '<b>How the data is handled</b>',
@@ -1068,6 +1120,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа);',
         '• выбранный язык (/lang);',
         '• твой открытый профиль (имя, @username, описание) читается только когда ты нажимаешь /promo или /boost, чтобы проверить отметки; описание не сохраняется.',
+        '• если берёшь бонус за GitHub (/github): сохраняются логин и id GitHub; описание профиля читается один раз, чтобы найти код, и не хранится. Хеш GitHub-id остаётся и после /forget, чтобы бонус не выдали дважды.',
         '• пока идёт рефконкурс, твоё имя (или @username) и число друзей видны всем в /top.',
         '',
         '<b>Как обрабатываются данные</b>',
@@ -1195,7 +1248,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/github': (p, text) => githubCommand(p, text), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -1352,7 +1405,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         });
         await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR boost_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
-            queueTokens(row.tg_id, { set: TIERS[4].weekly });
+            queueTokens(row.tg_id, { floor: TIERS[4].weekly });
             await flush(row.tg_id);
             await notify(row.tg_id, L(row)(`Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`, `Weekly refill: the balance is ${fmt(TIERS[4].weekly, true)} tokens again.`));
         });

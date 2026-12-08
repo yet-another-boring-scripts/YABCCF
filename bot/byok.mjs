@@ -84,7 +84,7 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
         await ensureAccount(person(p.tg_id));
         // The first time only: the temporary tier 4 brings the tokens of tier 4 (weekly_next stays empty until a person has had any weekly refill).
         if (p.base_tier < 4 && person(p.tg_id).weekly_next === null) {
-            queueTokens(p.tg_id, { set: TIERS[4].weekly });
+            queueTokens(p.tg_id, { floor: TIERS[4].weekly });
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, p.tg_id);
         }
         await settle(p.tg_id).catch(() => {}); // the tick retries what failed

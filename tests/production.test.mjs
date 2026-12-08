@@ -655,7 +655,7 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         solReady = true;
     }
     const calls = [];
-    const state = { clock: Date.now(), failBalance, uid: 0, byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
+    const state = { clock: Date.now(), failBalance, uid: 0, github: {}, byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
@@ -682,6 +682,10 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         if (String(url).includes('/api/admin/byok')) { // the server side of "bring your key" is tested in yabccf-api.test.mjs; here the bot talks to a stand-in
             state.byokCalls.push([init.method, String(url).split('/api/admin')[1], init.body ? JSON.parse(init.body) : null]);
             return state.byokReply(init.method, String(url));
+        }
+        if (String(url).startsWith('https://api.github.com/users/')) {
+            const user = state.github[String(url).split('/users/')[1].toLowerCase()];
+            return user ? Response.json(user) : Response.json({ message: 'Not Found' }, { status: 404 });
         }
         if (state.failBalance && String(url).endsWith('/balance')) return Response.json({ error: 'down' }, { status: 503 });
         return fetch(url, init);
@@ -836,8 +840,11 @@ test('bot: tier 3 and 4 applications are decided only by the owner; tier 4 refil
     const photo = w.calls.find((c) => c.method === 'sendPhoto');
     assert.deepEqual([photo.params.chat_id, photo.params.photo], [900, 'big']);
     assert.deepEqual(w.buttons(900), ['app:ok:3', 'app:no:3']);
+    const big = TIERS[4].weekly * 4; // earned or bought tokens: approval must not cut them down to the weekly amount
+    await admin('POST', `/users/${(await w.account(131)).id}/balance`, { set: big });
     await w.press(900, 'app:ok:3');
-    assert.deepEqual([(await w.account(131)).groupName, (await w.usage(131)).balance], ['Tier 4 Verified', TIERS[4].weekly]); // set, not added
+    assert.deepEqual([(await w.account(131)).groupName, (await w.usage(131)).balance], ['Tier 4 Verified', big]);
+    await admin('POST', `/users/${(await w.account(131)).id}/balance`, { set: TIERS[4].weekly }); // back to the plain case for the weekly refill below
     assert.equal((await w.usage(131)).limits.concurrent, 2);
     assert.match(await w.say(131, '/checkin'), /раз в неделю/);
 
@@ -1395,6 +1402,50 @@ test('referral contest: the owner starts it, /top shows the standings, the best 
     await w.bot.tick();
     assert.match(await w.say(9201, '/top'), /рефконкурса нет/);
     assert.ok(!w.texts(9202).some((text) => /занял 1 место/.test(text)));
+});
+
+test('github bonus: an account 12+ months old with the personal code in its bio gives 5M once; younger, copied or reused accounts get nothing', async () => {
+    const w = world();
+    await w.bot.prepare();
+    const balance = async (id) => (await w.usage(id)).balance;
+    const created = (days) => new Date(w.state.clock - days * 86_400_000).toISOString();
+    for (const id of [9401, 9402]) await w.say(id, '/key');
+    const code = /yabccf-[0-9a-f]{8}/.exec(await w.say(9401, '/github'))[0];
+    const other = /yabccf-[0-9a-f]{8}/.exec(await w.say(9402, '/github'))[0];
+    assert.notEqual(code, other); // the code is personal
+    assert.match(await w.say(9401, '/github nobody'), /нет/);
+    assert.match(await w.say(9401, '/github bad_login!'), /выглядит неверно/);
+
+    w.state.github.veteran = { id: 7, login: 'Veteran', type: 'User', created_at: created(400), bio: null };
+    const before = await balance(9401);
+    assert.match(await w.say(9401, '/github veteran'), /нет кода/); // owning the profile is what counts
+    w.state.github.veteran.bio = `hello ${other}`; // somebody else's code
+    assert.match(await w.say(9401, '/github veteran'), /нет кода/);
+    w.state.github.veteran.bio = `hello ${code}`;
+    assert.match(await w.say(9401, '/github https://github.com/veteran'), /старше 12 месяцев: \+5 млн/);
+    assert.equal(await balance(9401) - before, 5_000_000);
+    assert.match(await w.say(9401, '/github veteran'), /уже получен/);
+    assert.equal(await balance(9401) - before, 5_000_000);
+
+    // the same GitHub account cannot pay a second Telegram account, even with both codes in the bio
+    w.state.github.veteran.bio = `${code} ${other}`;
+    assert.match(await w.say(9402, '/github veteran'), /уже получил бонус/);
+    // and not after the first person deletes their data and comes back
+    await w.say(9401, '/forget');
+    await w.press(9401, 'forget:yes');
+    await w.say(9401, '/key');
+    assert.match(await w.say(9401, '/github veteran'), /уже получил бонус/);
+
+    // younger than 12 months and an organization: nothing
+    w.state.github.fresh = { id: 8, login: 'fresh', type: 'User', created_at: created(100), bio: other };
+    const before2 = await balance(9402);
+    assert.match(await w.say(9402, '/github fresh'), /меньше 12 месяцев[\s\S]*станет доступен/);
+    w.state.github.corp = { id: 9, login: 'corp', type: 'Organization', created_at: created(900), bio: other };
+    assert.match(await w.say(9402, '/github corp'), /не организация/);
+    assert.equal(await balance(9402), before2);
+    // 12 months and a day counts
+    w.state.github.edge = { id: 10, login: 'edge', type: 'User', created_at: created(366), bio: other };
+    assert.match(await w.say(9402, '/github edge'), /\+5 млн/);
 });
 
 test('a gateway plugin can kill a key for an error text: the key leaves the model and the next key answers', async () => {

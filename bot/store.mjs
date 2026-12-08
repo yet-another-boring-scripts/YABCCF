@@ -18,7 +18,7 @@ CREATE TABLE IF NOT EXISTS people (
     weekly_next INTEGER,                     -- tier 4: when the next weekly refill is due
     paid_until INTEGER,
     pending_add INTEGER NOT NULL DEFAULT 0,  -- tokens decided but not yet credited on the server (retried until they are)
-    pending_set INTEGER,                     -- a balance to set (weekly refill), same idea
+    pending_set INTEGER,                     -- a balance to set (admin) or to raise to when pending_floor = 1 (tiers), same idea
     synced_group INTEGER,                    -- what the server was last told
     synced_slots INTEGER NOT NULL DEFAULT 0
 );
@@ -51,7 +51,7 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEG
     // referrals: who invited this person, when they came, and where the reward stands (pending, paid, capped, void, expired)
     for (const [name, type] of [['referrer', 'INTEGER'], ['ref_at', 'INTEGER'], ['ref_status', 'TEXT'], ['ref_checked', 'INTEGER'], ['ref_paid_at', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     // perks: boost_tier = the tier a chat boost gives now (0 = none), boost_count = boosts counted, boost_checked = when it was looked at, promo_day = the last day the daily promo was taken
-    for (const [name, type] of [['boost_tier', 'INTEGER NOT NULL DEFAULT 0'], ['boost_count', 'INTEGER NOT NULL DEFAULT 0'], ['boost_checked', 'INTEGER'], ['promo_day', 'TEXT'], ['key_hash', 'TEXT']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
+    for (const [name, type] of [['boost_tier', 'INTEGER NOT NULL DEFAULT 0'], ['boost_count', 'INTEGER NOT NULL DEFAULT 0'], ['boost_checked', 'INTEGER'], ['promo_day', 'TEXT'], ['key_hash', 'TEXT'], ['github_id', 'INTEGER'], ['github_login', 'TEXT'], ['pending_floor', 'INTEGER NOT NULL DEFAULT 0']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     const one = (sql) => { const statement = db.prepare(sql); return (...args) => statement.get(...args); };
     const all = (sql) => { const statement = db.prepare(sql); return (...args) => statement.all(...args); };
     const run = (sql) => { const statement = db.prepare(sql); return (...args) => statement.run(...args); };
