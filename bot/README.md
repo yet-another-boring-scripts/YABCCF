@@ -53,6 +53,9 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `PRICE_STARS` | none | unlimited tier; a product without a price is not offered |
 | `SLOT_PRICE_STARS` | none | one extra simultaneous request |
 | `REF_ON` | on | `0` turns the referral rewards off (see Telegram's rules below) |
+| `GITHUB_BONUS` | 5000000 | tokens for `/github` (a GitHub account 12+ months old, proven by a personal code in its bio; one GitHub account = one bonus); `0` turns it off |
+| `GITHUB_MONTHS` | 12 | minimum GitHub account age |
+| `GITHUB_TOKEN` | – | optional GitHub token (raises the 60/h unauthenticated limit) |
 | `WEBHOOK_URL` / `WEBHOOK_SECRET` / `WEBHOOK_PORT` | none / none / 8788 | webhook instead of long polling (see below) |
 
 Webhook (optional): with `WEBHOOK_URL` (an https address that forwards to `WEBHOOK_PORT` of this machine, e.g. a secret path on your reverse proxy with the
