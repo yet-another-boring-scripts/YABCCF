@@ -51,12 +51,17 @@ pre{margin:0;padding:18px 20px;overflow-x:auto;font:13px/1.7 var(--mono);color:v
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{padding:1px 9px;border:1px solid var(--line);border-radius:999px;font:12px/1.7 var(--mono);color:var(--dim)}
 .skel{height:14px;margin:14px 18px;border-radius:4px;background:var(--raise);animation:pulse 1.4s ease-in-out infinite}.skel.s{width:55%}@keyframes pulse{50%{opacity:.45}}
 .in .guest-only,body:not(.in) .user-only{display:none!important}
+.app{display:block}body.in .app{display:grid;grid-template-columns:216px minmax(0,1fr);gap:36px;align-items:start;padding-top:28px}
+.side{position:sticky;top:76px;display:flex;flex-direction:column;gap:2px}.side .grp{margin:20px 10px 6px;font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--faint)}.side .grp:first-child{margin-top:0}
+.side button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:none;color:var(--dim);font:inherit;font-size:14px;text-align:left;cursor:pointer}.side button:hover{background:var(--raise);color:var(--text)}.side button[aria-current=page]{background:var(--raise);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
+.side svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+body.in [data-tab]:not(.on){display:none}body.in .main .sh{margin-top:36px}body.in .main .sh:first-child,body.in .main .acc-head{margin-top:0}body.in .qs{grid-template-columns:1fr}.quick{margin-top:20px}.quick .bar{margin-top:6px}
 .foot{margin-top:96px;border-top:1px solid var(--line);padding:44px 0 56px}.fgrid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:32px}.fgrid p{margin:10px 0 0;max-width:26em;color:var(--dim);font-size:14px}.fgrid h4{margin:0 0 12px;font:500 12px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}.fgrid ul{margin:0;padding:0;list-style:none}.fgrid li{margin:0 0 8px;font-size:14px}.fgrid li a{color:var(--dim);text-decoration:none}.fgrid li a:hover{color:var(--text)}
 .copyr{margin-top:36px;padding-top:20px;border-top:1px solid var(--line);color:var(--faint);font-size:13px}
 dialog{width:min(440px,calc(100vw - 32px));padding:0;border:1px solid var(--line2);border-radius:14px;background:var(--panel);color:var(--text)}dialog::backdrop{background:rgba(0,0,0,.62)}.dlg{padding:26px}.dlg h2{margin:0 0 4px;font-size:20px;letter-spacing:-.02em}.dlg label{display:block;margin:18px 0 8px;font-size:14px;font-weight:600}.dlg .or{display:flex;align-items:center;gap:12px;margin:20px 0;color:var(--faint);font-size:13px}.dlg .or::before,.dlg .or::after{content:"";flex:1;border-top:1px solid var(--line)}.dlg{position:relative}.dlg .s{margin:12px 0 0;font-size:13px}.dlg form .btn{margin-top:14px}.dlg .x{position:absolute;top:14px;right:14px}
 .page .panel+p{margin-top:16px}.doc{max-width:74ch}.doc h2,.doc h3,.doc h4{margin:24px 0 8px}.doc li{margin:4px 0}.doc p{margin:0 0 12px}.page{padding:56px 0 8px}.page h1{margin:0 0 24px;font-size:clamp(28px,4.4vw,40px);letter-spacing:-.035em;font-weight:650}
 .state{display:flex;gap:18px;align-items:center}.state .icon{flex:none;width:44px;height:44px;border-radius:50%;border:3px solid var(--line);border-top-color:var(--accent);animation:spin 1s linear infinite}.state.ok .icon,.state.bad .icon{animation:none;display:grid;place-items:center;font-size:22px;font-weight:700}.state.ok .icon{border-color:var(--ok);color:var(--ok)}.state.ok .icon::before{content:"✓"}.state.bad .icon{border-color:var(--bad);color:var(--bad)}.state.bad .icon::before{content:"✕"}.state.wait .icon{animation:none;border-color:var(--warn)}@keyframes spin{to{transform:rotate(360deg)}}
-@media(max-width:860px){.nav{display:none}header.top .wrap{justify-content:space-between}.facts,.stats{grid-template-columns:repeat(2,1fr)}.fact:nth-child(3),.stat:nth-child(3){border-left:0}.fact:nth-child(n+3){border-top:1px solid var(--line)}.stat:nth-child(3){border-top:1px solid var(--line)}.qs{grid-template-columns:1fr;gap:28px}.fgrid{grid-template-columns:1fr 1fr}.col-tier,.col-tps{display:none}table{min-width:0}td,th{padding-left:12px;padding-right:12px}td{white-space:normal}}
+@media(max-width:860px){body.in .app{grid-template-columns:1fr;gap:16px;padding-top:16px}.side{position:static;flex-direction:row;gap:4px;overflow-x:auto;padding-bottom:8px;border-bottom:1px solid var(--line)}.side .grp{display:none}.side button{width:auto;white-space:nowrap}.nav{display:none}header.top .wrap{justify-content:space-between}.facts,.stats{grid-template-columns:repeat(2,1fr)}.fact:nth-child(3),.stat:nth-child(3){border-left:0}.fact:nth-child(n+3){border-top:1px solid var(--line)}.stat:nth-child(3){border-top:1px solid var(--line)}.qs{grid-template-columns:1fr;gap:28px}.fgrid{grid-template-columns:1fr 1fr}.col-tier,.col-tps{display:none}table{min-width:0}td,th{padding-left:12px;padding-right:12px}td{white-space:normal}}
 @media(max-width:520px){.wrap{padding:0 16px}.hero{padding-top:52px}.fact{padding:16px}.fact b{font-size:24px}.stats{grid-template-columns:1fr}.stat+.stat{border-left:0;border-top:1px solid var(--line)}.actions .btn.ghost{display:none}.sh{margin-top:56px}.fgrid{grid-template-columns:1fr}}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.skel,.state .icon{animation:none}}`;
 
@@ -102,6 +107,9 @@ async function signup(){
   showFresh('Твой ключ готов');
   await show(true);
 }
+const TABS=['overview','models','key','pay','profile','invite','tiers'];
+function go(name){if(!TABS.includes(name))name='overview';for(const x of document.querySelectorAll('[data-tab]'))x.classList.toggle('on',x.dataset.tab===name);for(const b of document.querySelectorAll('#side button'))b.setAttribute('aria-current',b.dataset.go===name?'page':'false');return name}
+const goBtn=(text,name)=>{const b=el('button',{type:'button','class':'btn ghost sm'},text);b.onclick=()=>{go(name);history.replaceState(null,'','#'+name);scrollTo(0,0)};return b};
 function logout(){call('api/logout',{}).catch(()=>{});sessionStorage.removeItem('key');key='';$('key').value='';$('fresh').textContent='';document.body.classList.remove('in');say('');scrollTo(0,0)}
 async function show(keepFresh,quiet){
   if(!quiet)say('Проверяю…');
@@ -110,6 +118,7 @@ async function show(keepFresh,quiet){
     if(key)sessionStorage.setItem('key',key);say('');
     if($('auth').open)$('auth').close();
     document.body.classList.add('in');if(!keepFresh)$('fresh').textContent='';
+    go(location.hash.slice(1)||document.querySelector('#side [aria-current=page]')?.dataset.go);
     $('tierbadge').textContent='Тир '+a.tier+' · '+a.tierName;
     const acc=$('acc');acc.textContent='';
     acc.append(el('div',{'class':'stats'},
@@ -117,6 +126,7 @@ async function show(keepFresh,quiet){
       stat('Сегодня (UTC)',fmt(a.tokensToday),'токенов потрачено'),
       stat('Запросы',fmt(a.requestsToday),a.slots?'докуплено одновременных: '+a.slots:'сегодня')));
     if(a.checkin){const bar=el('div',{'class':'bar'});const b=el('button',{type:'button','class':'btn'},a.checkin.available?'Чекин: +'+fmt(a.checkin.tokens)+' токенов':'Чекин сегодня получен');b.disabled=!a.checkin.available;b.onclick=()=>busy(b,async()=>{const r=await call('api/checkin',{key});say('+'+fmt(r.tokens)+' токенов','ok');await show(true)});bar.append(b);acc.append(bar)}
+    const quick=$('quick');quick.textContent='';quick.append(el('h2',{},'Подключение'),copyRow('API base URL',a.connect.url),el('div',{'class':'bar'},goBtn('Ключ и пример','key'),goBtn('Модели','models'),goBtn('Оплата','pay')));
     const con=$('connect');con.textContent='';
     con.append(copyRow('Адрес (OpenAI Responses API, как в Codex CLI)',a.connect.url),copyRow('Модель',a.connect.model));
     if(a.connect.models.length)con.append(el('p',{'class':'dim'},'Ещё на твоём тире: '+a.connect.models.join(', ')));
@@ -224,6 +234,9 @@ $('xclose').onclick=()=>$('auth').close();
 for(const id of ['b-login','h-login'])$(id).onclick=openAuth;
 for(const id of ['b-new','h-new'])$(id).onclick=openGh;
 $('b-out').onclick=logout;
+for(const b of document.querySelectorAll('#side button'))b.onclick=()=>{go(b.dataset.go);history.replaceState(null,'','#'+b.dataset.go);scrollTo(0,0)};
+addEventListener('hashchange',()=>{const h=location.hash.slice(1);if(document.body.classList.contains('in')&&TABS.includes(h)){go(h);scrollTo(0,0)}});
+go(TABS.includes(location.hash.slice(1))?location.hash.slice(1):'overview');
 
 const ticket=/^#gh=([0-9a-f]{32})$/.exec(location.hash);
 if(ticket){
@@ -261,7 +274,7 @@ const SEARCH = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="
 const shell = (bot, { title, body, script, home = false }) => {
     const name = esc(bot.title());
     const bots = [bot.names.main, bot.names.reserve].filter(Boolean).map((u) => `<li><a href="https://t.me/${esc(u)}">@${esc(u)}</a></li>`).join('');
-    const nav = '<nav class="nav" aria-label="Разделы"><a href="./#models">Модели</a><a href="./#pricing">Цены</a><a href="./#start">Подключение</a></nav>';
+    const nav = '<nav class="nav" aria-label="Разделы"><a href="./#models">Модели</a><a class="guest-only" href="./#pricing">Цены</a><a class="guest-only" href="./#start">Подключение</a></nav>';
     const actions = home
         ? '<div class="actions guest-only"><button class="btn ghost" id="b-login" type="button">Войти</button><button class="btn" id="b-new" type="button">Получить ключ</button></div><div class="actions user-only"><span class="badge" id="tierbadge"></span><button class="btn ghost" id="b-out" type="button">Выйти</button></div>'
         : '<div class="actions"><a class="btn ghost" href="./">На главную</a></div>';
@@ -286,17 +299,26 @@ export function pages(bot) {
 <div class="endpoint" id="endpoint"><code>…</code></div>
 <div class="facts"><div class="fact"><b id="f-models">—</b><span>моделей в списке</span></div><div class="fact"><b id="f-up">—</b><span>работают сейчас</span></div><div class="fact"><b id="f-ms">—</b><span>средний ответ</span></div><div class="fact"><b id="f-tiers">—</b><span>уровней доступа</span></div></div>
 </div></section></div>
-<div class="wrap">
-<div id="account" class="user-only"><div class="acc-head"><h1>Аккаунт</h1></div><div id="fresh"></div><section id="acc"></section><div class="sh"><div><h2>Подключение</h2><p>Адрес и модель для твоего клиента.</p></div></div><div class="panel" id="connect"></div><div class="sh"><div><h2>Сайт и Telegram</h2><p>Один аккаунт на сайте и в боте: общие баланс и чекин.</p></div></div><div class="panel" id="links"></div><div id="refsec"></div><div class="sh"><div><h2>Оплата</h2><p>Безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
-<section id="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span></p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
+<div class="wrap"><div class="app">
+<aside class="side user-only" id="side" aria-label="Кабинет"><p class="grp">Рабочая область</p><button type="button" data-go="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Обзор</button><button type="button" data-go="models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v10l-8 4-8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>Модели</button><button type="button" data-go="key"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 3 3"/></svg>Подключение</button><p class="grp">Аккаунт</p><button type="button" data-go="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2"/></svg>Оплата</button><button type="button" data-go="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Профиль</button><button type="button" data-go="invite"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M17 5a3.5 3.5 0 0 1 0 7M18 15c2.5.7 4 2.3 4 5"/></svg>Рефералы</button><p class="grp">Инструменты</p><button type="button" data-go="tiers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>Тиры</button></aside>
+<div class="main">
+<div class="user-only"><div id="fresh"></div></div>
+<div class="user-only" data-tab="overview"><div class="acc-head"><h1>Обзор</h1></div><section id="acc"></section><div class="panel quick" id="quick"></div></div>
+<div class="user-only" data-tab="key"><div class="sh"><div><h2>Подключение</h2><p>Адрес и модель для твоего клиента.</p></div></div><div class="panel" id="connect"></div></div>
+<div class="user-only" data-tab="profile"><div class="sh"><div><h2>Сайт и Telegram</h2><p>Один аккаунт на сайте и в боте: общие баланс и чекин.</p></div></div><div class="panel" id="links"></div></div>
+<div class="user-only" data-tab="invite" id="refsec"></div>
+<div class="user-only" data-tab="pay"><div class="sh"><div><h2>Оплата</h2><p>Безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
+<section id="models" data-tab="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span></p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
 <div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">Модель</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">Тир</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">Ответ</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">Скорость</button></th><th data-k="ok" aria-sort="none"><button type="button">Статус</button></th></tr></thead><tbody id="mbody"><tr><td colspan="5"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
 <section id="pricing" class="guest-only"><div class="sh"><div><h2>Цены</h2><p>Бесплатный старт без карты, безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="plans"><div class="plan"><div class="skel"></div><div class="skel s"></div></div></div>
-<div class="sh"><div><h2>Тиры</h2><p>Что получает аккаунт на каждом уровне. Тиры 3 и 4 выдаются по заявке в боте.</p></div></div>
+</section>
+<section id="tiers" data-tab="tiers"><div class="sh"><div><h2>Тиры</h2><p>Что получает аккаунт на каждом уровне. Тиры 3 и 4 выдаются по заявке в боте.</p></div></div>
 <div class="tw"><table><thead><tr><th>Тир</th><th>Что даёт</th><th class="n col-tps">Запросов одновременно</th></tr></thead><tbody id="tl"><tr><td colspan="3"><div class="skel"></div></td></tr></tbody></table></div></section>
-<section id="start" class="guest-only"><div class="sh"><div><h2>Подключение за три шага</h2><p>Работает с Codex CLI и любым клиентом, который умеет OpenAI Responses API.</p></div></div>
-<div class="qs"><ol class="steps"><li><b>Получи ключ</b><span>Нажми «Получить ключ» или войди с имеющимся.</span></li><li><b>Вставь адрес и ключ</b><span>Базовый адрес API и твой ключ в настройки клиента.</span></li><li><b>Выбери модель</b><span>Любая из списка выше, часть открывается с тиром.</span></li></ol>
+<section id="start" data-tab="key"><div class="sh guest-only"><div><h2>Подключение за три шага</h2><p>Работает с Codex CLI и любым клиентом, который умеет OpenAI Responses API.</p></div></div>
+<div class="sh user-only"><div><h2>Пример запроса</h2><p>Подставь свой ключ вместо заглушки.</p></div></div>
+<div class="qs"><ol class="steps guest-only"><li><b>Получи ключ</b><span>Нажми «Получить ключ» или войди с имеющимся.</span></li><li><b>Вставь адрес и ключ</b><span>Базовый адрес API и твой ключ в настройки клиента.</span></li><li><b>Выбери модель</b><span>Любая из списка выше, часть открывается с тиром.</span></li></ol>
 <div class="code"><div class="tabs"><button class="t" type="button" data-s="curl" aria-pressed="true">curl</button><button class="t" type="button" data-s="py" aria-pressed="false">Python</button><span class="sp"></span><button class="btn ghost sm" id="copysample" type="button">Копировать</button></div><pre><code id="sample"></code></pre></div></div></section>
-</div>`;
+</div></div></div>`;
     return {
         '/': shell(bot, { title: `${bot.title()} · единый API для языковых моделей`, body: home, script: 'app.js', home: true }),
         '/paid.html': page(bot, 'Оплата', '<div class="panel state" id="state"><div class="icon" aria-hidden="true"></div><div><h2 id="h">Проверяю платёж…</h2><p id="t" class="dim" role="status" aria-live="polite"></p></div></div><p><a href="./">На главную</a></p>', 'paid.js'),
