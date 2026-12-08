@@ -60,7 +60,7 @@ dialog{width:min(440px,calc(100vw - 32px));padding:0;border:1px solid var(--line
 const JS = String.raw`(()=>{
 const $=(id)=>document.getElementById(id);
 const el=(tag,attrs,...kids)=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(attrs||{})){if(k==='class')e.className=v;else if(k.startsWith('on'))e[k]=v;else e.setAttribute(k,v)}e.append(...kids.filter((x)=>x!==null&&x!==undefined));return e};
-const say=(text,cls)=>{const dlg=$('auth').open;for(const id of ['msg','dmsg']){$(id).textContent='';$(id).className='msg'}const m=$(dlg?'dmsg':'msg');m.textContent=text||'';m.className='msg '+(cls||'');m.setAttribute('role',cls==='bad'?'alert':'status')};
+const say=(text,cls)=>{for(const id of ['msg','dmsg','gmsg']){$(id).textContent='';$(id).className='msg'}const m=$($('gh').open?'gmsg':$('auth').open?'dmsg':'msg');m.textContent=text||'';m.className='msg '+(cls||'');m.setAttribute('role',cls==='bad'?'alert':'status')};
 const call=async(path,body)=>{const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.error||('Ошибка '+r.status));return d};
 const fmt=(n)=>new Intl.NumberFormat('ru-RU').format(n);
 const date=(ms)=>new Date(ms).toLocaleDateString('ru-RU');
@@ -84,11 +84,17 @@ async function pow(){
     if(nonce%2000===0)await new Promise((r)=>setTimeout(r,0));
   }
 }
+const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),(b)=>b.toString(16).padStart(2,'0')).join('');
+let sess=localStorage.getItem('ghs');if(!sess){sess=hex();localStorage.setItem('ghs',sess)}
+const openGh=()=>{if($('auth').open)$('auth').close();say('');$('glogin').value=localStorage.getItem('ghl')||'';$('gh').showModal();$('glogin').focus()};
 async function signup(){
-  say('Создаю аккаунт, это пара секунд…');
+  const login=$('glogin').value.trim();localStorage.setItem('ghl',login);
+  say('Проверяю GitHub…');
   const {c,nonce}=await pow();
-  const r=await call('api/signup',{c,nonce});
+  const r=await call('api/signup',{c,nonce,login,s:sess});
+  if(!r.key){const g=$('gcodev');g.textContent='';g.append(el('code',{},r.code),copyBtn(r.code));$('gcode').hidden=false;say('В Bio аккаунта '+r.login+' пока нет кода. Впиши и нажми ещё раз.');return}
   key=r.key;sessionStorage.setItem('key',key);
+  $('gh').close();
   showFresh('Твой ключ готов');
   await show(true);
 }
@@ -158,9 +164,9 @@ for(const th of document.querySelectorAll('th[data-k]'))th.querySelector('button
 function drawInfo(){
   const tiers=info.tiers||[],first=tiers[0];
   const plans=$('plans');plans.textContent='';
-  const start=['Ключ без Telegram и без карты'];
+  const start=['Вход через GitHub, без Telegram и карты'];
   if(first){if(first.grant)start.push(fmt(first.grant)+' токенов сразу');if(first.checkin)start.push(fmt(first.checkin)+' токенов в день за чекин');start.push('запросов одновременно: '+first.concurrent)}
-  const go=el('button',{type:'button','class':'btn ghost wide'},'Получить ключ');go.onclick=()=>busy(go,signup);
+  const go=el('button',{type:'button','class':'btn ghost wide'},'Получить ключ');go.onclick=openGh;
   plans.append(el('div',{'class':'plan'},el('h3',{},'Старт'),el('p',{'class':'note'},'Чтобы попробовать.'),el('div',{'class':'price'},'0 ₽'),el('ul',{'class':'ticks'},...start.map((s)=>el('li',{},s))),go));
   for(const p of info.prices||[]){const b=el('button',{type:'button','class':'btn wide'},'Войти и оплатить');b.onclick=openAuth;
     plans.append(el('div',{'class':'plan'+(p.id==='unlimited'?' hot':'')},el('h3',{},p.title),el('p',{'class':'note'},p.note),el('div',{'class':'price'},fmt(p.rub)+' ₽',el('small',{},' / '+info.days+' дн.')),el('ul',{'class':'ticks'},el('li',{},'оплата картой или СБП в рублях'),el('li',{},'включается сразу после оплаты')),b))}
@@ -180,11 +186,14 @@ function drawInfo(){
 }
 
 $('form').onsubmit=(e)=>{e.preventDefault();key=$('key').value.trim();busy($('go'),()=>show(false))};
-$('dnew').onclick=()=>busy($('dnew'),async()=>{await signup();if($('auth').open)$('auth').close()});
+$('dnew').onclick=openGh;
+$('gform').onsubmit=(e)=>{e.preventDefault();busy($('gsend'),signup)};
+$('gh').onclick=(e)=>{if(e.target===$('gh'))$('gh').close()};
+$('gclose').onclick=()=>$('gh').close();
 $('auth').onclick=(e)=>{if(e.target===$('auth'))$('auth').close()};
 $('xclose').onclick=()=>$('auth').close();
 for(const id of ['b-login','h-login'])$(id).onclick=openAuth;
-for(const id of ['b-new','h-new'])$(id).onclick=()=>busy($(id),signup);
+for(const id of ['b-new','h-new'])$(id).onclick=openGh;
 $('b-out').onclick=logout;
 
 (async()=>{
@@ -220,7 +229,8 @@ const shell = (bot, { title, body, script, home = false }) => {
     const actions = home
         ? '<div class="actions guest-only"><button class="btn ghost" id="b-login" type="button">Войти</button><button class="btn" id="b-new" type="button">Получить ключ</button></div><div class="actions user-only"><span class="badge" id="tierbadge"></span><button class="btn ghost" id="b-out" type="button">Выйти</button></div>'
         : '<div class="actions"><a class="btn ghost" href="./">На главную</a></div>';
-    const dialog = home ? `<dialog id="auth"><div class="dlg"><button class="btn ghost sm x" id="xclose" type="button" aria-label="Закрыть"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" fill="none"/></svg></button><h2>Вход по ключу</h2><p class="dim">Ключ нужен только чтобы найти твой аккаунт.</p><form id="form"><label for="key">API-ключ</label><input id="key" autocomplete="off" spellcheck="false" placeholder="ck_…" required><p id="dmsg" class="msg" role="status"></p><button class="btn wide" id="go" type="submit">Войти</button></form><div class="or">или</div><button class="btn ghost wide" id="dnew" type="button">Получить пробный ключ</button><p class="dim s">Браузер решает короткую задачу, пара секунд: так отсеиваются боты. Telegram не нужен.</p></div></dialog>` : '';
+    const dialog = home ? `<dialog id="auth"><div class="dlg"><button class="btn ghost sm x" id="xclose" type="button" aria-label="Закрыть"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" fill="none"/></svg></button><h2>Вход по ключу</h2><p class="dim">Ключ нужен только чтобы найти твой аккаунт.</p><form id="form"><label for="key">API-ключ</label><input id="key" autocomplete="off" spellcheck="false" placeholder="ck_…" required><p id="dmsg" class="msg" role="status"></p><button class="btn wide" id="go" type="submit">Войти</button></form><div class="or">или</div><button class="btn ghost wide" id="dnew" type="button">Получить пробный ключ</button><p class="dim s">Нужен аккаунт GitHub старше года: так ключи не плодятся без конца. Telegram не нужен.</p></div></dialog>
+<dialog id="gh"><div class="dlg"><button class="btn ghost sm x" id="gclose" type="button" aria-label="Закрыть"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" fill="none"/></svg></button><h2>Ключ по GitHub</h2><p class="dim">Нужен личный аккаунт GitHub старше года. Один аккаунт — один ключ.</p><form id="gform"><label for="glogin">Логин GitHub</label><input id="glogin" autocomplete="off" spellcheck="false" placeholder="octocat" required><div id="gcode" class="gcode" hidden><p class="dim">В GitHub открой Settings → Public profile и впиши этот код в Bio (потом его можно убрать), затем нажми кнопку ещё раз.</p><div class="copy" id="gcodev"></div></div><p id="gmsg" class="msg" role="status"></p><button class="btn wide" id="gsend" type="submit">Получить ключ</button></form></div></dialog>` : '';
     return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light"><meta name="theme-color" content="#09090b"><meta name="description" content="Единый API для языковых моделей: один ключ, один адрес, OpenAI-совместимый протокол."><title>${esc(title)}</title><link rel="icon" href="${ICON}"><link rel="stylesheet" href="style.css"></head><body>
 <header class="top"><div class="wrap"><a class="brand" href="./">${MARK}${name}</a>${nav}${actions}</div></header>
 <div class="wrap"><p id="msg" class="msg" role="status" aria-live="polite"></p></div>
@@ -301,7 +311,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
             if (limited(ip, path === '/api/account' ? 120 : 30)) return json(res, 429, { error: 'Слишком много попыток, подожди минуту' });
             let body;
             try { body = JSON.parse(raw.toString('utf8')); } catch { return json(res, 400, { error: 'Нужен JSON' }); }
-            if (path === '/api/signup') return json(res, 200, await bot.signup(body?.c, body?.nonce));
+            if (path === '/api/signup') return json(res, 200, await bot.signup(body?.c, body?.nonce, body?.login, body?.s));
             const key = typeof body?.key === 'string' ? body.key.trim() : '';
             if (path === '/api/checkin') return json(res, 200, await bot.checkin(key));
             if (path === '/api/rotate') return json(res, 200, await bot.rotate(key));

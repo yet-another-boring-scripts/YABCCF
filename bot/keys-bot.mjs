@@ -909,15 +909,23 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const githubUsedKey = (githubId) => `github:${createHash('sha256').update(String(githubId)).digest('hex').slice(0, 32)}`; // kept after /forget: one GitHub account, one bonus
     let githubHits = [];
     /** The public profile of a GitHub login -> { id, login, type, created, bio } or { error: 'none' | 'busy' }. */
-    async function githubUser(login) {
+    async function githubUser(login, share = 1) {
         githubHits = githubHits.filter((at) => at > now() - 3600_000);
-        if (githubHits.length >= (config.githubToken ? 4000 : 50)) return { error: 'busy' }; // GitHub allows 60 calls an hour without a token
+        if (githubHits.length >= (config.githubToken ? 4000 : 50) * share) return { error: 'busy' }; // GitHub allows 60 calls an hour without a token; the website gets only a share, so /github keeps working
         githubHits.push(now());
         const res = await fetchImpl(`https://api.github.com/users/${login}`, { headers: { accept: 'application/vnd.github+json', 'user-agent': 'yabccf-bot', ...(config.githubToken ? { authorization: `Bearer ${config.githubToken}` } : {}) }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
         if (res?.status === 404) return { error: 'none' };
         const user = res?.ok ? await res.json().catch(() => null) : null;
         return user?.id && user.created_at ? { id: user.id, login: user.login, type: user.type, created: Date.parse(user.created_at), bio: user.bio ?? '' } : { error: 'busy' };
     }
+    /** When a GitHub account becomes old enough (githubMonths); 0 if it is already. */
+    function githubOpens(user) {
+        const border = new Date(now()); border.setUTCMonth(border.getUTCMonth() - config.githubMonths);
+        if (user.created <= border.getTime()) return 0;
+        const opens = new Date(user.created); opens.setUTCMonth(opens.getUTCMonth() + config.githubMonths);
+        return opens.getTime();
+    }
+    const githubWebCode = (login, session) => `yabccf-${createHash('sha256').update(`${githubSecret()}:web:${login.toLowerCase()}:${session}`).digest('hex').slice(0, 8)}`; // bound to the browser's secret: a code seen in somebody's bio opens nothing
     async function githubCommand(p, text) {
         const t = L(p), f = (n) => fmt(n, isEn(p)), months = config.githubMonths;
         if (!config.githubTokens) return say(p.tg_id, t('Бонус за GitHub сейчас выключен.', 'The GitHub bonus is off at the moment.'), menu);
@@ -935,10 +943,9 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (user.error === 'none') return no('❌ Такого аккаунта на GitHub нет.', '❌ There is no such account on GitHub.');
         if (user.error) return no('GitHub сейчас не отвечает, попробуй чуть позже.', 'GitHub does not answer now, try a bit later.');
         if (user.type !== 'User') return no('❌ Нужен личный аккаунт GitHub, не организация.', '❌ A personal GitHub account is needed, not an organization.');
-        const border = new Date(now()); border.setUTCMonth(border.getUTCMonth() - months);
-        if (user.created > border.getTime()) {
-            const opens = new Date(user.created); opens.setUTCMonth(opens.getUTCMonth() + months);
-            return no(`❌ Аккаунту ${esc(user.login)} меньше ${months} месяцев (создан ${day(user.created)}). Бонус не начисляется; станет доступен ${day(opens.getTime())}.`, `❌ The account ${esc(user.login)} is younger than ${months} months (created ${day(user.created)}). No bonus; it opens on ${day(opens.getTime())}.`);
+        const opens = githubOpens(user);
+        if (opens) {
+            return no(`❌ Аккаунту ${esc(user.login)} меньше ${months} месяцев (создан ${day(user.created)}). Бонус не начисляется; станет доступен ${day(opens)}.`, `❌ The account ${esc(user.login)} is younger than ${months} months (created ${day(user.created)}). No bonus; it opens on ${day(opens)}.`);
         }
         if (!user.bio.includes(code)) return say(p.tg_id, `${rule}\n\n${t(`❌ В Bio аккаунта ${esc(user.login)} нет кода. Если только что добавил, подожди минуту: GitHub отдаёт профиль с задержкой.`, `❌ The bio of ${esc(user.login)} has no code. If you just added it, wait a minute: GitHub serves the profile with a delay.`)}`, menu);
         const used = githubUsedKey(user.id);
@@ -1028,21 +1035,35 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
             return { key: await issueKey(p) };
         }),
-        /** A web account: no Telegram needed. A small proof of work (a challenge from `challenge()`) and an hourly cap keep bots out. */
+        /** A web account: no Telegram needed, but a GitHub account (old enough, proved by a code in its bio) and one account per GitHub login. A small proof of work (a challenge from `challenge()`) and an hourly cap keep bots out. */
         challenge: () => { const body = `${now()}.${randomBytes(8).toString('hex')}`; return { c: `${body}.${powMac(body)}`, bits: POW_BITS }; },
-        signup: (c, nonce) => exclusive(async () => {
+        signup: (c, nonce, loginText, session) => exclusive(async () => {
+            const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+            const login = String(loginText ?? '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/^@/, '').replace(/\/+$/, '');
+            if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) || !/^[0-9a-f]{16,64}$/.test(String(session))) throw fail('Логин GitHub выглядит неверно');
             const [at, rand, mac] = String(c ?? '').split('.');
             if (!mac || mac !== powMac(`${at}.${rand}`) || now() - Number(at) > 600_000 || usedChallenges.has(c)) throw Object.assign(new Error('Задача устарела, обнови страницу'), { status: 400 });
             if (zeroBits(createHash('sha256').update(`${c}:${nonce}`).digest()) < POW_BITS) throw Object.assign(new Error('Проверка не пройдена'), { status: 400 });
             if (usedChallenges.size > 5000) usedChallenges.clear();
             usedChallenges.add(c);
             if (!config.signups || store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0 AND first_seen > ?', now() - 3600_000).n >= 20) throw Object.assign(new Error('Новые аккаунты сейчас не выдаются, попробуй позже'), { status: 429 });
+            const user = await githubUser(login, 0.5);
+            if (user.error === 'none') throw fail('Такого аккаунта на GitHub нет');
+            if (user.error) throw fail('GitHub сейчас не отвечает, попробуй чуть позже', 503);
+            if (user.type !== 'User') throw fail('Нужен личный аккаунт GitHub, не организация');
+            const opens = githubOpens(user);
+            if (opens) throw fail(`Аккаунту ${user.login} меньше ${config.githubMonths} месяцев (создан ${day(user.created)}); подойдёт с ${day(opens)}`);
+            if (store.kv.get(githubUsedKey(user.id))) throw fail('Этот аккаунт GitHub уже получил ключ', 409);
+            const code = githubWebCode(user.login, session);
+            if (!user.bio.includes(code)) return { code, login: user.login }; // no key yet: the page shows what to put into the bio
             const id = -(Number(store.kv.get('webid') ?? 0) + 1);
             store.kv.set('webid', -id);
             store.run('INSERT INTO people (tg_id, name, first_seen) VALUES (?, ?, ?)', id, 'web', now());
             const p = person(id);
             if (!(await ensureAccount(p))) { store.run('DELETE FROM people WHERE tg_id = ?', id); throw Object.assign(new Error('Набор закрыт: ключи закончились'), { status: 429 }); }
             promote(id, 1);
+            store.kv.set(githubUsedKey(user.id), id);
+            store.run('UPDATE people SET github_id = ?, github_login = ? WHERE tg_id = ?', user.id, user.login, id);
             await settle(id);
             return { key: await issueKey(person(id)) };
         }),

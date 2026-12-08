@@ -2051,15 +2051,41 @@ test('site: a web account (proof of work, no Telegram), check-in, a new key, sta
     const w = world({ SITE_PRICE_RUB: '550', SITE_SLOT_PRICE_RUB: '50', SITE_URL: 'https://site.example/pay' });
     await w.bot.prepare();
     const { site } = w.bot;
+    const session = 'a'.repeat(32);
     const { createHash } = await import('node:crypto');
     const solve = ({ c, bits }) => { for (let nonce = 0; ; nonce++) { const hash = createHash('sha256').update(`${c}:${nonce}`).digest(); let zeros = 0; for (const byte of hash) { if (byte === 0) { zeros += 8; continue; } zeros += Math.clz32(byte) - 24; break; } if (zeros >= bits) return { c, nonce: String(nonce) }; } };
     const task = site.challenge();
-    await assert.rejects(site.signup(task.c, '0'), /не пройдена|устарела/); // a wrong answer
-    await assert.rejects(site.signup('1.2.3', '0'), /устарела/);
-    const answer = solve(task);
-    const { key } = await site.signup(answer.c, answer.nonce);
+    await assert.rejects(site.signup(task.c, '0', 'octo', session), /не пройдена|устарела/); // a wrong answer
+    await assert.rejects(site.signup('1.2.3', '0', 'octo', session), /устарела/);
+    const sign = (login, who = session) => { const answer = solve(site.challenge()); return site.signup(answer.c, answer.nonce, login, who); };
+    const created = (days) => new Date(w.state.clock - days * 86_400_000).toISOString();
+    // a key needs a GitHub account: real, personal, 12+ months old, with the browser's code in its bio, one key per account
+    await assert.rejects(sign('nobody'), /нет/);
+    await assert.rejects(site.signup(task.c, '0', 'bad_login!', session), /неверно/); // the cheap checks come before the proof of work
+    await assert.rejects(site.signup(task.c, '0', 'octo', 'zz'), /неверно/);
+    w.state.github.newbie = { id: 21, login: 'newbie', type: 'User', created_at: created(100), bio: null };
+    await assert.rejects(sign('newbie'), /меньше 12 месяцев/);
+    w.state.github.corp = { id: 22, login: 'corp', type: 'Organization', created_at: created(900), bio: null };
+    await assert.rejects(sign('corp'), /не организация/);
+    await admin('GET', '/users'); // the proofs of work block the loop for seconds: keep the server connection from timing out
+    w.state.github.octo = { id: 20, login: 'Octo', type: 'User', created_at: created(500), bio: null };
+    const asked = await sign('octo');
+    assert.match(asked.code, /^yabccf-[0-9a-f]{8}$/);
+    assert.equal(asked.key, undefined);
+    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0').n, 0);
+    const other = (await sign('octo', 'b'.repeat(32))).code;
+    assert.notEqual(other, asked.code); // the code is bound to the browser that asked for it
+    w.state.github.octo.bio = `hi ${asked.code}`;
+    assert.equal((await sign('octo', 'b'.repeat(32))).key, undefined); // a code seen in the bio opens nothing for another browser
+    const answer = solve(site.challenge());
+    const { key } = await site.signup(answer.c, answer.nonce, '@Octo', session);
     assert.match(key, /^ck_[0-9a-f]{64}$/);
-    await assert.rejects(site.signup(answer.c, answer.nonce), /устарела/); // the same task twice
+    await assert.rejects(site.signup(answer.c, answer.nonce, 'octo', session), /устарела/); // the same task twice
+    await assert.rejects(sign('octo'), /уже получил/); // one GitHub account, one key
+    await w.say(9501, '/key');
+    w.state.github.octo.bio = (await w.say(9501, '/github')).match(/yabccf-[0-9a-f]{8}/)[0];
+    assert.match(await w.say(9501, '/github octo'), /уже получил/); // ...and no Telegram bonus for it either
+    assert.equal(w.bot.store.one('SELECT github_login FROM people WHERE tg_id < 0').github_login, 'Octo');
     const account = await site.account(key);
     assert.deepEqual([account.tier, account.web, account.balance, account.checkin.available, account.connect.url], [1, true, TIERS[1].grant, true, 'https://api.example.test/v1']);
     assert.equal((await ask(key, 'tokens:1000')).status, 200); // the key really works on the gateway
