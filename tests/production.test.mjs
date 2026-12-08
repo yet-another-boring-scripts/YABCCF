@@ -1936,3 +1936,38 @@ test('site: pages, API and the security headers over real HTTP', async () => {
     }
     finally { server.close(); }
 });
+
+test('site: a web account (proof of work, no Telegram), check-in, a new key, status and tiers', async () => {
+    const w = world({ SITE_PRICE_RUB: '550', SITE_SLOT_PRICE_RUB: '50', SITE_URL: 'https://site.example/pay' });
+    await w.bot.prepare();
+    const { site } = w.bot;
+    const { createHash } = await import('node:crypto');
+    const solve = ({ c, bits }) => { for (let nonce = 0; ; nonce++) { const hash = createHash('sha256').update(`${c}:${nonce}`).digest(); let zeros = 0; for (const byte of hash) { if (byte === 0) { zeros += 8; continue; } zeros += Math.clz32(byte) - 24; break; } if (zeros >= bits) return { c, nonce: String(nonce) }; } };
+    const task = site.challenge();
+    await assert.rejects(site.signup(task.c, '0'), /не пройдена|устарела/); // a wrong answer
+    await assert.rejects(site.signup('1.2.3', '0'), /устарела/);
+    const answer = solve(task);
+    const { key } = await site.signup(answer.c, answer.nonce);
+    assert.match(key, /^ck_[0-9a-f]{64}$/);
+    await assert.rejects(site.signup(answer.c, answer.nonce), /устарела/); // the same task twice
+    const account = await site.account(key);
+    assert.deepEqual([account.tier, account.web, account.balance, account.checkin.available, account.connect.url], [1, true, TIERS[1].grant, true, 'https://api.example.test/v1']);
+    assert.equal((await ask(key, 'tokens:1000')).status, 200); // the key really works on the gateway
+    const person = w.bot.store.one('SELECT * FROM people WHERE tg_id < 0');
+    assert.equal(person.account_id !== null && person.tg_id, -1);
+    // check-in once a day
+    assert.deepEqual(await site.checkin(key), { tokens: TIERS[1].checkin });
+    await assert.rejects(site.checkin(key), /уже был/);
+    assert.equal((await site.account(key)).checkin.available, false);
+    assert.equal((await w.usage(-1)).balance, TIERS[1].grant - 1000 + TIERS[1].checkin);
+    // a new key replaces the old one
+    const rotated = (await site.rotate(key)).key;
+    assert.notEqual(rotated, key);
+    assert.equal((await ask(key, 'hi')).status, 401);
+    assert.equal((await ask(rotated, 'hi')).status, 200);
+    assert.equal(await site.account(key), null);
+    // the tick and notifications do not trip over an account without Telegram
+    await w.bot.tick();
+    assert.deepEqual(site.tiers().map((tier) => tier.tier), [1, 2, 3, 4, 5]);
+    assert.equal(site.status(), null);
+});

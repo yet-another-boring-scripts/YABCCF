@@ -272,7 +272,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     // Someone who blocked the bot (or deleted the chat) is never written to again until they write first: a bot that keeps messaging
     // people who left is what Telegram treats as spam.
     const notify = (chat, text, rows) => {
-        if (store.kv.get(`blocked:${chat}`)) return Promise.resolve();
+        if (Number(chat) <= 0 || store.kv.get(`blocked:${chat}`)) return Promise.resolve(); // a web account (negative id) has no Telegram chat
         return say(chat, text, rows).catch((error) => {
             if (error.code === 403) store.kv.set(`blocked:${chat}`, now());
             log.warn?.(`cannot message ${chat}: ${error.message}`);
@@ -864,6 +864,18 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const found = person(ids[0]);
         return found.banned ? null : found;
     }
+    // a new key for a person: the old bot keys go, the hash of the new one is kept for the website
+    async function issueKey(p) {
+        for (const key of (await api('GET', `/users/${p.account_id}/api-keys`)).keys.filter((item) => item.name === KEY_NAME)) await api('DELETE', `/users/${p.account_id}/api-keys/${key.id}`);
+        const made = (await api('POST', `/users/${p.account_id}/api-keys`, { name: KEY_NAME })).key.key;
+        store.run('UPDATE people SET key_hash = ? WHERE tg_id = ?', hashOf(made), p.tg_id);
+        return made;
+    }
+    const POW_BITS = 18;
+    const powSecret = randomBytes(32);
+    const powMac = (body) => createHash('sha256').update(powSecret).update(body).digest('hex').slice(0, 32);
+    const usedChallenges = new Set();
+    const zeroBits = (buffer) => { let bits = 0; for (const byte of buffer) { if (byte === 0) { bits += 8; continue; } bits += Math.clz32(byte) - 24; break; } return bits; };
     const sitePriceOf = (productKey) => (cispay ? config.sitePrices[productKey] ?? null : null);
     const site = {
         enabled: () => Boolean(cispay),
@@ -876,9 +888,48 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             if (!p?.account_id) return null;
             const usage = await api('GET', `/users/${p.account_id}/usage`);
             const tier = tierOf(p);
-            return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays,
+            const base = TIERS[p.base_tier];
+            return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0,
+                checkin: base?.checkin ? { tokens: base.checkin, available: p.last_checkin !== day(now()) } : null, weeklyNext: base?.weekly ? p.weekly_next : null,
+                connect: { url: config.publicApiUrl, model: publicName(config.modelId), models: [...new Set(modelsFor(tier).map(publicName))] },
                 products: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) };
         },
+        checkin: (key) => exclusive(async () => {
+            const p = await personByKey(key);
+            if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
+            const spec = TIERS[p.base_tier];
+            if (!spec?.checkin) throw Object.assign(new Error('На твоём тире чекина нет'), { status: 400 });
+            if (!store.run('UPDATE people SET last_checkin = ? WHERE tg_id = ? AND (last_checkin IS NULL OR last_checkin <> ?)', day(now()), p.tg_id, day(now())).changes) throw Object.assign(new Error('Сегодня чекин уже был, новый откроется в 00:00 UTC'), { status: 400 });
+            queueTokens(p.tg_id, { add: spec.checkin });
+            await flush(p.tg_id);
+            return { tokens: spec.checkin };
+        }),
+        /** A new key for the owner of `key`; the old one stops working. */
+        rotate: (key) => exclusive(async () => {
+            const p = await personByKey(key);
+            if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
+            return { key: await issueKey(p) };
+        }),
+        /** A web account: no Telegram needed. A small proof of work (a challenge from `challenge()`) and an hourly cap keep bots out. */
+        challenge: () => { const body = `${now()}.${randomBytes(8).toString('hex')}`; return { c: `${body}.${powMac(body)}`, bits: POW_BITS }; },
+        signup: (c, nonce) => exclusive(async () => {
+            const [at, rand, mac] = String(c ?? '').split('.');
+            if (!mac || mac !== powMac(`${at}.${rand}`) || now() - Number(at) > 600_000 || usedChallenges.has(c)) throw Object.assign(new Error('Задача устарела, обнови страницу'), { status: 400 });
+            if (zeroBits(createHash('sha256').update(`${c}:${nonce}`).digest()) < POW_BITS) throw Object.assign(new Error('Проверка не пройдена'), { status: 400 });
+            if (usedChallenges.size > 5000) usedChallenges.clear();
+            usedChallenges.add(c);
+            if (!config.signups || store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0 AND first_seen > ?', now() - 3600_000).n >= 20) throw Object.assign(new Error('Новые аккаунты сейчас не выдаются, попробуй позже'), { status: 429 });
+            const id = -(Number(store.kv.get('webid') ?? 0) + 1);
+            store.kv.set('webid', -id);
+            store.run('INSERT INTO people (tg_id, name, first_seen) VALUES (?, ?, ?)', id, 'web', now());
+            const p = person(id);
+            if (!(await ensureAccount(p))) { store.run('DELETE FROM people WHERE tg_id = ?', id); throw Object.assign(new Error('Набор закрыт: ключи закончились'), { status: 429 }); }
+            promote(id, 1);
+            await settle(id);
+            return { key: await issueKey(person(id)) };
+        }),
+        status: () => { const saved = lastStatus(); return saved ? { at: saved.at, rows: grouped(saved.rows).map((row) => ({ model: row.model, ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0 })) } : null; },
+        tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
         /** A payment page for one product; returns its address. */
         order: (key, productKey) => exclusive(async () => {
             const p = await personByKey(key);
@@ -1213,7 +1264,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         };
         await each(store.all('SELECT tg_id FROM people WHERE account_id IS NOT NULL AND (pending_add > 0 OR pending_set IS NOT NULL)'), (row) => flush(row.tg_id));
         // Whoever left the required channels loses the key until they are back; 20 people a tick, the longest unchecked first.
-        if (config.channels.length) await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL ORDER BY COALESCE(sub_checked, 0) LIMIT 20'), async (p) => {
+        if (config.channels.length) await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL AND tg_id > 0 ORDER BY COALESCE(sub_checked, 0) LIMIT 20'), async (p) => {
             store.run('UPDATE people SET sub_checked = ? WHERE tg_id = ?', now(), p.tg_id);
             if (admin.isAdmin(p.tg_id)) return;
             const missing = await missingChannels(p.tg_id, true);
