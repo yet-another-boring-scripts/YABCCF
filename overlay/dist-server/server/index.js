@@ -188,7 +188,7 @@ app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, sc
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
 app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
-// CloudCLI API for other programs (ck_ keys from Settings → API keys); it checks its own key before reading a body.
+// YABCCF API for other programs (ck_ keys from Settings → API keys); it checks its own key before reading a body.
 app.use('/v1', yabccfApiRoutes);
 // /admin is the admin panel (it signs in by itself); /chat is the chat app, which lives at the root.
 const ADMIN_PAGE = fileURLToPath(new URL('./modules/production/admin.html', import.meta.url));

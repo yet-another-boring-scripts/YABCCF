@@ -1,5 +1,5 @@
 // The bot's own memory: who is on which tier, applications, payments. One SQLite file (node:sqlite, built into Node 22+).
-// API keys and passwords are not stored here: keys live on the CloudCLI server, the bot only knows account ids.
+// API keys and passwords are not stored here: keys live on the YABCCF server, the bot only knows account ids.
 import { DatabaseSync } from 'node:sqlite';
 
 export function openStore(file) {
@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS people (
     tg_id INTEGER PRIMARY KEY,
     username TEXT,
     name TEXT,
-    account_id INTEGER,                      -- the tg<id> account on the CloudCLI server
+    account_id INTEGER,                      -- the tg<id> account on the YABCCF server
     base_tier INTEGER NOT NULL DEFAULT 0,    -- the highest tier earned (0 = no account yet); paid time comes on top
     first_seen INTEGER NOT NULL,
     last_checkin TEXT,                       -- UTC day of the last check-in

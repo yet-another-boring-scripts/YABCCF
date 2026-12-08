@@ -1757,7 +1757,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
 
   // Which GitHub: this fork or the official project. Plain links, opened in a new tab.
   const GITHUB_LINKS = [
-    ["This fork (CloudCLI)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"],
+    ["This fork (YABCCF)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"],
     ["Official CloudCLI", "The project this UI is built on", "https://github.com/siteboon/claudecodeui"],
   ];
 

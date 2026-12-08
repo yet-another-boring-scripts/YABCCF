@@ -2091,7 +2091,7 @@
          fontFamily: ow
        },
 -      children: e("app.title")
-+      children: "CloudCLI"
++      children: "YABCCF"
      })]
    });
  }

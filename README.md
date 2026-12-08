@@ -10,7 +10,7 @@
   <img src="https://img.shields.io/badge/CloudCLI-1.37.11-3a6ea5" alt="CloudCLI 1.37.11">
 </p>
 
-# CloudCLI fork
+# YABCCF — Yet Another Boring CloudCLI Fork
 
 English · [Русский](README.ru.md)
 
@@ -158,7 +158,7 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
 
 ```sh
 npm install -g @cloudcli-ai/cloudcli@1.37.11
-git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd CloudCLI
+git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd YABCCF
 ./install.sh            # or ./install.sh /path/to/@cloudcli-ai/cloudcli
 ```
 
@@ -172,7 +172,7 @@ Telegram panel, not in the environment.
 | `overlay/` | Files copied over the installed package (built UI bundle, patched/added server modules) |
 | `src/bundle.pretty.js` | The UI bundle, pretty-printed: the source the client is built from |
 | `src/hub.jsx` | Sidebar usage card, Agents and Models dialogs, Clawd |
-| `overlay/dist/theme.css` | The design layer: colours, radius and the accent as CSS variables, linked after the stock stylesheet (delete the `<link>` and the UI is stock again) |
+| `overlay/dist/theme.css` | The design layer (tokens, shapes, type, density), linked after the stock stylesheet; delete the `<link>` and the UI is stock again |
 | `patches/client-bundle.diff` | Every change to the stock UI bundle, for review |
 | `tools/` | Build (`deploy.sh`), TDZ checks, Tailwind class check, Playwright screenshots and site crawler, `server-test.mjs`, `agent-plugins-e2e.mjs` |
 | `tests/` | `agent-plugins.test.mjs`: plugin host wiring into the runtime and routes, no model needed |

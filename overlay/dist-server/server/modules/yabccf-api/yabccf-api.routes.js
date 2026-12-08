@@ -4,7 +4,7 @@ import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services
 import { killKey, onUpstreamError } from './gateway-plugins.js';
 import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
-// CloudCLI's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
+// YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
 // custom model with its own endpoint and key: Anthropic-compatible models on /v1/messages, OpenAI-compatible ones on
 // /v1/chat/completions. Subscription logins are never used here, and the upstream key never leaves the server.
 const router = express.Router();
@@ -271,7 +271,7 @@ const handle = (protocol) => (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
     const records = findModels(protocol.provider, model, req.allowance);
     if (!records.length) {
-        return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in CloudCLI.`);
+        return apiError(res, 404, 'not_found_error', `No model "${model}" with an endpoint and key in YABCCF.`);
     }
     // A model with its own daily quota in the group is paid from that quota, not from the balance.
     req.quota = req.allowance?.find((item) => item.provider === protocol.provider && records.some((record) => record.modelId === item.modelId || sibling(item, record)))?.dailyTokens ?? null;

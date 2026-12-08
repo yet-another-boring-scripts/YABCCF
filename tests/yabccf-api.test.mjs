@@ -1,4 +1,4 @@
-// CloudCLI API: ck_ keys from Settings, custom models on /v1/messages and /v1/chat/completions, upstream keys kept on the server.
+// YABCCF API: ck_ keys from Settings, custom models on /v1/messages and /v1/chat/completions, upstream keys kept on the server.
 //   node --test tests/yabccf-api.test.mjs   (CLOUDCLI_APP=<path to @cloudcli-ai/cloudcli> if not the global install)
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';

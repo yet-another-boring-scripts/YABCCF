@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>CloudCLI</title>
+  <title>YABCCF</title>
   <style>
     :root { color-scheme: light dark; font-family: system-ui, sans-serif; --bg: #f6f6f5; --card: #fff; --line: #d6d6d1; --text: #1d1d1b; --muted: #6b6b66; --accent: #3a6ea5; --bad: #b3261e; --ok: #1e7a3c; }
     @media (prefers-color-scheme: dark) { :root { --bg: #1b1b19; --card: #262624; --line: #3d3d39; --text: #ededeb; --muted: #9a9a94; --accent: #6aa3de; --bad: #f2877f; --ok: #6fcf8c; } }
@@ -57,7 +57,7 @@
 </head>
 <body>
   <header>
-    <h1>CloudCLI</h1>
+    <h1>YABCCF</h1>
     <nav>
       <button class="plain" data-view="servers">Серверы</button>
       <button class="plain" data-view="connect" id="nav-connect">Подключиться</button>
@@ -82,7 +82,7 @@
 
     <section id="view-connect" hidden>
       <h2>Подключиться по SSH</h2>
-      <p class="hint" style="margin-top:0">Адрес и пароль (или ключ) от своего сервера: приложение само поднимет туннель к CloudCLI на сервере (127.0.0.1:3001), держит его живым и откроет окно. Запомнить: в следующий раз всё само.</p>
+      <p class="hint" style="margin-top:0">Адрес и пароль (или ключ) от своего сервера: приложение само поднимет туннель к YABCCF на сервере (127.0.0.1:3001), держит его живым и откроет окно. Запомнить: в следующий раз всё само.</p>
       <form id="connect" class="card" autocomplete="off">
         <div class="row">
           <div><label for="c-host" style="margin-top:0">Адрес (IP или хост)</label><input id="c-host" required placeholder="203.0.113.5" autocapitalize="off" spellcheck="false"></div>
@@ -108,7 +108,7 @@
 
     <section id="view-install" hidden>
       <h2>Накатить сервер</h2>
-      <p class="hint" style="margin-top:0">Подключимся к чистому серверу по SSH, поставим CloudCLI, заведём админа и добавим сервер в список. Нужен Debian, Ubuntu или Fedora и root (или sudo без пароля).</p>
+      <p class="hint" style="margin-top:0">Подключимся к чистому серверу по SSH, поставим YABCCF, заведём админа и добавим сервер в список. Нужен Debian, Ubuntu или Fedora и root (или sudo без пароля).</p>
       <form id="install" class="card" autocomplete="off">
         <div class="row">
           <div><label for="i-host" style="margin-top:0">Адрес (IP или хост)</label><input id="i-host" required placeholder="203.0.113.5" autocapitalize="off" spellcheck="false"></div>
@@ -131,7 +131,7 @@
 
         <label>Что накатить</label>
         <div class="modes">
-          <label><input type="radio" name="mode" value="personal" checked>Personal<small>Один пользователь, как обычный CloudCLI для себя.</small></label>
+          <label><input type="radio" name="mode" value="personal" checked>Personal<small>Один пользователь, как обычный YABCCF для себя.</small></label>
           <label><input type="radio" name="mode" value="production">Production Server<small>Админка, пользователи, группы моделей, у каждого свои чаты.</small></label>
         </div>
 
@@ -152,8 +152,8 @@
     <section id="view-about" hidden>
       <h2>О программе</h2>
       <div class="card">
-        <b>CloudCLI клиент</b> <span id="version" class="hint"></span>
-        <p class="hint">Оболочка для CloudCLI: список серверов, накат нового сервера по SSH и открытие выбранного. Список серверов хранится только на этом устройстве.</p>
+        <b>YABCCF клиент</b> <span id="version" class="hint"></span>
+        <p class="hint">Оболочка для YABCCF: список серверов, накат нового сервера по SSH и открытие выбранного. Список серверов хранится только на этом устройстве.</p>
       </div>
     </section>
   </main>

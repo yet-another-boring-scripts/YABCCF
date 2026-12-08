@@ -521,7 +521,7 @@ test('the real server: /admin and /chat, first account becomes admin, a created 
         assert.equal((await send('GET', '/health')).status, 200, log);
         const adminPage = await send('GET', '/admin');
         assert.equal(adminPage.status, 200);
-        assert.match(adminPage.text, /CloudCLI admin/);
+        assert.match(adminPage.text, /YABCCF admin/);
         assert.equal(adminPage.headers.get('x-frame-options'), 'DENY');
         const chat = await send('GET', '/chat');
         assert.deepEqual([chat.status, chat.headers.get('location')], [302, '/']);
