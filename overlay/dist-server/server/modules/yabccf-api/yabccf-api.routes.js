@@ -277,7 +277,7 @@ async function peekStream(body, wait) {
         while (!failed && !settled) {
             const step = await Promise.race([pull(), timeout]).catch(() => ({ done: true }));
             if (step.timeout) { failed = true; break; }
-            if (step.done) break;
+            if (step.done) { failed = !settled; break; } // the stream ended before any content: a dropped one, not an empty answer
             held.push(step.value);
             text += decoder.decode(step.value, { stream: true });
             const blocks = text.split(BLOCK_END);

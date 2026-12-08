@@ -342,19 +342,20 @@ test('an error inside a 200 answer never reaches a user: before any content the 
     const sse = (res, events) => { res.writeHead(200, { 'content-type': 'text/event-stream' }); for (const event of events) res.write(`data: ${typeof event === 'string' ? event : JSON.stringify(event)}\n\n`); res.end(); };
     const role = { choices: [{ delta: { role: 'assistant', content: '' } }] }, hello = { choices: [{ delta: { content: 'Hello' } }] };
     const make = (events) => http.createServer((req, res) => { req.resume(); req.on('end', () => sse(res, events)); });
-    const failing = make([role, { type: 'error', code: 'x', message: SECRET }]), good = make([role, hello, '[DONE]']), late = make([hello, { error: { message: SECRET, code: 'x' } }]);
-    await Promise.all([failing, good, late].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    const failing = make([role, { type: 'error', code: 'x', message: SECRET }]), good = make([role, hello, '[DONE]']), late = make([hello, { error: { message: SECRET, code: 'x' } }]), quiet = make([role]);
+    await Promise.all([failing, good, late, quiet].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
     const rec = (id, model, server) => db.providerModelsDb.createCustomProviderModel('codex', { id, model, config: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'E-KEY' } });
     const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
     const group = production.saveGroup(null, { name: 'Errs', items: [{ provider: 'codex', modelId: '*' }], limits: { useBalance: false } });
     const userKey = db.apiKeysDb.createApiKey(production.createUser({ username: 'err-user', passwordHash: 'x', role: 'user', groupId: group.id }).id, 'k').apiKey;
     production.setProductionMode(true);
-    const made = [rec('err-model#1', 'err-model', failing), rec('err-model#2', 'err-model', good), rec('late-model#1', 'late-model', late)];
+    const made = [rec('err-model#1', 'err-model', failing), rec('err-model#2', 'err-model', good), rec('late-model#1', 'late-model', late), rec('quiet-model#1', 'quiet-model', quiet), rec('quiet-model#2', 'quiet-model', good)];
     const ask = async (model) => (await call('/v1/chat/completions', { apiKey: userKey, body: { model, stream: true, messages: [{ role: 'user', content: 'hi' }] } })).text();
     try {
         const retried = await ask('err-model');
         assert.match(retried, /Hello/);
         assert.doesNotMatch(retried, /gateway_concurrency|ACC-77/);
+        assert.match(await ask('quiet-model'), /Hello/); // a stream that ends after its preamble, with no content, is a dropped one: the next record answers
         const hidden = await ask('late-model');
         assert.match(hidden, /Hello/);
         assert.doesNotMatch(hidden, /gateway_concurrency|ACC-77/);
@@ -364,7 +365,7 @@ test('an error inside a 200 answer never reaches a user: before any content the 
         assert.ok(logged.some((entry) => entry.kind === 'stream-error-event' && /ACC-77/.test(entry.message) && entry.user !== 'admin'));
         assert.ok(!JSON.stringify(logged).includes(userKey));
     }
-    finally { production.setProductionMode(false); [failing, good, late].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
+    finally { production.setProductionMode(false); [failing, good, late, quiet].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });
 
 test('a group that holds the plain name reaches the records "name#1" and "name#2"', async () => {
