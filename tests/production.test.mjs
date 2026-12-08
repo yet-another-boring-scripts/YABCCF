@@ -649,7 +649,7 @@ const channelMembers = new Set();
 const quiet = { info() {}, warn() {}, error() {} };
 
 /** One bot with its own memory, a Telegram that records everything, and a clock the test moves. */
-function world(extraEnv = {}, { failBalance = false } = {}) {
+function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
     if (!solReady) {
         db.providerModelsDb.createCustomProviderModel('codex', { id: 'sol-test#2', model: 'sol-test', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-SOL', upstreamId: 'sol-test' } });
         solReady = true;
@@ -664,8 +664,9 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
         stateDb: extraEnv.STATE_DB ?? ':memory:', cooldownMs: 0, broadcastDelayMs: 0,
     };
     const restarts = [];
-    const tg = async (method, params) => {
-        calls.push({ method, params });
+    const tgOf = (name) => async (method, params) => {
+        calls.push({ method, params, bot: name });
+        if (state.deadBots?.has(name)) throw Object.assign(new Error(`telegram ${method}: Unauthorized`), { code: 401 });
         if (method === 'sendMessage' && state.blockedChats?.has(params.chat_id)) throw Object.assign(new Error('telegram sendMessage: Forbidden: bot was blocked by the user'), { code: 403 });
         if (method === 'getMe') return { username: 'KeysTestBot' };
         if (method === 'getChatMember') {
@@ -674,6 +675,7 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
         }
         return {};
     };
+    const tg = tgOf('main');
     const fetchImpl = async (url, init) => {
         if (String(url).includes('/api/admin/byok')) { // the server side of "bring your key" is tested in yabccf-api.test.mjs; here the bot talks to a stand-in
             state.byokCalls.push([init.method, String(url).split('/api/admin')[1], init.body ? JSON.parse(init.body) : null]);
@@ -684,14 +686,16 @@ function world(extraEnv = {}, { failBalance = false } = {}) {
     };
     state.verdict = 'unreachable';
     const verifier = { hasReference: () => true, check: async () => ({ status: state.verdict, score: 50 }), run: async () => ({}), tick: () => {}, busy: () => false, back: async () => {} };
-    const bot = createBot(config, { tg, fetchImpl, now: () => state.clock, log: quiet, restart: () => restarts.push(1), verifier });
+    const bot = createBot(config, { tg, tgReserve: reserve ? tgOf('reserve') : null, fetchImpl, now: () => state.clock, log: quiet, restart: () => restarts.push(1), verifier });
     const user = (id) => ({ id, username: `u${id}`, first_name: `N${id}` });
     const texts = (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).map((c) => c.params.text);
     return {
         bot, calls, state, config, restarts,
         say: async (from, text, extra = {}) => { state.uid += 1; await bot.handle({ update_id: state.uid, message: { message_id: state.uid, text, from: user(from), chat: { id: from, type: 'private' }, ...extra } }); return texts(from).at(-1); },
         press: async (from, data) => { state.uid += 1; await bot.handle({ update_id: state.uid, callback_query: { id: `cb${state.uid}`, from: user(from), data } }); return texts(from).at(-1); },
-        raw: (update) => bot.handle({ update_id: ++state.uid, ...update }),
+        raw: (update, via) => bot.handle({ update_id: ++state.uid, ...update }, via),
+        sayVia: async (via, from, text) => { state.uid += 1; await bot.handle({ update_id: state.uid, message: { message_id: state.uid, text, from: user(from), chat: { id: from, type: 'private' } } }, via); },
+        sent: (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).map((c) => [c.bot, c.params.text]),
         texts, last: (chat) => texts(chat).at(-1),
         buttons: (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).at(-1)?.params.reply_markup?.inline_keyboard.flat().map((b) => b.callback_data ?? b.url) ?? [],
         account: async (tgId) => (await admin('GET', '/users')).json.users.find((u) => u.username === `tg${tgId}`),
@@ -1737,4 +1741,39 @@ test('bot: the English application form, a rejection and the payment texts', asy
     const invoice = w.calls.filter((c) => c.method === 'sendInvoice').at(-1).params;
     assert.match(invoice.title, /^Unlimited \(tier 5\), \d+ days$/);
     assert.match(invoice.description, /no token limit/);
+});
+
+test('bot: reserve bot answers its own people, shows a link to the main bot and takes over when the main token is rejected', async () => {
+    const w = world({}, { reserve: true });
+    w.state.deadBots = new Set();
+    await w.bot.prepare();
+    await w.say(9900, '/owner letmein');
+    // an old user (no record) is answered by the reserve; the start text and the menu point to the main bot
+    await w.sayVia('reserve', 9901, '/start');
+    const [bot, text] = w.sent(9901).at(-1);
+    assert.equal(bot, 'reserve');
+    assert.match(text, /резервный.*@KeysTestBot/s);
+    assert.ok(w.buttons(9901).includes('https://t.me/KeysTestBot'));
+    // the same person comes to the main bot: from now on the main answers, with no banner
+    await w.sayVia('main', 9901, '/start');
+    assert.equal(w.sent(9901).at(-1)[0], 'main');
+    assert.doesNotMatch(w.sent(9901).at(-1)[1], /резервный/);
+    // the main token is rejected: the main's person is answered by the reserve (if they have a chat there), the owner is told once
+    await w.sayVia('reserve', 9902, '/start');
+    await w.sayVia('main', 9902, '/start');
+    w.state.deadBots.add('main');
+    await w.bot.health();
+    const before = w.calls.length;
+    await w.sayVia('main', 9902, '/me').catch(() => {});
+    assert.equal(w.sent(9902).at(-1)[0], 'reserve');
+    assert.match(w.sent(9902).at(-1)[1], /Ключа ещё нет/);
+    assert.equal(w.calls.slice(before).filter((c) => c.bot === 'main' && c.method === 'sendMessage').length, 0); // not retried on a dead bot within 10 minutes
+    assert.equal(w.sent(9900).filter(([, t]) => /не отвечает \(401\)/.test(t)).length, 1);
+    // the main comes back
+    w.state.deadBots.delete('main');
+    w.state.clock += 11 * 60_000;
+    await w.bot.health();
+    assert.match(w.sent(9900).at(-1)[1], /снова отвечает/);
+    await w.sayVia('main', 9902, '/start');
+    assert.equal(w.sent(9902).at(-1)[0], 'main');
 });

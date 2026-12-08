@@ -71,6 +71,7 @@ export function configFromEnv(env = process.env) {
     };
     return {
         telegramToken: need('TELEGRAM_BOT_TOKEN'),
+        reserveToken: env.RESERVE_BOT_TOKEN || null, // a second bot that answers the people who wrote to it and takes over when the main token is rejected
         serverUrl: (env.YABCCF_URL || 'http://127.0.0.1:3001').replace(/\/+$/, ''),
         adminUser: need('YABCCF_ADMIN_USER'),
         adminPassword: need('YABCCF_ADMIN_PASS'),
@@ -107,13 +108,66 @@ export function configFromEnv(env = process.env) {
     };
 }
 
-export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, log = console, restart = () => {}, verifier: givenVerifier } = {}) {
+export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl = fetch, now = Date.now, log = console, restart = () => {}, verifier: givenVerifier } = {}) {
     const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
     const TIERS = structuredClone(DEFAULT_TIERS);
     const store = openStore(config.stateDb);
     // Language: Russian unless the person chose English (/lang) or, for a new person, Telegram says their app is not in a Russian-speaking language.
     const isEn = (who) => store.kv.get(`lang:${typeof who === 'object' ? who.tg_id : who}`) === 'en';
     const L = (who) => { const en = isEn(who); return (ru, english) => (en ? english : ru); };
+    // Two Telegram bots: "main" and, when given, "reserve". Everyone is answered by the bot they wrote to last (kv via:<id>; a person
+    // with no record is an old user of the reserve). A bot whose token Telegram rejects (401) is skipped for 10 minutes and the other one speaks.
+    const bots = { main: { call: tgMain, dead: false, deadUntil: 0 }, ...(tgReserve ? { reserve: { call: tgReserve, dead: false, deadUntil: 0 } } : {}) };
+    const names = {}; // bot -> @username
+    let current = 'main'; // the bot the update being handled came through (callback answers must go back through it)
+    const viaOf = (chat) => { const via = store.kv.get(`via:${chat}`); return bots[via] ? via : bots.reserve ? 'reserve' : 'main'; };
+    const mainDead = () => Boolean(bots.reserve) && bots.main.dead && bots.main.deadUntil > now();
+    function markDead(name) {
+        const bot = bots[name];
+        const was = bot.dead;
+        bot.dead = true;
+        bot.deadUntil = now() + 600_000;
+        if (!was && bots.reserve) {
+            log.error?.(`bot ${name}: token rejected (401)`);
+            const owner = Number(store.kv.get('owner')) || null;
+            if (owner) void tg('sendMessage', { chat_id: owner, text: `⚠️ Бот «${name === 'main' ? 'основной' : 'резервный'}» не отвечает (401). Работает ${name === 'main' ? 'резервный' : 'основной'}.` }).catch(() => {});
+        }
+    }
+    function markAlive(name) {
+        const bot = bots[name];
+        if (!bot.dead) return;
+        bot.dead = false;
+        bot.deadUntil = 0;
+        const owner = Number(store.kv.get('owner')) || null;
+        if (owner && bots.reserve) void tg('sendMessage', { chat_id: owner, text: `✅ Бот «${name === 'main' ? 'основной' : 'резервный'}» снова отвечает.` }).catch(() => {});
+    }
+    async function tg(method, params = {}, timeoutMs) {
+        const sticky = method === 'answerCallbackQuery' || method === 'answerPreCheckoutQuery'; // a query id belongs to one bot
+        const first = sticky ? current : typeof params.chat_id === 'number' && params.chat_id > 0 ? viaOf(params.chat_id) : bots.main.dead && bots.reserve ? 'reserve' : 'main';
+        const order = sticky ? [first] : [first, ...Object.keys(bots).filter((name) => name !== first)];
+        const live = order.filter((name) => !bots[name].dead || bots[name].deadUntil <= now());
+        let failure;
+        for (const name of live.length ? live : order) {
+            try {
+                const result = await bots[name].call(method, params, timeoutMs);
+                markAlive(name);
+                return result;
+            }
+            catch (error) {
+                failure ??= error;
+                if (error.code !== 401) throw error;
+                markDead(name);
+            }
+        }
+        throw failure;
+    }
+    /** Asks Telegram about each bot: a rejected token marks it dead, an answer brings it back. Run it every few minutes. */
+    async function health() {
+        for (const [name, bot] of Object.entries(bots)) {
+            try { const me = await bot.call('getMe'); markAlive(name); if (me?.username) { names[name] = me.username; store.kv.set(`botname:${name}`, me.username); } }
+            catch (error) { if (error.code === 401) markDead(name); }
+        }
+    }
     const groupIds = {}; // tier -> group id on the server
     const lastAsk = new Map();
     let token = null;
@@ -164,6 +218,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         if (config.ownerId) store.kv.set('owner', config.ownerId);
         await pushModels();
         await admin.pushPrompt(); // the panel's system prompt goes on the tier groups (after a restart too)
+        for (const name of Object.keys(bots)) names[name] = store.kv.get(`botname:${name}`) || (name === 'main' ? config.botUsername : undefined);
+        await health();
         await publishCommands();
     }
 
@@ -178,9 +234,12 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original']];
     const shown = (list, en = false) => list.filter(([name]) => name !== 'ref' || config.refOn).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
     async function publishCommands() {
-        await tg('setMyCommands', { commands: shown(COMMANDS) }).catch((error) => log.warn?.(`setMyCommands: ${error.message}`));
-        await tg('setMyCommands', { commands: shown(COMMANDS, true), language_code: 'en' }).catch((error) => log.warn?.(`setMyCommands en: ${error.message}`)); // Telegram apps set to English
-        for (const id of new Set([ownerId(), ...admin.adminIds()].filter(Boolean))) await tg('setMyCommands', { commands: shown(ADMIN_COMMANDS), scope: { type: 'chat', chat_id: id } }).catch(() => {}); // an admin who never wrote to the bot has no chat yet
+        for (const [name, bot] of Object.entries(bots)) {
+            const set = (params) => bot.call('setMyCommands', params);
+            await set({ commands: shown(COMMANDS) }).catch((error) => log.warn?.(`setMyCommands ${name}: ${error.message}`));
+            await set({ commands: shown(COMMANDS, true), language_code: 'en' }).catch((error) => log.warn?.(`setMyCommands en ${name}: ${error.message}`)); // Telegram apps set to English
+            for (const id of new Set([ownerId(), ...admin.adminIds()].filter(Boolean))) await set({ commands: shown(ADMIN_COMMANDS), scope: { type: 'chat', chat_id: id } }).catch(() => {}); // an admin who never wrote to the bot has no chat yet
+        }
     }
 
     // ---- Telegram helpers ----------------------------------------------------------------------------------------------
@@ -286,6 +345,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
             [button(t('💎 Безлимит', '💎 Unlimited'), 'menu:buy'), config.refOn ? button(t('🤝 Пригласить', '🤝 Invite'), 'menu:ref') : button(t('🔒 Приватность', '🔒 Privacy'), 'menu:privacy')], // the invite button exists only while the program is on
             [button(t('🔌 Свой ключ', '🔌 My own key'), 'menu:byok'), button(t('📡 Статус API', '📡 API status'), 'menu:status')],
             [button('🌐 Язык / Language', 'menu:lang')],
+            ...(bots.reserve && viaOf(chat) === 'reserve' && names.main ? [[{ text: t('➡️ Основной бот', '➡️ Main bot'), url: `https://t.me/${names.main}` }]] : []),
         ];
     };
     const tierLines = (en = false) => {
@@ -307,7 +367,8 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
 
     async function start(p) {
         const t = L(p), en = isEn(p);
-        await say(p.tg_id, [t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Данные и условия: /privacy · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Data and terms: /privacy · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
+        const reserveNote = bots.reserve && viaOf(p.tg_id) === 'reserve' ? [t(`🔁 Это <b>резервный</b> бот${names.main ? `. Основной: @${esc(names.main)}` : ''}.${mainDead() ? ' Основной сейчас не отвечает, поэтому работаю я.' : ' Всё работает и здесь, но лучше перейти в основной.'}`, `🔁 This is the <b>reserve</b> bot${names.main ? `. The main one: @${esc(names.main)}` : ''}.${mainDead() ? ' The main bot does not answer now, so I am working in its place.' : ' Everything works here too, but better move to the main one.'}`), ''] : [];
+        await say(p.tg_id, [...reserveNote, t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Данные и условия: /privacy · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Data and terms: /privacy · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
@@ -621,11 +682,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
     }
 
     // ---- referrals -------------------------------------------------------------------------------------------------
-    const botName = async () => {
-        let name = store.kv.get('botname') || config.botUsername;
-        if (!name) { name = (await tg('getMe').catch(() => null))?.username; if (name) store.kv.set('botname', name); }
-        return name;
-    };
+    const botName = async () => names.main || config.botUsername || (await health(), names.main); // links bring new people to the main bot
     /** A new person who came through a link "?start=ref<id>" is tied to the inviter; the reward comes later (checkReferral). */
     function registerReferral(p, payload) {
         const refId = Number(/^ref(\d+)$/.exec(payload ?? '')?.[1]);
@@ -706,7 +763,7 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         for (const row of store.all("SELECT record_id FROM byok WHERE tg_id = ? AND status = 'active'", p.tg_id)) await api('DELETE', `/byok/${row.record_id}`).catch((error) => log.warn?.(`forget byok ${row.record_id}: ${error.message}`));
         if (p.account_id) await api('DELETE', `/users/${p.account_id}`).catch((error) => log.warn?.(`forget account ${p.account_id}: ${error.message}`));
         for (const table of ['applications', 'sessions', 'slots', 'byok']) store.run(`DELETE FROM ${table} WHERE tg_id = ?`, p.tg_id);
-        for (const key of ['blocked', 'lang']) store.run('DELETE FROM kv WHERE key = ?', `${key}:${p.tg_id}`);
+        for (const key of ['blocked', 'lang', 'via']) store.run('DELETE FROM kv WHERE key = ?', `${key}:${p.tg_id}`);
         store.run('DELETE FROM people WHERE tg_id = ?', p.tg_id);
         return say(p.tg_id, t('Готово: твои данные удалены. Если захочешь вернуться, напиши /start.', 'Done: your data was deleted. If you want to come back, send /start.'));
     }
@@ -951,7 +1008,12 @@ export function createBot(givenConfig, { tg, fetchImpl = fetch, now = Date.now, 
         });
     }
 
-    return { prepare, store, admin, handle: (update) => exclusive(() => handleNow(update)), tick: tickNow, groupIds };
+    return { prepare, store, admin, handle: (update, via = 'main') => exclusive(() => {
+            current = bots[via] ? via : 'main';
+            const from = (update.message ?? update.callback_query ?? update.pre_checkout_query)?.from;
+            if (from && bots.reserve && store.kv.get(`via:${from.id}`) !== current) store.kv.set(`via:${from.id}`, current);
+            return handleNow(update);
+        }), tick: tickNow, groupIds, health, markDead, names };
 }
 
 // ---- Telegram long polling -----------------------------------------------------------------------------------------------
@@ -988,44 +1050,50 @@ async function main() {
     const config = configFromEnv();
     const hook = webhookFromEnv();
     const call = telegram(config.telegramToken);
-    const bot = createBot(config, { tg: call, restart: () => setTimeout(() => process.exit(0), 500) });
+    const reserveCall = config.reserveToken ? telegram(config.reserveToken) : null;
+    const bot = createBot(config, { tg: call, tgReserve: reserveCall, restart: () => setTimeout(() => process.exit(0), 500) });
     await bot.prepare();
     const kv = bot.store.kv;
     setInterval(() => bot.tick().catch((error) => console.error(`tick: ${error.message}`)), 30_000);
+    setInterval(() => bot.health().catch(() => {}), 120_000);
+    const offsetKey = (via) => (via === 'reserve' || !reserveCall ? 'offset' : 'offset:main'); // the reserve keeps the key the single bot used before
 
     // One update, from polling or from the webhook: an update older than the offset is a repeat; a failing one (a network blip) is tried 3 times, then logged and skipped.
-    const take = async (update) => {
-        if (update.update_id < Number(kv.get('offset') ?? 0)) return;
+    const take = async (update, via = 'main') => {
+        if (update.update_id < Number(kv.get(offsetKey(via)) ?? 0)) return;
         for (let attempt = 1; attempt <= 3; attempt += 1) {
-            try { await bot.handle(update); break; }
+            try { await bot.handle(update, via); break; }
             catch (error) {
                 console.error(`update ${update.update_id} (try ${attempt}): ${error.message}`);
                 if (attempt < 3) await new Promise((resolve) => setTimeout(resolve, attempt * 3000));
             }
         }
-        kv.set('offset', update.update_id + 1);
+        kv.set(offsetKey(via), update.update_id + 1);
     };
 
-    const poll = async () => {
-        const info = await call('getWebhookInfo').catch(() => ({}));
-        if (info.url) await call('deleteWebhook'); // Telegram refuses getUpdates while a webhook is set
+    const pollOf = (via, send) => async () => {
+        const info = await send('getWebhookInfo').catch(() => ({}));
+        if (info.url) await send('deleteWebhook'); // Telegram refuses getUpdates while a webhook is set
         let failures = 0;
         for (;;) {
             let updates;
             try {
-                updates = await call('getUpdates', { offset: Number(kv.get('offset') ?? 0), timeout: 30, allowed_updates: ALLOWED_UPDATES }, 65_000);
+                updates = await send('getUpdates', { offset: Number(kv.get(offsetKey(via)) ?? 0), timeout: 30, allowed_updates: ALLOWED_UPDATES }, 65_000);
             }
             catch (error) {
-                console.error(error.message);
+                console.error(`${via}: ${error.message}`);
                 failures += 1;
+                if (error.code === 401) bot.markDead(via);
                 const wait = error.code === 401 || error.code === 404 ? 600_000 : Math.min(5000 * 2 ** (failures - 1), 60_000); // a rejected token will not heal in seconds
                 await new Promise((resolve) => setTimeout(resolve, wait));
                 continue;
             }
             failures = 0;
-            for (const update of updates) await take(update);
+            for (const update of updates) await take(update, via);
         }
     };
+    const poll = pollOf('main', call);
+    if (reserveCall) void pollOf('reserve', reserveCall)().catch((error) => console.error(`reserve polling stopped: ${error.message}`)); // the reserve always polls: no second webhook address needed
 
     if (!hook) {
         console.info('keys bot is running (long polling)');
