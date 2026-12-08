@@ -49,7 +49,7 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEG
     // required channels: unsub = the key is switched off because the person left them, sub_checked = when the clock looked last
     for (const [name, type] of [['unsub', 'INTEGER NOT NULL DEFAULT 0'], ['sub_checked', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     // referrals: who invited this person, when they came, and where the reward stands (pending, paid, capped, void, expired)
-    for (const [name, type] of [['referrer', 'INTEGER'], ['ref_at', 'INTEGER'], ['ref_status', 'TEXT'], ['ref_checked', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
+    for (const [name, type] of [['referrer', 'INTEGER'], ['ref_at', 'INTEGER'], ['ref_status', 'TEXT'], ['ref_checked', 'INTEGER'], ['ref_paid_at', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     // perks: boost_tier = the tier a chat boost gives now (0 = none), boost_count = boosts counted, boost_checked = when it was looked at, promo_day = the last day the daily promo was taken
     for (const [name, type] of [['boost_tier', 'INTEGER NOT NULL DEFAULT 0'], ['boost_count', 'INTEGER NOT NULL DEFAULT 0'], ['boost_checked', 'INTEGER'], ['promo_day', 'TEXT'], ['key_hash', 'TEXT']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     const one = (sql) => { const statement = db.prepare(sql); return (...args) => statement.get(...args); };

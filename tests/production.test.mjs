@@ -1309,6 +1309,7 @@ test('referrals: both are paid after the wait, a request and the channels; once,
     const [inviterBefore, invitedBefore] = [await balance(9100), await balance(9101)];
     await step();
     assert.equal(status(9101), 'paid');
+    assert.ok(w.bot.store.one('SELECT ref_paid_at AS at FROM people WHERE tg_id = 9101').at > 0); // the contest counts by this moment
     assert.deepEqual([await balance(9100) - inviterBefore, await balance(9101) - invitedBefore], [100_000_000, 50_000_000]);
     assert.match(w.last(9100), /\+100 млн/);
     await step();
@@ -1340,6 +1341,60 @@ test('referrals: both are paid after the wait, a request and the channels; once,
     await w.say(9112, '/start ref9100');
     assert.equal(w.bot.store.one('SELECT referrer FROM people WHERE tg_id = 9112').referrer, null);
     assert.match(await w.say(9100, '/ref'), /выключена/);
+});
+
+test('referral contest: the owner starts it, /top shows the standings, the best inviters get the prizes once, a stop pays nothing', async () => {
+    const w = world({ REF_ON: '1' });
+    await w.bot.prepare();
+    await w.say(9000, '/owner letmein');
+    for (const id of [9201, 9202, 9203, 9211, 9212, 9213, 9214, 9215, 9216]) await w.say(id, '/key');
+    const counted = (friend, inviter, at) => w.bot.store.run("UPDATE people SET referrer = ?, ref_status = 'paid', ref_paid_at = ? WHERE tg_id = ?", inviter, at, friend);
+    const heard = w.texts(9201).length;
+    await w.say(9201, '/contest');
+    assert.equal(w.texts(9201).length, heard); // only for admins: no answer
+    assert.match(await w.say(9201, '/top'), /рефконкурса нет/);
+    assert.match(await w.say(9000, '/contest start 0 30d'), /Не понял/);
+    assert.match(await w.say(9000, '/contest start 7 30d 7d 500m'), /запущен до/);
+    assert.match(await w.say(9000, '/contest start 7 30d'), /уже идёт/);
+    assert.match(await w.say(9201, '/ref'), /Идёт рефконкурс/);
+    assert.match(await w.say(9201, '/top'), /Пока никого/);
+
+    const start = w.state.clock;
+    counted(9214, 9203, start - 1000); // counted before the contest: does not count
+    counted(9211, 9201, start + 1000);
+    counted(9212, 9201, start + 2000);
+    counted(9213, 9202, start + 3000);
+    counted(9216, 9203, start + 4000); // same number as 9202 but later
+    counted(9215, 9203, start + 5000);
+    w.bot.store.run('UPDATE people SET banned = 1 WHERE tg_id = 9215'); // a banned friend does not count
+    const top = await w.say(9203, '/top');
+    assert.match(top, /🥇 \S+ — 2\n🥈 \S+ — 1\n🥉 \S+ — 1/);
+    assert.match(top, /Ты на 3 месте, друзей: 1/);
+    assert.match(await w.say(9211, '/top'), /нет засчитанных друзей/);
+
+    const before = (await w.usage(9203)).balance;
+    w.state.clock += 8 * 86_400_000;
+    await w.bot.tick();
+    assert.match(w.last(9201), /занял 1 место[\s\S]*30 дн\. безлимита/);
+    assert.match(w.last(9202), /занял 2 место[\s\S]*7 дн\. безлимита/);
+    assert.match(w.last(9203), /занял 3 место[\s\S]*500 млн токенов/);
+    assert.equal((await w.account(9201)).groupId, w.bot.groupIds[5]);
+    assert.equal((await w.usage(9203)).balance - before, 500_000_000);
+    assert.match(w.last(9000), /Рефконкурс завершён[\s\S]*1\. [\s\S]*2\. [\s\S]*3\. /);
+    const sentBefore = w.sent.length;
+    await w.bot.tick();
+    assert.equal((await w.usage(9203)).balance - before, 500_000_000); // paid once
+    assert.equal(w.sent.length, sentBefore);
+    assert.match(await w.say(9201, '/top'), /Рефконкурс завершён[\s\S]*🥇/);
+
+    // a new contest can be cancelled: nobody is paid
+    assert.match(await w.say(9000, '/contest start 3 5d'), /запущен/);
+    counted(9211, 9202, w.state.clock + 1000);
+    assert.match(await w.say(9000, '/contest stop'), /отменён/);
+    w.state.clock += 5 * 86_400_000;
+    await w.bot.tick();
+    assert.match(await w.say(9201, '/top'), /рефконкурса нет/);
+    assert.ok(!w.texts(9202).some((text) => /занял 1 место/.test(text)));
 });
 
 test('a gateway plugin can kill a key for an error text: the key leaves the model and the next key answers', async () => {

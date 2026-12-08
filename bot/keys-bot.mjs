@@ -239,12 +239,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const COMMANDS = [
         ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
-        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['ref', 'Пригласить друга', 'Invite a friend'],
+        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
-    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original']];
-    const shown = (list, en = false) => list.filter(([name]) => name !== 'ref' || config.refOn).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
+    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original'], ['contest', 'Рефконкурс: запуск и итоги', 'Referral contest: start and results']];
+    const shown = (list, en = false) => list.filter(([name]) => !['ref', 'top'].includes(name) || config.refOn).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
     async function publishCommands() {
         for (const [name, bot] of Object.entries(bots)) {
             const set = (params) => bot.call('setMyCommands', params);
@@ -750,11 +750,13 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (!config.refOn) return say(p.tg_id, t('Реферальная программа сейчас выключена.', 'The referral program is off at the moment.'), menu);
         const name = await botName();
         const mine = store.all('SELECT ref_status FROM people WHERE referrer = ?', p.tg_id);
+        const contest = contestOf();
         const count = (status) => mine.filter((row) => row.ref_status === status).length;
         return say(p.tg_id, [
             t('🤝 <b>Пригласи друга</b>', '🤝 <b>Invite a friend</b>'), name ? t('Твоя ссылка', 'Your link') + `: <code>https://t.me/${esc(name)}?start=ref${p.tg_id}</code>` : t('Ссылка пока недоступна, попробуй позже.', 'The link is not available yet, try again later.'), '', refTerms(en),
             t(`Больше ${config.refMax} засчитанных друзей награда тебе не начисляется (другу она всё равно придёт).`, `After ${config.refMax} counted friends you get no more rewards (the friend still gets theirs).`), '',
             t(`Приглашено: ${mine.length} · засчитано: ${count('paid') + count('capped')} · ждут условий: ${count('pending')}`, `Invited: ${mine.length} · counted: ${count('paid') + count('capped')} · waiting for the terms: ${count('pending')}`),
+            ...(contest && !contest.done ? ['', t(`🏆 Идёт рефконкурс до ${day(contest.to)}: таблица и призы в /top`, `🏆 A referral contest runs until ${day(contest.to)}: standings and prizes in /top`)] : []),
         ].join('\n'), menu);
     }
     async function checkReferral(p) {
@@ -768,6 +770,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if ((((u) => u.totalRequests ?? u.requests ?? 0)(await api('GET', `/users/${p.account_id}/usage`))) < 1) return;
         if ((await subscriptions(p.tg_id)).length) return;
         if (!settleStatus('paid')) return;
+        store.run('UPDATE people SET ref_paid_at = ? WHERE tg_id = ?', now(), p.tg_id); // the contest counts friends by this moment
         const capped = store.one("SELECT COUNT(*) AS n FROM people WHERE referrer = ? AND ref_status = 'paid' AND tg_id <> ?", inviter.tg_id, p.tg_id).n >= config.refMax;
         if (capped) store.run("UPDATE people SET ref_status = 'capped' WHERE tg_id = ?", p.tg_id);
         queueTokens(p.tg_id, { add: config.refInvited });
@@ -776,6 +779,70 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         for (const id of capped ? [p.tg_id] : [p.tg_id, inviter.tg_id]) await flush(id).catch((error) => log.error?.(`referral flush ${id}: ${error.message}`)); // the tick retries what failed
         await notify(p.tg_id, L(p)(`🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`, `🤝 Invitation bonus: +${fmt(config.refInvited, true)} tokens. Balance: /me`));
         if (!capped) await notify(inviter.tg_id, L(inviter)(`🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`, `🤝 Your friend ${esc(p.name || p.username || p.tg_id)} met the terms: +${fmt(config.refInviter, true)} tokens. Balance: /me`));
+    }
+
+    // ---- referral contest: the owner starts it, whoever has the most counted friends in the period wins -------------------
+    const contestOf = () => { try { return JSON.parse(store.kv.get('contest') ?? 'null'); } catch { return null; } };
+    const saveContest = (contest) => store.kv.set('contest', JSON.stringify(contest));
+    /** Friends count when checkReferral settled them inside the period; a tie goes to whoever reached the number first. */
+    const standings = (contest, limit = 10) => store.all("SELECT i.tg_id, i.name, i.username, COUNT(*) AS n, MAX(r.ref_paid_at) AS last FROM people r JOIN people i ON i.tg_id = r.referrer WHERE r.ref_status IN ('paid', 'capped') AND r.ref_paid_at >= ? AND r.ref_paid_at < ? AND COALESCE(r.banned, 0) = 0 AND COALESCE(i.banned, 0) = 0 GROUP BY i.tg_id ORDER BY n DESC, last ASC LIMIT ?", contest.from, contest.to, limit);
+    const shortName = (row) => esc(String(row.name || (row.username ? `@${row.username}` : `id${row.tg_id}`)).slice(0, 24));
+    const prizeText = (prize, en = false) => (prize.days ? (en ? `${prize.days} days of unlimited` : `${prize.days} дн. безлимита`) : (en ? `${fmt(prize.tokens, true)} tokens` : `${fmt(prize.tokens)} токенов`));
+    const MEDALS = ['🥇', '🥈', '🥉'];
+    const placeOf = (index) => MEDALS[index] ?? `${index + 1}.`;
+    async function topCommand(p) {
+        const t = L(p), en = isEn(p), contest = contestOf();
+        if (!config.refOn || !contest) return say(p.tg_id, t('Сейчас рефконкурса нет. Пригласить друга всё равно можно: /ref', 'There is no referral contest right now. You can still invite a friend: /ref'), menu);
+        const prizes = contest.prizes.map((prize, i) => `${placeOf(i)} ${prizeText(prize, en)}`).join(' · ');
+        if (contest.done) {
+            const winners = (contest.winners ?? []).map((w, i) => `${placeOf(i)} ${esc(w.name)} — ${w.n}`).join('\n') || t('Победителей нет: никто никого не привёл.', 'No winners: nobody brought a friend.');
+            return say(p.tg_id, [t('🏆 <b>Рефконкурс завершён</b>', '🏆 <b>Referral contest is over</b>'), t(`Призы: ${prizes}`, `Prizes: ${prizes}`), '', winners, '', t('Следующий конкурс объявят в боте. Пока друзей можно приглашать: /ref', 'The next contest will be announced in the bot. You can keep inviting friends: /ref')].join('\n'), menu);
+        }
+        const rows = standings(contest);
+        const mine = standings(contest, 1_000_000).findIndex((row) => row.tg_id === p.tg_id);
+        const left = Math.max(0, Math.ceil((contest.to - now()) / DAY));
+        return say(p.tg_id, [
+            t('🏆 <b>Рефконкурс</b>', '🏆 <b>Referral contest</b>'), t(`До ${day(contest.to)} (${left <= 1 ? 'последний день' : `ещё ${left} дн.`}). Побеждает тот, чьи друзья выполнили условия /ref раньше и в большем числе.`, `Until ${day(contest.to)} (${left <= 1 ? 'the last day' : `${left} days left`}). Whoever has the most friends who met the /ref terms wins; a tie goes to the one who got there first.`),
+            t(`Призы: ${prizes}`, `Prizes: ${prizes}`), '',
+            rows.length ? rows.map((row, i) => `${placeOf(i)} ${shortName(row)} — ${row.n}`).join('\n') : t('Пока никого. Ты можешь стать первым: /ref', 'Nobody yet. You can be the first: /ref'), '',
+            mine >= 0 ? t(`Ты на ${mine + 1} месте, друзей: ${standings(contest, 1_000_000)[mine].n}.`, `You are number ${mine + 1}, friends: ${standings(contest, 1_000_000)[mine].n}.`) : t('У тебя пока нет засчитанных друзей. Ссылка: /ref', 'You have no counted friends yet. Your link: /ref'),
+        ].join('\n'), menu);
+    }
+    /** Pays the prizes once: the contest is marked done before anything is paid, so a crash never pays twice. */
+    async function finishContest(contest) {
+        const top = standings(contest, contest.prizes.length);
+        saveContest({ ...contest, done: true, winners: top.map((row) => ({ id: row.tg_id, name: String(row.name || (row.username ? `@${row.username}` : `id${row.tg_id}`)).slice(0, 24), n: row.n })) });
+        for (const [i, row] of top.entries()) {
+            const prize = contest.prizes[i], p = person(row.tg_id);
+            try {
+                await ensureAccount(p);
+                if (prize.days) store.run('UPDATE people SET paid_until = ? WHERE tg_id = ?', Math.max(p.paid_until ?? 0, now()) + prize.days * DAY, p.tg_id);
+                else queueTokens(p.tg_id, { add: prize.tokens });
+                await (prize.days ? settle(p.tg_id) : flush(p.tg_id)).catch((error) => log.error?.(`contest prize ${p.tg_id}: ${error.message}`)); // the tick retries queued tokens
+            } catch (error) { log.error?.(`contest prize ${p.tg_id}: ${error.message}`); }
+            await notify(p.tg_id, L(p)(`🏆 Ты занял ${i + 1} место в рефконкурсе (друзей: ${row.n}). Приз: ${prizeText(prize)}. Баланс: /me`, `🏆 You took place ${i + 1} in the referral contest (friends: ${row.n}). Prize: ${prizeText(prize, true)}. Balance: /me`));
+        }
+        if (ownerId()) await notify(ownerId(), `🏆 Рефконкурс завершён.\n${top.map((row, i) => `${i + 1}. ${shortName(row)} (${row.tg_id}) — ${row.n}, приз: ${prizeText(contest.prizes[i])}`).join('\n') || 'Победителей нет.'}`);
+    }
+    const PRIZE = /^(\d+)\s*(d|д|m|м)$/i;
+    const CONTEST_HELP = 'Рефконкурс: /contest start <дней> <приз 1 места> [приз 2 места] …\nПриз: 30d (30 дней безлимита) или 500m (500 млн токенов). Пример: /contest start 7 30d 7d 500m\n/contest end: завершить сейчас и выдать призы\n/contest stop: отменить без призов';
+    async function contestCommand(p, text) {
+        if (!admin.isAdmin(p.tg_id)) return undefined;
+        const [, action, days, ...rest] = text.trim().split(/\s+/);
+        const contest = contestOf(), live = contest && !contest.done;
+        if (!action) return say(p.tg_id, `${live ? `Идёт: до ${day(contest.to)}, призов ${contest.prizes.length}, участников ${standings(contest, 1_000_000).length}. Таблица: /top\n\n` : ''}${CONTEST_HELP}`);
+        if (action === 'stop' || action === 'end') {
+            if (!live) return say(p.tg_id, 'Сейчас нет идущего конкурса.');
+            if (action === 'end') { await finishContest(contest); return say(p.tg_id, 'Готово, призы выданы.'); }
+            store.kv.set('contest', 'null');
+            return say(p.tg_id, 'Конкурс отменён, призы не выданы.');
+        }
+        const prizes = rest.map((word) => PRIZE.exec(word)).map((m) => (m ? (/^[dд]$/i.test(m[2]) ? { days: Number(m[1]) } : { tokens: Number(m[1]) * 1_000_000 }) : null));
+        const length = Number(days);
+        if (action !== 'start' || !(length > 0 && length <= 90) || !prizes.length || prizes.some((prize) => !prize || !(prize.days ?? prize.tokens))) return say(p.tg_id, `Не понял.\n\n${CONTEST_HELP}`);
+        if (live) return say(p.tg_id, 'Конкурс уже идёт: сначала /contest end или /contest stop.');
+        saveContest({ from: now(), to: now() + length * DAY, prizes, done: false });
+        return say(p.tg_id, `Конкурс запущен до ${day(now() + length * DAY)}. Считаются друзья, которые выполнят условия /ref с этого момента.${config.refOn ? '' : '\n⚠️ Реферальная программа выключена (REF_ON), друзья не будут засчитываться.'}\nТаблица для всех: /top`);
     }
 
     // ---- perks: a tier for boosting a chat, and the daily promo -----------------------------------------------------
@@ -981,6 +1048,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '• the API server counts tokens and remembers up to three addresses a key is used from (protection against passing the key on);',
         '• your language choice (/lang);',
         '• your public profile (name, @username, bio) is read only when you press /promo or /boost, to check the marks; the bio is not stored.',
+        '• while a referral contest runs, your name (or @username) and the number of your friends are shown to everyone in /top.',
         '',
         '<b>How the data is handled</b>',
         '• Why: to issue the key, count tokens, take payments and answer you; nothing else.',
@@ -998,6 +1066,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа);',
         '• выбранный язык (/lang);',
         '• твой открытый профиль (имя, @username, описание) читается только когда ты нажимаешь /promo или /boost, чтобы проверить отметки; описание не сохраняется.',
+        '• пока идёт рефконкурс, твоё имя (или @username) и число друзей видны всем в /top.',
         '',
         '<b>Как обрабатываются данные</b>',
         '• Зачем: выдать ключ, считать токены, принимать оплату и отвечать тебе; больше ни для чего.',
@@ -1124,7 +1193,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -1170,7 +1239,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (kind === 'menu' && a === 'lang') return langScreen(p);
         if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, L(p)('✅ Подписка есть, можно пользоваться.', '✅ Subscribed, you can use the bot now.'), menu); }
         if (await mustSubscribe(p)) return;
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'byok') return byok.callback(p, a, b);
         if (kind === 'up' && a === '2') return tier2(p);
@@ -1302,6 +1371,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         }
         if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
         await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
+        await each(contestOf()?.done === false && now() >= contestOf().to ? [contestOf()] : [], () => { const live = contestOf(); return live && !live.done ? finishContest(live) : undefined; }); // after the referral checks: the last friends count
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
             const slots = slotsOf(p.tg_id);
             if (p.synced_group === groupIds[tierOf(p)] && p.synced_slots === slots) return;
