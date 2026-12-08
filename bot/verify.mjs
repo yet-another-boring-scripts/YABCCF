@@ -8,7 +8,7 @@ import { challenges, numbersOf, referenceId, similarity as defaultSimilarity, cl
 const DAY = 24 * 3600_000;
 const PASS = 90, FAIL = 80, ROUND = 5;
 
-export function createVerifier({ api, store, notify, ownerId, button, esc, now = Date.now, log = {}, similarity = defaultSimilarity, closest = defaultClosest, random = Math.random, retryPauseMs = 4000, everyMs = DAY, retryMs = 30 * 60_000 }) {
+export function createVerifier({ api, store, notify, ownerId, button, esc, now = Date.now, log = {}, similarity = defaultSimilarity, closest = defaultClosest, random = Math.random, retryPauseMs = 1500, perHost = 3, everyMs = DAY, retryMs = 30 * 60_000 }) {
     let running = null;
     const exemptKey = (record) => `verify:exempt:${record.provider}.${record.recordId}`;
 
@@ -30,7 +30,7 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
         const picked = pool.splice(0, ROUND);
         // the 5 prompts go out together, each in its own request (a fresh context)
         const replies = await Promise.all(picked.map(async (challenge) => ({ challenge, text: await ask(record, challenge) })));
-        // A provider with a rate limit or a small queue answers few of five at once: the missing ones are asked again, one by one.
+        // A provider with a rate limit or a small queue answers few of five at once: the missing ones are asked again again, one by one.
         if (replies.filter((reply) => reply.text !== null).length < ROUND - 2) {
             for (const reply of replies) {
                 if (reply.text !== null) continue;
@@ -70,13 +70,13 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
         const stillWaiting = [];
         const tally = { ok: 0, fail: 0, unreachable: 0, skipped: 0 };
         const lines = [];
-        const hosts = new Map(); // one request at a time per provider host, different hosts in parallel (a run is ~4 min per record)
+        const hosts = new Map(); // up to `perHost` records at a time per provider host, different hosts in parallel
         for (const record of records) {
             if (skipReason(record)) { tally.skipped += 1; continue; }
             hosts.set(record.host, [...(hosts.get(record.host) ?? []), record]);
         }
-        await Promise.all([...hosts.values()].map(async (list) => {
-            for (const record of list) {
+        await Promise.all([...hosts.values()].flatMap((list) => Array.from({ length: Math.min(perHost, list.length) }, async () => {
+            for (let record; (record = list.shift());) {
                 let result;
                 try { result = await check(record); }
                 catch (error) { log.error?.(`verify ${record.modelId}: ${error.message}`); result = { status: 'unreachable' }; }
@@ -90,7 +90,7 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
                 else if (result.status === 'unreachable') lines.push(`⚠️ <code>${esc(record.modelId)}</code> (${esc(record.host)}): не ответил, не оценивался`);
                 onResult?.(record, result);
             }
-        }));
+        })));
         store.kv.set('verify:waiting', JSON.stringify(stillWaiting));
         if (only) {
             store.kv.set('verify:retry:at', now());
