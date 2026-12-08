@@ -228,6 +228,19 @@ const isOut = (record) => {
 };
 const checking = (record) => { const entry = down.get(record.recordId); if (entry && Date.now() >= entry.until) entry.trial = Date.now(); };
 const chill = (record) => { if (!down.has(record.recordId) || Date.now() >= down.get(record.recordId).until) console.warn(`[yabccf-api] ${record.modelId} is out for ${DOWN_FOR / 1000} s`); down.set(record.recordId, { until: Date.now() + DOWN_FOR, trial: 0 }); };
+// The record+key that answered a model last is tried first for the next requests, so a key that works is not swapped for one that is not known to: it stays
+// while it keeps answering and goes the moment it refuses (the same request then moves on to the next key, the user sees nothing). It is forgotten after
+// STICKY_IDLE without a request; a recovered first choice gets its turn when the key in use fails or is forgotten.
+const STICKY_IDLE = 180_000;
+const sticky = new Map(); // "provider:model" -> { recordId, key, at, ms }: ms = how long that key made the request wait for its first answer
+const leadOf = (id) => {
+    const entry = sticky.get(id);
+    if (entry && Date.now() - entry.at > STICKY_IDLE) sticky.delete(id);
+    return sticky.get(id) ?? null;
+};
+const same = (entry, record, key) => entry?.recordId === record.recordId && entry.key === key;
+const stick = (id, record, key, ms) => { sticky.set(id, { recordId: record.recordId, key, at: Date.now(), ms }); };
+const unstick = (id, record, key) => { if (same(sticky.get(id), record, key)) sticky.delete(id); };
 // Records whose upstream has chat/completions switched off ("use /v1/responses"): found out from its refusal, then used through chat-responses.js.
 const responsesOnly = new Set();
 const CHAT_OFF = /chat[_\s/.-]*completions?[_\s-]*(disabled|not supported|unsupported)|\/v1\/responses|responses api|not.{0,20}(supported|found).{0,40}chat/i;
@@ -296,7 +309,7 @@ async function peekStream(body, wait) {
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
 // said about its own side (its name, quota, account): that goes to the server log and the user gets one plain message.
-const relay = async (req, res, build, body, attempts) => {
+const relay = async (req, res, build, body, attempts, stickId, lead) => {
     const keys = attempts.slice(0, KEY_TRIES);
     const startedAt = Date.now();
     const controller = new AbortController();
@@ -305,14 +318,20 @@ const relay = async (req, res, build, body, attempts) => {
     let upstream;
     let translating = false; // the answer comes from /responses and goes back as a chat completion
     let served; // the record whose answer is relayed: its coefficient weighs the tokens
+    let servedKey, tried = startedAt; // its key, and when that attempt began
     let errorText = '';
     const turnedDown = []; // records that refused what another record then answered: out for a while, so the next requests skip them
     for (const [index, { record, key }] of keys.entries()) {
         served = record;
+        servedKey = key;
+        tried = Date.now();
+        const lose = () => unstick(stickId, record, key);
         const attempt = new AbortController();
         const giveUp = () => attempt.abort();
         controller.signal.addEventListener('abort', giveUp, { once: true });
-        const timer = index < keys.length - 1 ? setTimeout(giveUp, body.stream === true ? STREAM_HEADER_WAIT : HEADER_WAIT) : null;
+        const wait = body.stream === true ? STREAM_HEADER_WAIT : HEADER_WAIT;
+        const patience = same(lead, record, key) ? Math.max(wait, Math.min(60_000, 2.5 * lead.ms)) : wait; // the key that served before is waited for as long as it made us wait then (slow models)
+        const timer = index < keys.length - 1 ? setTimeout(giveUp, patience) : null;
         try {
             checking(record);
             const sent = build(record, key);
@@ -325,6 +344,7 @@ const relay = async (req, res, build, body, attempts) => {
             logError(req, 'upstream-unreachable', { record: record.modelId, message: error.message });
             chill(record);
             coolDown(key, 30_000);
+            lose();
             if (index < keys.length - 1) continue; // another key or provider of the model may answer
             return apiError(res, 502, hidden ? 'overloaded_error' : 'api_error', hidden ? PROVIDER_ERROR : `The model endpoint did not answer: ${error.message}`);
         }
@@ -341,20 +361,20 @@ const relay = async (req, res, build, body, attempts) => {
                 continue;
             }
             const action = await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
-            if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; }
-            else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; }
-            else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; }
-            else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; }
+            if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; lose(); }
+            else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; lose(); }
+            else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; lose(); }
+            else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; lose(); }
             else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) { refused = true; turnedDown.push(record); } // the key is fine, but another provider of the model may take what this one rejects
         }
         if (upstream.ok && hidden && index < keys.length - 1 && (upstream.headers.get('content-type') || '').includes('text/event-stream')) {
             const peeked = await peekStream(upstream.body ?? [], 30_000);
-            if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); logError(req, 'stream-failed-before-content', { record: record.modelId }); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; }
+            if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); logError(req, 'stream-failed-before-content', { record: record.modelId }); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; lose(); }
             else upstream = { ok: true, status: upstream.status, headers: upstream.headers, body: peeked.source };
         }
         if (!refused || index === keys.length - 1) break;
     }
-    if (upstream?.ok) turnedDown.forEach(chill);
+    if (upstream?.ok) { turnedDown.forEach(chill); stick(stickId, served, servedKey, Date.now() - tried); }
     if (!upstream.ok) logError(req, 'upstream', { record: served.modelId, status: upstream.status, message: errorText });
     if (hidden && !upstream.ok) {
         console.warn(`[yabccf-api] upstream ${upstream.status}: ${errorText.slice(0, 300)}`);
@@ -390,11 +410,11 @@ const relay = async (req, res, build, body, attempts) => {
             for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) break; meter?.feed(chunk); chunks.push(Buffer.from(chunk)); }
             const text = Buffer.concat(chunks).toString('utf8');
             let out = text;
-            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); logError(req, 'upstream-in-200', { record: served.modelId, message: text }); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
+            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); logError(req, 'upstream-in-200', { record: served.modelId, message: text }); unstick(stickId, served, servedKey); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
             res.write(out);
         }
         else {
-            for await (const chunk of hidden ? scrubStream(upstream.body ?? [], (block) => logError(req, 'stream-error-event', { record: served.modelId, message: block })) : upstream.body ?? []) {
+            for await (const chunk of hidden ? scrubStream(upstream.body ?? [], (block) => { logError(req, 'stream-error-event', { record: served.modelId, message: block }); unstick(stickId, served, servedKey); }) : upstream.body ?? []) {
                 if (controller.signal.aborted) break;
                 watch(chunk);
                 meter?.feed(chunk);
@@ -402,7 +422,7 @@ const relay = async (req, res, build, body, attempts) => {
             }
         }
     }
-    catch (error) { if (!controller.signal.aborted) logError(req, 'stream-cut', { record: served.modelId, message: error?.message, ms: Date.now() - startedAt }); /* the client left or the upstream cut the stream: what arrived is still billed below */ }
+    catch (error) { if (!controller.signal.aborted) { logError(req, 'stream-cut', { record: served.modelId, message: error?.message, ms: Date.now() - startedAt }); unstick(stickId, served, servedKey); } /* the client left or the upstream cut the stream: what arrived is still billed below */ }
     if (type.includes('text/event-stream') && !controller.signal.aborted && !closed) logError(req, 'stream-incomplete', { record: served.modelId, ms: Date.now() - startedAt, message: tail.slice(-200) });
     res.end();
     if (meter && type.includes('text/event-stream') && !controller.signal.aborted) {
@@ -461,7 +481,12 @@ const handle = (protocol) => (req, res) => {
         if (protocol === OPENAI && responsesOnly.has(record.recordId)) return { translate: true, url: upstreamUrl(record.config.baseUrl, 'responses'), headers, body: chatToResponses({ ...body, model }) };
         return { url: upstreamUrl(record.config.baseUrl, protocol.endpoint), headers, body: { ...body, model } };
     };
-    return relay(req, res, build, body, ordered).finally(release);
+    // The key that answered this model last goes first (unless it is cooling down or its record is out).
+    const stickId = `${protocol.provider}:${model}`;
+    const lead = leadOf(stickId);
+    const at = lead && !isCooling(lead.key) ? ordered.findIndex(({ record, key }) => same(lead, record, key)) : -1;
+    const queue = at > 0 ? [ordered[at], ...ordered.slice(0, at), ...ordered.slice(at + 1)] : ordered;
+    return relay(req, res, build, body, queue, stickId, lead).finally(release);
 };
 
 router.get('/models', (req, res) => {

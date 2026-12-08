@@ -179,6 +179,7 @@ test('API keys of a user: the full key is shown once, then only a preview', asyn
 // Fake model endpoint. A prompt "tokens:N" is answered with N tokens of usage (a stream only when it was asked for).
 const upstreamSeen = [];
 const upstreamHeaders = []; // headers of each request, parallel to upstreamSeen
+const brokenKeys = new Set(); // upstream keys that refuse from now on (a test switches them)
 const upstream = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (chunk) => { raw += chunk; });
@@ -187,6 +188,7 @@ const upstream = http.createServer((req, res) => {
         try { body = JSON.parse(raw); } catch { /* no body */ }
         upstreamSeen.push(body);
         upstreamHeaders.push(req.headers);
+        if (brokenKeys.has((req.headers.authorization || '').slice(7))) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"error":"upstream account xyz is out of quota"}'); }
         if ((req.headers.authorization || '').includes('DEAD')) { res.writeHead(403, { 'content-type': 'application/json' }); return res.end('{"error":"upstream account xyz is out of quota"}'); }
         if ((req.headers.authorization || '').includes('SICK')) { res.writeHead(503, { 'content-type': 'application/json' }); return res.end('{"error":"overloaded"}'); }
         if ((req.headers.authorization || '').includes('GONE')) { res.writeHead(410, { 'content-type': 'application/json' }); return res.end('{"error":"retired"}'); }
@@ -1035,7 +1037,7 @@ test('the client\'s identity headers reach the upstream, its key and other heade
     assert.equal(seen['x-forwarded-for'], undefined);
 });
 
-test('a model with several keys rotates over them, skips a refused key, and hides the upstream\'s errors from users', async () => {
+test('a model with several keys keeps using the one that answers, skips a refused key, and hides the upstream\'s errors from users', async () => {
     const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey } });
     make('gpt-two', 'UP-A1, UP-A2\nUP-A3');
     make('gpt-mixed', 'DEAD-1 UP-OK');
@@ -1046,7 +1048,7 @@ test('a model with several keys rotates over them, skips a refused key, and hide
     const ask = (apiKey, model) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': apiKey }, body: { model, messages: [] } });
     const used = [];
     for (let i = 0; i < 3; i++) used.push((await ask(userKey, 'gpt-two')).json.auth);
-    assert.deepEqual(used.sort(), ['Bearer UP-A1', 'Bearer UP-A2', 'Bearer UP-A3']);
+    assert.equal(new Set(used).size, 1); // the key that answered stays in use
     // the refused key is tried once, then left alone while the other one works
     const before = upstreamHeaders.length;
     for (let i = 0; i < 3; i++) assert.equal((await ask(userKey, 'gpt-mixed')).json.auth, 'Bearer UP-OK');
@@ -1066,6 +1068,24 @@ test('a model with several keys rotates over them, skips a refused key, and hide
     const raw = await ask(ownerKey, 'gpt-dead');
     assert.equal(raw.status, 403);
     assert.match(raw.text, /out of quota/);
+});
+
+test('a key that answers stays in use, and a request moves to another key the moment it refuses without the user noticing', async () => {
+    db.providerModelsDb.createCustomProviderModel('codex', { id: 'gpt-stay', model: 'gpt-stay', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-S1 UP-S2 UP-S3' } });
+    const group = (await admin('POST', '/groups', { name: 'Stay', items: [{ provider: 'codex', modelId: 'gpt-stay' }] })).json.group;
+    const user = (await admin('POST', '/users', { username: 'stay', password: 'stay-password-1', role: 'api', groupId: group.id })).json.user;
+    const userKey = db.apiKeysDb.createApiKey(user.id, 'v1').apiKey;
+    const ask = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': userKey }, body: { model: 'gpt-stay', messages: [] } });
+    const first = [];
+    for (let i = 0; i < 4; i++) first.push((await ask()).json.auth);
+    assert.equal(new Set(first).size, 1);
+    brokenKeys.add(first[0].slice(7)); // the key that was serving starts to refuse
+    const moved = await ask();
+    assert.equal(moved.status, 200); // the same request went on to another key
+    assert.notEqual(moved.json.auth, first[0]);
+    const after = [];
+    for (let i = 0; i < 3; i++) after.push((await ask()).json.auth);
+    assert.deepEqual(after, [moved.json.auth, moved.json.auth, moved.json.auth]); // and stays there
 });
 
 // ---- the bot's admin panel ---------------------------------------------------------------------------------------------
@@ -1572,7 +1592,7 @@ test('bot: /status puts the models of one family together, Claude from smaller t
     assert.match(shown(), /claude-opus-5-5<\/code>[^\n]*\n\n🔴 <code>deepseek-v4-pro/); // a blank line between families
 });
 
-test('a failing record is out for 120 s for everyone; then one request checks it', async () => {
+test('a failing record is out for 120 s for everyone; the record that answered stays in use, and when it refuses the failing one is checked', async () => {
     const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'warm-up' } });
     make('warm#1', 'SICK-1 SICK-2');
     make('warm#2', 'UP-W');
@@ -1588,12 +1608,15 @@ test('a failing record is out for 120 s for everyone; then one request checks it
     Date.now = () => real() + 121_000;
     try {
         for (let i = 0; i < 3; i++) assert.equal((await ask()).status, 200);
-        assert.equal(sick() - before, 2); // after 120 s exactly one request went to check it, and it is out again
+        assert.equal(sick() - before, 1); // the record that answers stays first, the sick one is not bothered
+        brokenKeys.add('UP-W'); // the record in use refuses: the request goes on to the other one, which is checked again now that its 120 s are over
+        assert.equal((await ask()).status, 503); // nothing answers now: the last provider's status
+        assert.ok(sick() - before >= 2);
     }
-    finally { Date.now = real; }
+    finally { Date.now = real; brokenKeys.delete('UP-W'); }
 });
 
-test('one public model on several records (providers): they take turns, a failing one is skipped, an exact "#N" id uses only its record', async () => {
+test('one public model on several records (providers): the one that answers stays in use, a failing one is skipped, an exact "#N" id uses only its record', async () => {
     const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id, config: { baseUrl: `${upstreamUrl}/v1`, apiKey, upstreamId: 'multi-prov' } });
     make('multi-prov#1', 'UP-P1');
     make('multi-prov#2', 'UP-P2');
@@ -1606,7 +1629,8 @@ test('one public model on several records (providers): they take turns, a failin
     const ask = (model) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model, messages: [] } });
     const used = [];
     for (let i = 0; i < 6; i++) used.push((await ask('multi-prov')).json.auth);
-    assert.deepEqual([...new Set(used)].sort(), ['Bearer UP-P1', 'Bearer UP-P2', 'Bearer UP-P4']); // both providers take turns
+    assert.equal(new Set(used).size, 1); // the provider that answered stays in use
+    assert.ok(['Bearer UP-P1', 'Bearer UP-P2', 'Bearer UP-P4'].includes(used[0]));
     for (let i = 0; i < 4; i++) assert.equal((await ask('multi-dead')).json.auth, 'Bearer UP-P3'); // the dead one never reaches the user
     assert.equal((await ask('multi-prov#2')).json.auth, 'Bearer UP-P2');
     const models = (await call('GET', '/v1/models', { headers: { 'x-api-key': key } })).json.data.map((item) => item.id);
