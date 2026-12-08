@@ -55,6 +55,8 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `REF_ON` | on | `0` turns the referral rewards off (see Telegram's rules below) |
 | `GITHUB_BONUS` | 5000000 | tokens for `/github` (a GitHub account 12+ months old, proven by a personal code in its bio; one GitHub account = one bonus); `0` turns it off |
 | `GITHUB_MONTHS` | 12 | minimum GitHub account age, for `/github` and for the website key (which needs a GitHub account with a personal code in its bio; one GitHub account = one key) |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | none | a GitHub OAuth app turns on «Войти через GitHub» on the site (callback `<SITE_URL>/auth/github/callback`, no scopes); a returning GitHub account gets a new key, the old one stops. Without them the site uses the code-in-bio way |
+| `POW_BITS` | 18 | difficulty of the browser puzzle behind the website sign-up without OAuth |
 | `GITHUB_TOKEN` | – | optional GitHub token (raises the 60/h unauthenticated limit) |
 | `WEBHOOK_URL` / `WEBHOOK_SECRET` / `WEBHOOK_PORT` | none / none / 8788 | webhook instead of long polling (see below) |
 

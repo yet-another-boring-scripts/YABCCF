@@ -655,7 +655,7 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         solReady = true;
     }
     const calls = [];
-    const state = { clock: Date.now(), failBalance, uid: 0, github: {}, byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
+    const state = { clock: Date.now(), failBalance, uid: 0, github: {}, oauth: {}, oauthSeen: [], byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
@@ -682,6 +682,15 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         if (String(url).includes('/api/admin/byok')) { // the server side of "bring your key" is tested in yabccf-api.test.mjs; here the bot talks to a stand-in
             state.byokCalls.push([init.method, String(url).split('/api/admin')[1], init.body ? JSON.parse(init.body) : null]);
             return state.byokReply(init.method, String(url));
+        }
+        if (String(url) === 'https://github.com/login/oauth/access_token') { // OAuth: a code (state.oauth[code] = a profile) becomes a token that names the same profile
+            const body = JSON.parse(init.body);
+            state.oauthSeen.push(body);
+            return Response.json(state.oauth[body.code] && body.client_secret === 'sec' ? { access_token: `tok-${body.code}` } : { error: 'bad_verification_code' });
+        }
+        if (String(url) === 'https://api.github.com/user') {
+            const profile = state.oauth[String(init.headers.authorization).replace('Bearer tok-', '')];
+            return profile ? Response.json(profile) : Response.json({ message: 'Bad credentials' }, { status: 401 });
         }
         if (String(url).startsWith('https://api.github.com/users/')) {
             const user = state.github[String(url).split('/users/')[1].toLowerCase()];
@@ -2047,8 +2056,73 @@ test('site: pages, API and the security headers over real HTTP', async () => {
     finally { server.close(); }
 });
 
+test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a new key for a returning account', async () => {
+    const w = world({ GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'sec', SITE_URL: 'https://site.example' });
+    await w.bot.prepare();
+    w.bot.store.kv.set('webid', 500); // the server's accounts outlive a world: keep these names apart from the other web test
+    const created = (days) => new Date(w.state.clock - days * 86_400_000).toISOString();
+    w.state.oauth = {
+        c1: { id: 31, login: 'Veteran', type: 'User', created_at: created(500) },
+        young: { id: 32, login: 'young', type: 'User', created_at: created(30) },
+        corp: { id: 33, login: 'corp', type: 'Organization', created_at: created(900) },
+        tg: { id: 34, login: 'tguser', type: 'User', created_at: created(500) },
+    };
+    const server = (await import('node:http')).createServer(siteListener(w.bot.site));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const api = async (route, body) => { const res = await fetch(`${url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: res.status, ...(await res.json()) }; };
+    // the whole trip: /auth/github -> GitHub -> callback (state must match the cookie) -> a ticket the page turns into a key
+    const login = async (code, { state } = {}) => {
+        const start = await fetch(`${url}/auth/github`, { redirect: 'manual' });
+        assert.equal(start.status, 302);
+        const target = new URL(start.headers.get('location'));
+        assert.deepEqual([target.origin + target.pathname, target.searchParams.get('client_id'), target.searchParams.get('redirect_uri')], ['https://github.com/login/oauth/authorize', 'cid', 'https://site.example/auth/github/callback']);
+        const cookie = start.headers.get('set-cookie');
+        assert.match(cookie, /^gh_state=[0-9a-f]{32}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=600; Secure$/);
+        const back = await fetch(`${url}/auth/github/callback?code=${code}&state=${state ?? target.searchParams.get('state')}`, { redirect: 'manual', headers: { cookie: cookie.split(';')[0] } });
+        assert.equal(back.status, 302);
+        const ticket = /^\.\.\/\.\.\/#gh=([0-9a-f]{32})$/.exec(back.headers.get('location'))[1];
+        const first = await api('/api/github-ticket', { t: ticket });
+        assert.equal((await api('/api/github-ticket', { t: ticket })).status, 400); // a ticket works once
+        return first;
+    };
+    try {
+        assert.equal((await (await fetch(`${url}/api/info`)).json()).github, true);
+        const first = await login('c1');
+        assert.match(first.key, /^ck_[0-9a-f]{64}$/);
+        assert.equal(first.again, undefined);
+        assert.deepEqual(w.state.oauthSeen[0], { client_id: 'cid', client_secret: 'sec', code: 'c1', redirect_uri: 'https://site.example/auth/github/callback' });
+        assert.equal((await ask(first.key, 'tokens:1000')).status, 200);
+        assert.equal((await w.bot.site.account(first.key)).balance, TIERS[1].grant - 1000);
+        // the same GitHub account again: a new key, the old one stops, the balance stays
+        const again = await login('c1');
+        assert.equal(again.again, true);
+        assert.notEqual(again.key, first.key);
+        assert.equal((await ask(first.key, 'hi')).status, 401);
+        assert.equal((await ask(again.key, 'hi')).status, 200);
+        assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0').n, 1); // still one web account
+        // refusals reach the page as an error, with no account made
+        assert.match((await login('young')).error, /меньше 12 месяцев/);
+        assert.match((await login('corp')).error, /не организация/);
+        assert.match((await login('nope')).error, /не подтвердил/);
+        w.bot.store.kv.set(`github:${(await import('node:crypto')).createHash('sha256').update('34').digest('hex').slice(0, 32)}`, 9001); // that GitHub account took the Telegram bonus
+        assert.match((await login('tg')).error, /уже получил/);
+        assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0').n, 1);
+        // a callback without our cookie (or with another state) is refused before GitHub is asked
+        const seen = w.state.oauthSeen.length;
+        const stray = await fetch(`${url}/auth/github/callback?code=c1&state=${'0'.repeat(32)}`, { redirect: 'manual' });
+        const ticket = /#gh=([0-9a-f]{32})/.exec(stray.headers.get('location'))[1];
+        assert.match((await api('/api/github-ticket', { t: ticket })).error, /не получился/);
+        assert.equal(w.state.oauthSeen.length, seen);
+        assert.equal((await api('/api/github-ticket', { t: 'x' })).status, 400);
+        // with OAuth on, the bio-code way is closed
+        await assert.rejects(w.bot.site.signup('1.2.3', '0', 'octo', 'a'.repeat(32)), /Вход только через GitHub/);
+    }
+    finally { server.close(); }
+});
+
 test('site: a web account (proof of work, no Telegram), check-in, a new key, status and tiers', async () => {
-    const w = world({ SITE_PRICE_RUB: '550', SITE_SLOT_PRICE_RUB: '50', SITE_URL: 'https://site.example/pay' });
+    const w = world({ SITE_PRICE_RUB: '550', SITE_SLOT_PRICE_RUB: '50', SITE_URL: 'https://site.example/pay', POW_BITS: '16' });
     await w.bot.prepare();
     const { site } = w.bot;
     const session = 'a'.repeat(32);
@@ -2067,7 +2141,6 @@ test('site: a web account (proof of work, no Telegram), check-in, a new key, sta
     await assert.rejects(sign('newbie'), /меньше 12 месяцев/);
     w.state.github.corp = { id: 22, login: 'corp', type: 'Organization', created_at: created(900), bio: null };
     await assert.rejects(sign('corp'), /не организация/);
-    await admin('GET', '/users'); // the proofs of work block the loop for seconds: keep the server connection from timing out
     w.state.github.octo = { id: 20, login: 'Octo', type: 'User', created_at: created(500), bio: null };
     const asked = await sign('octo');
     assert.match(asked.code, /^yabccf-[0-9a-f]{8}$/);

@@ -111,7 +111,7 @@ export function configFromEnv(env = process.env) {
         promptOn: true,
         // Perks: a word that must stand in the person's name (and, for the promo, in the bio); the owner sets them in the environment
         perkNameMark: env.PERK_NAME_MARK || null, perkBioMark: env.PERK_BIO_MARK || null, promoTokens: 30_000_000,
-        githubTokens: int('GITHUB_BONUS', 5_000_000), githubMonths: int('GITHUB_MONTHS', 12), githubToken: env.GITHUB_TOKEN || null, // one-time bonus for a GitHub account at least `githubMonths` old; 0 = off; the token only lifts GitHub's rate limit
+        githubTokens: int('GITHUB_BONUS', 5_000_000), githubMonths: int('GITHUB_MONTHS', 12), githubToken: env.GITHUB_TOKEN || null, powBits: int('POW_BITS', 18), githubClientId: env.GITHUB_CLIENT_ID || null, githubClientSecret: env.GITHUB_CLIENT_SECRET || null, // one-time bonus for a GitHub account at least `githubMonths` old; 0 = off; the token only lifts GitHub's rate limit
         boostChats: (env.BOOST_CHATS || '').split(',').map((name) => name.trim()).filter(Boolean), // groups/channels where a boost counts; the bot must be an admin there
         boostTier5From: env.BOOST_TIER5_FROM === undefined || env.BOOST_TIER5_FROM === '' ? 3 : int('BOOST_TIER5_FROM', 3), // boosts: 1..from-1 = tier 4, from and more = tier 5
         richOn: env.RICH_MESSAGES !== '0', // rich messages (Bot API 10); "0" = plain messages only
@@ -925,6 +925,31 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const opens = new Date(user.created); opens.setUTCMonth(opens.getUTCMonth() + config.githubMonths);
         return opens.getTime();
     }
+    const oauthOn = () => Boolean(config.githubClientId && config.githubClientSecret && config.siteUrl);
+    const oauthCallback = () => `${config.siteUrl.replace(/\/+$/, '')}/auth/github/callback`;
+    const webFail = (message, status = 400) => Object.assign(new Error(message), { status });
+    /** Throws unless the hour's cap and the switch allow a new web account. */
+    const webOpen = () => { if (!config.signups || store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0 AND first_seen > ?', now() - 3600_000).n >= 20) throw webFail('Новые аккаунты сейчас не выдаются, попробуй попозже', 429); };
+    /** The id of whoever already got a key or the bonus for this GitHub account (0 = nobody); throws when the account does not qualify. */
+    function webOwner(user) {
+        if (user.type !== 'User') throw webFail('Нужен личный аккаунт GitHub, не организация');
+        const opens = githubOpens(user);
+        if (opens) throw webFail(`Аккаунту ${user.login} меньше ${config.githubMonths} месяцев (создан ${day(user.created)}); подойдёт с ${day(opens)}`);
+        return Number(store.kv.get(githubUsedKey(user.id)) ?? 0);
+    }
+    /** A new web account for a GitHub user that webOwner() let through; returns its key. */
+    async function webAccount(user) {
+        webOpen();
+        const id = -(Number(store.kv.get('webid') ?? 0) + 1);
+        store.kv.set('webid', -id);
+        store.run('INSERT INTO people (tg_id, name, first_seen) VALUES (?, ?, ?)', id, 'web', now());
+        if (!(await ensureAccount(person(id)))) { store.run('DELETE FROM people WHERE tg_id = ?', id); throw webFail('Набор закрыт: ключи закончились', 429); }
+        promote(id, 1);
+        store.kv.set(githubUsedKey(user.id), id);
+        store.run('UPDATE people SET github_id = ?, github_login = ? WHERE tg_id = ?', user.id, user.login, id);
+        await settle(id);
+        return issueKey(person(id));
+    }
     const githubWebCode = (login, session) => `yabccf-${createHash('sha256').update(`${githubSecret()}:web:${login.toLowerCase()}:${session}`).digest('hex').slice(0, 8)}`; // bound to the browser's secret: a code seen in somebody's bio opens nothing
     async function githubCommand(p, text) {
         const t = L(p), f = (n) => fmt(n, isEn(p)), months = config.githubMonths;
@@ -996,7 +1021,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         store.run('UPDATE people SET key_hash = ? WHERE tg_id = ?', hashOf(made), p.tg_id);
         return made;
     }
-    const POW_BITS = 18;
+    const POW_BITS = config.powBits;
     const powSecret = randomBytes(32);
     const powMac = (body) => createHash('sha256').update(powSecret).update(body).digest('hex').slice(0, 32);
     const usedChallenges = new Set();
@@ -1035,41 +1060,46 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
             return { key: await issueKey(p) };
         }),
-        /** A web account: no Telegram needed, but a GitHub account (old enough, proved by a code in its bio) and one account per GitHub login. A small proof of work (a challenge from `challenge()`) and an hourly cap keep bots out. */
+        /** A web account needs a GitHub account (personal, old enough) and gives one key per GitHub account. With OAuth set up the way in is githubLogin; without it a personal code in the GitHub bio proves the account, behind a small proof of work (a challenge from `challenge()`). */
         challenge: () => { const body = `${now()}.${randomBytes(8).toString('hex')}`; return { c: `${body}.${powMac(body)}`, bits: POW_BITS }; },
         signup: (c, nonce, loginText, session) => exclusive(async () => {
-            const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+            if (oauthOn()) throw webFail('Вход только через GitHub: нажми «Войти через GitHub»');
             const login = String(loginText ?? '').trim().replace(/^https?:\/\/github\.com\//i, '').replace(/^@/, '').replace(/\/+$/, '');
-            if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) || !/^[0-9a-f]{16,64}$/.test(String(session))) throw fail('Логин GitHub выглядит неверно');
+            if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/.test(login) || !/^[0-9a-f]{16,64}$/.test(String(session))) throw webFail('Логин GitHub выглядит неверно');
             const [at, rand, mac] = String(c ?? '').split('.');
-            if (!mac || mac !== powMac(`${at}.${rand}`) || now() - Number(at) > 600_000 || usedChallenges.has(c)) throw Object.assign(new Error('Задача устарела, обнови страницу'), { status: 400 });
-            if (zeroBits(createHash('sha256').update(`${c}:${nonce}`).digest()) < POW_BITS) throw Object.assign(new Error('Проверка не пройдена'), { status: 400 });
+            if (!mac || mac !== powMac(`${at}.${rand}`) || now() - Number(at) > 600_000 || usedChallenges.has(c)) throw webFail('Задача устарела, обнови страницу');
+            if (zeroBits(createHash('sha256').update(`${c}:${nonce}`).digest()) < POW_BITS) throw webFail('Проверка не пройдена');
             if (usedChallenges.size > 5000) usedChallenges.clear();
             usedChallenges.add(c);
-            if (!config.signups || store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0 AND first_seen > ?', now() - 3600_000).n >= 20) throw Object.assign(new Error('Новые аккаунты сейчас не выдаются, попробуй позже'), { status: 429 });
+            webOpen();
             const user = await githubUser(login, 0.5);
-            if (user.error === 'none') throw fail('Такого аккаунта на GitHub нет');
-            if (user.error) throw fail('GitHub сейчас не отвечает, попробуй чуть позже', 503);
-            if (user.type !== 'User') throw fail('Нужен личный аккаунт GitHub, не организация');
-            const opens = githubOpens(user);
-            if (opens) throw fail(`Аккаунту ${user.login} меньше ${config.githubMonths} месяцев (создан ${day(user.created)}); подойдёт с ${day(opens)}`);
-            if (store.kv.get(githubUsedKey(user.id))) throw fail('Этот аккаунт GitHub уже получил ключ', 409);
+            if (user.error === 'none') throw webFail('Такого аккаунта на GitHub нет');
+            if (user.error) throw webFail('GitHub сейчас не отвечает, попробуй чуть позже', 503);
+            if (webOwner(user)) throw webFail('Этот аккаунт GitHub уже получил ключ', 409);
             const code = githubWebCode(user.login, session);
             if (!user.bio.includes(code)) return { code, login: user.login }; // no key yet: the page shows what to put into the bio
-            const id = -(Number(store.kv.get('webid') ?? 0) + 1);
-            store.kv.set('webid', -id);
-            store.run('INSERT INTO people (tg_id, name, first_seen) VALUES (?, ?, ?)', id, 'web', now());
-            const p = person(id);
-            if (!(await ensureAccount(p))) { store.run('DELETE FROM people WHERE tg_id = ?', id); throw Object.assign(new Error('Набор закрыт: ключи закончились'), { status: 429 }); }
-            promote(id, 1);
-            store.kv.set(githubUsedKey(user.id), id);
-            store.run('UPDATE people SET github_id = ?, github_login = ? WHERE tg_id = ?', user.id, user.login, id);
-            await settle(id);
-            return { key: await issueKey(person(id)) };
+            return { key: await webAccount(user) };
+        }),
+        /** Is "Войти через GitHub" set up (an OAuth app: GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET, and the site address for the callback). */
+        githubOn: oauthOn,
+        githubAuthUrl: (state) => `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id: config.githubClientId, redirect_uri: oauthCallback(), state })}`,
+        /** The visitor came back from GitHub with `code`: a new web account for a new GitHub account, a new key (the old one stops) for one that has an account already. */
+        githubLogin: (code) => exclusive(async () => {
+            const headers = { accept: 'application/json', 'user-agent': 'yabccf-bot' };
+            const token = (await (await fetchImpl('https://github.com/login/oauth/access_token', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ client_id: config.githubClientId, client_secret: config.githubClientSecret, code, redirect_uri: oauthCallback() }), signal: AbortSignal.timeout(10_000) }).catch(() => null))?.json().catch(() => null))?.access_token;
+            if (!token) throw webFail('GitHub не подтвердил вход, нажми кнопку ещё раз');
+            const res = await fetchImpl('https://api.github.com/user', { headers: { ...headers, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+            const data = res?.ok ? await res.json().catch(() => null) : null; // the token has no scopes and is dropped here
+            if (!data?.id || !data.created_at) throw webFail('GitHub сейчас не отвечает, попробуй чуть позже', 503);
+            const user = { id: data.id, login: data.login, type: data.type, created: Date.parse(data.created_at) };
+            const owner = webOwner(user);
+            if (owner < 0 && person(owner)?.account_id) return { key: await issueKey(person(owner)), again: true };
+            if (owner) throw webFail('Этот аккаунт GitHub уже получил ключ', 409);
+            return { key: await webAccount(user) };
         }),
         status: () => { const saved = lastStatus(); return saved ? { at: saved.at, rows: grouped(saved.rows).map((row) => ({ model: row.model, tier: minTierOf(row.model), ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0 })) } : null; },
         /** What the public page shows before anyone logs in: the address, the default model and the prices. */
-        catalog: () => ({ url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, prices: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) }),
+        catalog: () => ({ github: oauthOn(), url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, prices: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) }),
         tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
         /** A payment page for one product; returns its address. */
         order: (key, productKey) => exclusive(async () => {

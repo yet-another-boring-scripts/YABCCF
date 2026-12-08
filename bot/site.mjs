@@ -1,6 +1,8 @@
 // The website of the keys bot: pay in roubles (cisPay) with the API key as the login, so people can still pay when the bot is gone.
 // One small HTTP listener; the host's Caddy forwards a secret path prefix to it, so every link here is relative. No cookies, no
-// sessions: each call carries the key, which is only used to find the account (bot.site, keys-bot.mjs).
+// sessions: each call carries the key, which is only used to find the account (bot.site, keys-bot.mjs). The one cookie is the
+// short-lived state of "Войти через GitHub" (OAuth); its result reaches the page as a one-time ticket, never as a key in a URL.
+import { randomBytes } from 'node:crypto';
 import { legacyToRich } from './rich.mjs';
 
 const BODY_LIMIT = 100_000;
@@ -86,7 +88,7 @@ async function pow(){
 }
 const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),(b)=>b.toString(16).padStart(2,'0')).join('');
 let sess=localStorage.getItem('ghs');if(!sess){sess=hex();localStorage.setItem('ghs',sess)}
-const openGh=()=>{if($('auth').open)$('auth').close();say('');$('glogin').value=localStorage.getItem('ghl')||'';$('gh').showModal();$('glogin').focus()};
+const openGh=()=>{if(info&&info.github){location.href='auth/github';return}if($('auth').open)$('auth').close();say('');$('glogin').value=localStorage.getItem('ghl')||'';$('gh').showModal();$('glogin').focus()};
 async function signup(){
   const login=$('glogin').value.trim();localStorage.setItem('ghl',login);
   say('Проверяю GitHub…');
@@ -166,7 +168,7 @@ function drawInfo(){
   const plans=$('plans');plans.textContent='';
   const start=['Вход через GitHub, без Telegram и карты'];
   if(first){if(first.grant)start.push(fmt(first.grant)+' токенов сразу');if(first.checkin)start.push(fmt(first.checkin)+' токенов в день за чекин');start.push('запросов одновременно: '+first.concurrent)}
-  const go=el('button',{type:'button','class':'btn ghost wide'},'Получить ключ');go.onclick=openGh;
+  const go=el('button',{type:'button','class':'btn ghost wide'},info.github?'Войти через GitHub':'Получить ключ');go.onclick=openGh;
   plans.append(el('div',{'class':'plan'},el('h3',{},'Старт'),el('p',{'class':'note'},'Чтобы попробовать.'),el('div',{'class':'price'},'0 ₽'),el('ul',{'class':'ticks'},...start.map((s)=>el('li',{},s))),go));
   for(const p of info.prices||[]){const b=el('button',{type:'button','class':'btn wide'},'Войти и оплатить');b.onclick=openAuth;
     plans.append(el('div',{'class':'plan'+(p.id==='unlimited'?' hot':'')},el('h3',{},p.title),el('p',{'class':'note'},p.note),el('div',{'class':'price'},fmt(p.rub)+' ₽',el('small',{},' / '+info.days+' дн.')),el('ul',{'class':'ticks'},el('li',{},'оплата картой или СБП в рублях'),el('li',{},'включается сразу после оплаты')),b))}
@@ -196,13 +198,20 @@ for(const id of ['b-login','h-login'])$(id).onclick=openAuth;
 for(const id of ['b-new','h-new'])$(id).onclick=openGh;
 $('b-out').onclick=logout;
 
+const ticket=/^#gh=([0-9a-f]{32})$/.exec(location.hash);
+if(ticket){
+  history.replaceState(null,'',location.pathname+location.search);
+  say('Проверяю вход через GitHub…');
+  call('api/github-ticket',{t:ticket[1]}).then(async(r)=>{key=r.key;sessionStorage.setItem('key',key);showFresh(r.again?'Новый ключ готов, старый больше не работает':'Твой ключ готов');await show(true)}).catch((e)=>say(e.message,'bad'));
+}
 (async()=>{
   info=await call('api/info').catch(()=>null);
+  if(info&&info.github)for(const id of ['b-new','h-new','dnew'])$(id).textContent='Войти через GitHub';
   if(info)drawInfo();
   const st=await call('api/status').catch(()=>null);
   rows=st&&st.rows?st.rows:[];
   drawFacts(st);drawModels();
-  if(key){$('key').value=key;show(false)}
+  if(key&&!ticket){$('key').value=key;show(false)}
 })();
 })();`;
 
@@ -279,6 +288,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
         if (hits.size > 5000) for (const [key, value] of hits) if (!value.some((at) => at > now() - 60_000)) hits.delete(key);
         return list.length > max;
     };
+    const tickets = new Map(); // ticket -> { at, result }: what a GitHub login ended with, taken once by the page
     const send = (res, code, type, body, extra = {}) => res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, ...SECURITY, ...extra }).end(body);
     const json = (res, code, data) => send(res, code, 'application/json', JSON.stringify(data));
     const readBody = (req) => new Promise((resolve, reject) => {
@@ -300,17 +310,41 @@ export function siteListener(bot, { now = Date.now } = {}) {
                 if (path === '/api/status') return json(res, 200, bot.status() ?? { at: 0, rows: [] });
                 if (path === '/api/challenge') { if (limited(ip, 60)) return json(res, 429, { error: 'Слишком часто' }); return json(res, 200, bot.challenge()); }
                 if (path === '/api/order-status') { if (limited(ip, 60)) return json(res, 429, { error: 'Слишком часто' }); return json(res, 200, { status: bot.orderStatus(new URL(req.url, 'http://x').searchParams.get('o')) }); }
+                if (path === '/auth/github' && bot.githubOn()) {
+                    if (limited(ip, 30)) return send(res, 429, 'text/plain', 'too many tries');
+                    const state = randomBytes(16).toString('hex');
+                    return res.writeHead(302, { location: bot.githubAuthUrl(state), 'set-cookie': `gh_state=${state}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600${bot.url().startsWith('https:') ? '; Secure' : ''}`, ...SECURITY }).end();
+                }
+                if (path === '/auth/github/callback' && bot.githubOn()) {
+                    if (limited(ip, 30)) return send(res, 429, 'text/plain', 'too many tries');
+                    const query = new URL(req.url, 'http://x').searchParams;
+                    const state = /(?:^|;\s*)gh_state=([0-9a-f]{32})/.exec(req.headers.cookie ?? '')?.[1];
+                    let result;
+                    if (!state || state !== query.get('state')) result = { error: 'Вход не получился: вернись на сайт и нажми кнопку ещё раз' };
+                    else if (!query.get('code')) result = { error: 'GitHub отменил вход' };
+                    else result = await bot.githubLogin(query.get('code')).catch((error) => ({ error: error.status < 500 ? error.message : 'GitHub сейчас не отвечает, попробуй чуть позже' }));
+                    for (const [id, ticket] of tickets) if (ticket.at < now() - 300_000) tickets.delete(id);
+                    const ticket = randomBytes(16).toString('hex');
+                    tickets.set(ticket, { at: now(), result });
+                    return res.writeHead(302, { location: `../../#gh=${ticket}`, 'set-cookie': 'gh_state=; Max-Age=0; Path=/', ...SECURITY }).end();
+                }
                 const page = pages(bot)[path === '/index.html' ? '/' : path];
                 return page ? send(res, 200, 'text/html', page) : send(res, 404, 'text/plain', 'not found');
             }
             if (req.method !== 'POST') return send(res, 405, 'text/plain', 'method not allowed');
             const raw = await readBody(req);
             if (path === '/hook') return bot.webhook(raw.toString('utf8'), req.headers['x-signature']) ? json(res, 200, { ok: true }) : json(res, 403, { error: 'bad signature' });
-            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup'].includes(path)) return send(res, 404, 'text/plain', 'not found');
+            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket'].includes(path)) return send(res, 404, 'text/plain', 'not found');
             // every visitor reaches us from the proxy's address, so these caps are shared by all visitors
             if (limited(ip, path === '/api/account' ? 120 : 30)) return json(res, 429, { error: 'Слишком много попыток, подожди минуту' });
             let body;
             try { body = JSON.parse(raw.toString('utf8')); } catch { return json(res, 400, { error: 'Нужен JSON' }); }
+            if (path === '/api/github-ticket') {
+                const ticket = tickets.get(String(body?.t));
+                tickets.delete(String(body?.t));
+                if (!ticket || ticket.at < now() - 300_000) return json(res, 400, { error: 'Вход устарел, нажми «Войти через GitHub» ещё раз' });
+                return ticket.result.error ? json(res, 400, { error: ticket.result.error }) : json(res, 200, ticket.result);
+            }
             if (path === '/api/signup') return json(res, 200, await bot.signup(body?.c, body?.nonce, body?.login, body?.s));
             const key = typeof body?.key === 'string' ? body.key.trim() : '';
             if (path === '/api/checkin') return json(res, 200, await bot.checkin(key));
