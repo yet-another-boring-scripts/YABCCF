@@ -321,6 +321,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
     let servedKey, tried = startedAt; // its key, and when that attempt began
     let errorText = '';
     const turnedDown = []; // records that refused what another record then answered: out for a while, so the next requests skip them
+    const prefill = Math.min(120_000, JSON.stringify(body).length * 0.06); // measured: ~400k tokens (1.6 MB) took 81 s to the first token, 200k took 11 s
     for (const [index, { record, key }] of keys.entries()) {
         served = record;
         servedKey = key;
@@ -329,7 +330,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
         const attempt = new AbortController();
         const giveUp = () => attempt.abort();
         controller.signal.addEventListener('abort', giveUp, { once: true });
-        const wait = body.stream === true ? STREAM_HEADER_WAIT : HEADER_WAIT;
+        const wait = (body.stream === true ? STREAM_HEADER_WAIT : HEADER_WAIT) + prefill; // a long context takes long to read before the first token
         const patience = same(lead, record, key) ? Math.max(wait, Math.min(60_000, 2.5 * lead.ms)) : wait; // the key that served before is waited for as long as it made us wait then (slow models)
         const timer = index < keys.length - 1 ? setTimeout(giveUp, patience) : null;
         try {
