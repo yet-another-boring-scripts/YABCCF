@@ -19,7 +19,7 @@ export function parseTokens(text) {
 }
 
 export function createAdmin(ctx) {
-    const { pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, restart, tickNow, keyName } = ctx;
+    const { pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, premiumIds, groupOf, describeProduct, refTiersOf, ownerId, restart, tickNow, keyName } = ctx;
     const startedAt = now();
     let sending = null; // the broadcast that is running, if any
 
@@ -82,6 +82,17 @@ export function createAdmin(ctx) {
         parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^[\w.#:-]{1,100}$/.test(name))) throw new Error('нужны id моделей через запятую'); return list; },
         write: (value) => { config.claudeModels = value ?? []; }, after: () => pushModels(),
     });
+    field('premium_models', {
+        title: 'Премиум-модели: только платная подписка (id вида premium/имя; с «claude» в имени идут по /messages)', optional: true, read: () => (config.premiumModels.length ? config.premiumModels.join(', ') : null),
+        parse: (text) => { const list = text.split(/[\s,]+/).filter(Boolean); if (!list.length || list.some((name) => !/^premium\/[\w.:-]{1,90}$/.test(name))) throw new Error('нужны id вида premium/имя через запятую'); return list; },
+        write: (value) => { config.premiumModels = value ?? []; }, after: () => pushModels(),
+    });
+    field('premium_daily', { title: 'Премиум: токенов в день на человека и модель (0 = без лимита)', read: () => config.premiumDaily, parse: (text) => { if (!/^\d+$/.test(text.trim())) throw new Error('нужно целое число от 0'); return Number(text); }, write: (value) => { config.premiumDaily = value; }, after: () => pushModels() });
+    field('ref_tiers', {
+        title: 'Рефералка: досрочный тир (тир=друзей, до тира 4; пусто = нет)', optional: true, read: () => (Object.keys(config.refTiers).length ? Object.entries(config.refTiers).map(([tier, need]) => `${tier}=${need}`).join(', ') : null),
+        parse: (text) => { try { return refTiersOf(text); } catch { throw new Error('нужно тир=друзей через запятую, тир от 2 до 4, например 2=1, 3=3, 4=6'); } },
+        write: (value) => { config.refTiers = value ?? {}; },
+    });
     field('signups', { title: 'Выдача новых ключей', toggle: true, read: () => config.signups, write: (value) => { config.signups = value; } });
     for (const [tier, spec] of Object.entries(TIERS)) {
         const tierField = (key, title, to = whole) => field(`t${tier}_${key}`, { title: `Тир ${tier}: ${title}`, optional: key === 'concurrent' && spec.concurrent === null, read: () => spec[key], parse: to, write: (value) => { spec[key] = value; }, after: key === 'concurrent' ? () => groupLimit(Number(tier)) : key === 'extra' ? () => pushModels() : undefined });
@@ -105,12 +116,14 @@ export function createAdmin(ctx) {
         const groups = (await api('GET', '/groups')).groups;
         for (const [tier, id] of Object.entries(groupIds)) {
             if (Number(tier) === 6) continue; // the top tier carries no promo prompt
-            const group = groups.find((item) => item.id === id);
-            if (group && (group.systemPrompt ?? null) !== want) await api('PATCH', `/groups/${id}`, { systemPrompt: want });
+            for (const target of [id, premiumIds[tier]]) {
+                const group = groups.find((item) => item.id === target);
+                if (group && (group.systemPrompt ?? null) !== want) await api('PATCH', `/groups/${target}`, { systemPrompt: want });
+            }
         }
     }
     async function groupLimit(tier) {
-        if (groupIds[tier]) await api('PATCH', `/groups/${groupIds[tier]}`, { limits: { concurrent: TIERS[tier].concurrent } });
+        for (const id of [groupIds[tier], premiumIds[tier]]) if (id) await api('PATCH', `/groups/${id}`, { limits: { concurrent: TIERS[tier].concurrent } });
     }
     async function change(adminId, id, value) {
         FIELDS[id].write(value);
@@ -250,7 +263,7 @@ export function createAdmin(ctx) {
 
     function paysScreen() {
         const list = store.all('SELECT * FROM payments ORDER BY id DESC LIMIT 10');
-        const lines = list.map((pay) => `№${pay.id} · ${pay.status} · ${esc(PRODUCTS[pay.product]?.title ?? pay.product)} · ${pay.amount} ${pay.provider === 'cispay' ? '₽' : '⭐'} · id ${pay.tg_id} · ${day(pay.created)}`);
+        const lines = list.map((pay) => `№${pay.id} · ${pay.status} · ${esc(describeProduct(pay.product))} · ${pay.amount} ${pay.provider === 'cispay' ? '₽' : '⭐'} · id ${pay.tg_id} · ${day(pay.created)}`);
         const rows = list.filter((pay) => pay.status === 'pending').map((pay) => [button(`Засчитать №${pay.id}`, `adm:payok:${pay.id}`), button(`Отменить №${pay.id}`, `adm:paycancel:${pay.id}`)]);
         rows.push(back());
         return { text: list.length ? `💰 <b>Последние платежи</b>\n\n${lines.join('\n')}\n\n«Засчитать» включает доступ без проверки оплаты: только если деньги точно пришли.` : '💰 Платежей пока нет.', rows };
@@ -266,7 +279,7 @@ export function createAdmin(ctx) {
             const mine = Object.keys(FIELDS).filter((id) => id.startsWith(`t${tier}_`));
             rows.push(mine.map((id) => button(`Т${tier} ${id.split('_')[1] === 'grant' ? 'награда' : id.split('_')[1] === 'checkin' ? 'чекин' : id.split('_')[1] === 'weekly' ? 'неделя' : id.split('_')[1] === 'extra' ? 'доп. модели' : 'потоки'}`, `adm:set:${id}`)));
         }
-        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Обязательные каналы (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models'), button(`Фронтир, тир 4+ (${config.frontierModels.length})`, 'adm:set:frontier_models')], [button(`Anthropic-модели (${config.claudeModels.length})`, 'adm:set:claude_models')]);
+        rows.push([button(`Дней до тира 2: ${config.tier2Days}`, 'adm:set:tier2_days'), button(`Обязательные каналы (${config.channels.length})`, 'adm:set:channels')], [button(`Доп. модели (${config.extraModels.length})`, 'adm:set:extra_models'), button(`Фронтир, тир 4+ (${config.frontierModels.length})`, 'adm:set:frontier_models')], [button(`Anthropic-модели (${config.claudeModels.length})`, 'adm:set:claude_models')], [button(`Премиум-модели (${config.premiumModels.length})`, 'adm:set:premium_models'), button(`Премиум: квота ${fmt(config.premiumDaily)}/день`, 'adm:set:premium_daily')]);
         rows.push(back());
         return { text: `⚙️ <b>Тиры и лимиты</b>\n\n${lines.join('\n')}\n\nИзменение «потоков» сразу уходит в группу на сервере. Награды и чекины действуют на следующие выдачи, у тех, кто уже получил, ничего не меняется.`, rows };
     }
@@ -306,12 +319,12 @@ export function createAdmin(ctx) {
         const status = await api('GET', '/status').catch(() => null);
         const groups = status ? (await api('GET', '/groups').catch(() => ({ groups: [] }))).groups : [];
         const queued = store.one('SELECT COUNT(*) AS n FROM people WHERE pending_add > 0 OR pending_set IS NOT NULL').n;
-        const unsynced = store.all('SELECT * FROM people WHERE account_id IS NOT NULL').filter((p) => p.synced_group !== groupIds[tierOf(p)] || p.synced_slots !== slotsOf(p.tg_id)).length;
+        const unsynced = store.all('SELECT * FROM people WHERE account_id IS NOT NULL').filter((p) => p.synced_group !== groupOf(p) || p.synced_slots !== slotsOf(p.tg_id)).length;
         const text = [
             '🛠 <b>Сервер</b>',
             status ? `YABCCF: на связи (${esc(config.serverUrl)}), Production ${status.enabled ? 'включён' : '<b>ВЫКЛЮЧЕН</b>'}` : `YABCCF: <b>не отвечает</b> (${esc(config.serverUrl)})`,
             `Модель: ${esc(config.provider)}/${esc(config.modelId)}`,
-            ...groups.filter((group) => Object.values(groupIds).includes(group.id)).map((group) => `• ${esc(group.name)}: одновременно ${group.limits?.concurrent ?? '∞'}${group.limits?.useBalance ? ', со списанием баланса' : ', без лимита токенов'}`),
+            ...groups.filter((group) => [...Object.values(groupIds), ...Object.values(premiumIds)].includes(group.id)).map((group) => `• ${esc(group.name)}: одновременно ${group.limits?.concurrent ?? '∞'}${group.limits?.useBalance ? ', со списанием баланса' : ', без лимита токенов'}`),
             `Зачислений в очереди: ${queued} · людей с неверной группой: ${unsynced}`,
         ].join('\n');
         return { text, rows: [[button('🔄 Прогнать тик сейчас', 'adm:tick'), button('♻️ Перепроверить группы', 'adm:resync')], [button('🔁 Перезапустить бота', 'adm:restart')], back()] };
@@ -342,6 +355,7 @@ export function createAdmin(ctx) {
                 [button(config.refOn ? '⏸ Выключить' : '▶️ Включить', 'adm:set:ref_on')],
                 [button(`Пригласившему: ${fmt(config.refInviter)}`, 'adm:set:ref_inviter'), button(`Приглашённому: ${fmt(config.refInvited)}`, 'adm:set:ref_invited')],
                 [button(`Часов: ${config.refHours}`, 'adm:set:ref_hours'), button(`Лимит друзей: ${config.refMax}`, 'adm:set:ref_max')],
+                [button(`Досрочный тир: ${Object.entries(config.refTiers).map(([tier, need]) => `${need}→${tier}`).join(' ') || 'нет'}`, 'adm:set:ref_tiers')],
                 back(),
             ],
         };

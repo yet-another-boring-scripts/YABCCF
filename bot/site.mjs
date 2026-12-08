@@ -37,7 +37,7 @@ input{width:100%;height:40px;padding:0 12px;border:1px solid var(--line2);border
 td{padding:13px 18px;border-top:1px solid var(--line);font-size:14px;white-space:nowrap}tbody tr:first-child td{border-top:0}tbody tr:hover td{background:var(--raise)}td code{font:14px var(--mono);white-space:normal;overflow-wrap:anywhere}td.n,th.n{text-align:right}td.n{font-family:var(--mono);color:var(--dim)}td.empty{padding:28px;text-align:center;color:var(--dim)}
 .dot{width:8px;height:8px;border-radius:50%;background:var(--ok);display:inline-block;flex:none}.dot.mid{background:var(--warn)}.dot.off{background:var(--bad)}.st{display:inline-flex;align-items:center;gap:8px;color:var(--dim)}
 .badge{display:inline-block;padding:1px 9px;border:1px solid var(--line2);border-radius:999px;font:12px/1.7 var(--mono);color:var(--dim)}
-.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.plan{display:flex;flex-direction:column;padding:26px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.plan.hot{border-color:var(--accent)}.plan h3{margin:0 0 4px;font-size:16px;font-weight:650}.plan .note{margin:0 0 18px;color:var(--dim);font-size:14px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 12px}.plan input{margin:0 0 14px}.plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px}.plan{display:flex;flex-direction:column;padding:26px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.plan.hot{border-color:var(--accent)}.plan h3{margin:0 0 4px;font-size:16px;font-weight:650}.plan .note{margin:0 0 18px;color:var(--dim);font-size:14px}
 .price{margin:0 0 20px;font-size:38px;line-height:1;letter-spacing:-.04em;font-weight:650}.price small{font-size:14px;font-weight:400;letter-spacing:0;color:var(--dim)}.ticks{margin:0 0 24px;padding:0;list-style:none;flex:1;font-size:14px;color:var(--dim)}.ticks li{padding:5px 0 5px 24px;position:relative}.ticks li::before{content:"";position:absolute;left:4px;top:9px;width:5px;height:10px;border:solid var(--accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .qs{display:grid;grid-template-columns:5fr 7fr;gap:40px;align-items:start}.steps{margin:0;padding:0;list-style:none;counter-reset:s}.steps li{counter-increment:s;position:relative;padding:0 0 26px 48px}.steps li::before{content:counter(s);position:absolute;left:0;top:0;width:30px;height:30px;border:1px solid var(--line2);border-radius:50%;display:grid;place-items:center;font:13px var(--mono);color:var(--dim)}.steps b{display:block;font-weight:600}.steps span{color:var(--dim);font-size:14px}
 .code{border:1px solid var(--line);border-radius:12px;background:var(--panel);overflow:hidden}.tabs{display:flex;align-items:center;gap:4px;padding:8px 8px 8px 12px;border-bottom:1px solid var(--line)}.tabs .sp{flex:1}.tabs button.t{height:30px;padding:0 12px;border:0;border-radius:6px;background:transparent;color:var(--dim);font:inherit;font-size:13px;cursor:pointer}.tabs button.t[aria-pressed=true]{background:var(--raise);color:var(--text)}
@@ -130,18 +130,36 @@ async function show(keepFresh,quiet){
     const con=$('connect');con.textContent='';
     con.append(copyRow('Адрес (OpenAI Responses API, как в Codex CLI)',a.connect.url),copyRow('Модель',a.connect.model));
     if(a.connect.models.length)con.append(el('p',{'class':'dim'},'Ещё на твоём тире: '+a.connect.models.join(', ')));
+    if(a.premium.models.length)con.append(el('p',{'class':'dim'},a.premium.open?'Премиум-модели: '+a.premium.models.join(', '):'Премиум-модели откроются с платной подпиской: '+a.premium.models.join(', ')));
     const rot=el('button',{type:'button','class':'btn ghost sm'},'Выпустить новый ключ');
     rot.onclick=()=>{if(!confirm('Старый ключ перестанет работать. Выпустить новый?'))return;busy(rot,async()=>{const r=await call('api/rotate',{key});key=r.key;sessionStorage.setItem('key',key);showFresh('Новый ключ');say('')})};
     con.append(rot);
-    const box=$('products');box.textContent='';
-    if(!a.products.length)box.append(el('div',{'class':'panel'},el('h2',{},'Оплата в рублях'),el('p',{'class':'dim'},'Скоро появится. Пока можно оплатить ⭐ Telegram Stars в боте.')));
-    for(const item of a.products){
-      const b=el('button',{type:'button','class':'btn wide'},'Оплатить');b.onclick=()=>busy(b,async()=>{say('Создаю счёт…');const o=await call('api/order',{key,product:item.id});location.href=o.url});
-      box.append(el('div',{'class':'plan'},el('h3',{},item.title),el('p',{'class':'note'},item.note),el('div',{'class':'price'},fmt(item.rub)+' ₽',el('small',{},' / '+a.days+' дн.')),b))}
+    const box=$('products');box.textContent='';builder(box,a.pricing,a.premium);
     drawLinks(a);
     if(!quiet)scrollTo(0,0);
   }catch(e){if(!quiet)say(e.message,'bad');sessionStorage.removeItem('key');key=''}
 }
+function builder(host,pr,premium){
+  const room=pr.slotMax-pr.owned,step=Math.round(pr.stepBillions*1000),top=Math.round(pr.unlimitedBillions*1000);
+  const pay=(btn,order)=>{btn.onclick=()=>{if(!key)return openAuth();if(!pr.pay){say('Оплата в рублях скоро появится.','bad');return}busy(btn,async()=>{say('Создаю счёт…');const o=await call('api/order',Object.assign({key},order()));location.href=o.url})};btn.textContent=key?'Оплатить':'Войти и оплатить'};
+  const tin=el('input',{type:'number',min:pr.stepBillions,max:pr.unlimitedBillions,step:pr.stepBillions,value:pr.unlimitedBillions,'aria-label':'Токенов, миллиардов'});
+  const tout=el('div',{'class':'price'}),tnote=el('p',{'class':'note'}),tbtn=el('button',{type:'button','class':'btn wide'}),chips=el('div',{'class':'chips'});
+  const millions=()=>Math.round(Number(String(tin.value).replace(',','.'))*1000);
+  const drawT=()=>{const m=millions(),ok=m>=step&&m<=top&&m%step===0;tout.textContent='';tout.append(ok?fmt(Math.round(pr.packRub*m/top))+' ₽':'—');tbtn.disabled=!ok&&Boolean(key);tnote.textContent=ok?(m>=top?'Безлимит на '+pr.days+' дн.: без лимита токенов, 5 запросов одновременно.':'Токены на баланс, без срока действия.'):'От '+pr.stepBillions+' до '+pr.unlimitedBillions+' млрд, шаг '+pr.stepBillions+' млрд.'};
+  for(const v of [1,2,3,pr.unlimitedBillions]){const c=el('button',{type:'button','class':'btn ghost sm'},v===pr.unlimitedBillions?v+' млрд · безлимит':v+' млрд');c.onclick=()=>{tin.value=v;drawT()};chips.append(c)}
+  tin.oninput=drawT;pay(tbtn,()=>({product:'tokens',qty:millions()}));drawT();
+  host.append(el('div',{'class':'plan hot'},el('h3',{},'Токены и безлимит'),el('p',{'class':'note'},'Сколько нужно, столько и берёшь. '+pr.unlimitedBillions+' млрд токенов — это безлимит.'),chips,el('label',{'class':'dim','for':'tk'},'Токенов, млрд'),tin,tout,tnote,tbtn));
+  tin.id='tk';
+  const sin=el('input',{type:'number',min:1,max:Math.max(room,1),step:1,value:1,'aria-label':'Сколько запросов добавить'});sin.id='sl';
+  const sout=el('div',{'class':'price'},'—'),snote=el('p',{'class':'note'}),sbtn=el('button',{type:'button','class':'btn wide'});
+  let seq=0,timer=0;
+  const drawS=()=>{clearTimeout(timer);const n=Number(sin.value),mine=++seq;if(!(Number.isInteger(n)&&n>=1&&n<=room)){sout.textContent='—';sbtn.disabled=Boolean(key);snote.textContent=room>0?'От 1 до '+room+'.':'Больше добавить нельзя: максимум '+pr.slotMax+'.';return}
+    snote.textContent='Запросов одновременно станет больше на '+n+', на '+pr.days+' дн. Уже добавлено: '+pr.owned+', максимум '+pr.slotMax+'.';
+    timer=setTimeout(async()=>{try{const r=await call('api/quote?slots='+n+'&owned='+pr.owned);if(mine!==seq)return;sout.textContent=r.rub?fmt(r.rub)+' ₽':'—';sbtn.disabled=!r.rub&&Boolean(key)}catch{if(mine===seq)sout.textContent='—'}},150)};
+  sin.oninput=drawS;pay(sbtn,()=>({product:'slot',qty:Number(sin.value)}));drawS();
+  host.append(el('div',{'class':'plan'},el('h3',{},'Запросы одновременно'),el('p',{'class':'note'},'Для суб-агентов и параллельных задач. Чем больше берёшь, тем дешевле каждый следующий.'+(pr.owned?'':' Первый — '+fmt(pr.firstSlot)+' ₽.')),el('label',{'class':'dim','for':'sl'},'Сколько добавить'),sin,sout,snote,sbtn));
+  const list=Array.isArray(premium)?premium:(premium&&premium.models)||[];
+  if(list.length)host.append(el('div',{'class':'plan'},el('h3',{},'Премиум-модели'),el('p',{'class':'note'},'Отдельные модели с оплатой деньгами. Открыты, пока действует платная подписка (безлимит).'),el('ul',{'class':'ticks'},...list.map((m)=>el('li',{},m)))))}
 function drawLinks(a){
   const box=$('links');box.textContent='';
   const row=(label,body)=>el('div',{'class':'copyrow'},el('div',{'class':'l'},label),body);
@@ -156,7 +174,7 @@ function drawLinks(a){
   }else box.append(row('Telegram',el('span',{},'✓ привязан')));
   const sec=$('refsec');sec.textContent='';
   const r=a.ref;if(!r)return;
-  sec.append(el('div',{'class':'sh'},el('div',{},el('h2',{},'Пригласи друга'),el('p',{},'Когда друг получит ключ, сделает запрос к модели и пробудет '+r.hours+' ч: тебе +'+fmt(r.inviter)+' токенов, ему +'+fmt(r.friend)+' (до '+r.max+' друзей).'))));
+  sec.append(el('div',{'class':'sh'},el('div',{},el('h2',{},'Пригласи друга'),el('p',{},'Когда друг получит ключ, сделает запрос к модели и пробудет '+r.hours+' ч: тебе +'+fmt(r.inviter)+' токенов, ему +'+fmt(r.friend)+' (до '+r.max+' друзей).'+(r.tiers&&r.tiers.length?' Друзья ещё и поднимают тир досрочно: '+r.tiers.map((x)=>x.friends+' → тир '+x.tier).join(', ')+'; выше тира '+r.tierMax+' только токены.':'')))));
   const p=el('div',{'class':'panel'});
   if(r.site)p.append(copyRow('Ссылка для друга (сайт)',r.site));
   if(r.telegram)p.append(copyRow('Ссылка в Telegram',r.telegram));
@@ -223,9 +241,7 @@ function drawInfo(){
   if(first){if(first.grant)start.push(fmt(first.grant)+' токенов сразу');if(first.checkin)start.push(fmt(first.checkin)+' токенов в день за чекин');start.push('запросов одновременно: '+first.concurrent)}
   const go=el('button',{type:'button','class':'btn ghost wide'},info.github?'Войти через GitHub':'Получить ключ');go.onclick=openGh;
   plans.append(el('div',{'class':'plan'},el('h3',{},'Старт'),el('p',{'class':'note'},'Чтобы попробовать.'),el('div',{'class':'price'},'0 ₽'),el('ul',{'class':'ticks'},...start.map((s)=>el('li',{},s))),go));
-  for(const p of info.prices||[]){const b=el('button',{type:'button','class':'btn wide'},'Войти и оплатить');b.onclick=openAuth;
-    plans.append(el('div',{'class':'plan'+(p.id==='unlimited'?' hot':'')},el('h3',{},p.title),el('p',{'class':'note'},p.note),el('div',{'class':'price'},fmt(p.rub)+' ₽',el('small',{},' / '+info.days+' дн.')),el('ul',{'class':'ticks'},el('li',{},'оплата картой или СБП в рублях'),el('li',{},'включается сразу после оплаты')),b))}
-  if(!(info.prices||[]).length)plans.append(el('div',{'class':'plan'},el('h3',{},'Оплата в рублях'),el('p',{'class':'note'},'Скоро появится. Пока можно оплатить ⭐ Telegram Stars в боте.')));
+  builder(plans,info.pricing,info.premium);
   const t=$('tl');t.textContent='';
   for(const x of tiers){const parts=[];if(x.grant)parts.push(fmt(x.grant)+' сразу');if(x.checkin)parts.push(fmt(x.checkin)+' в день за чекин');if(x.weekly)parts.push(fmt(x.weekly)+' в неделю');if(x.unlimited)parts.push('без лимита токенов');
     t.append(el('tr',{},el('td',{},el('b',{},x.tier+' · '+x.name)),el('td',{},el('div',{'class':'chips'},...parts.map((p)=>el('span',{'class':'chip'},p)))),el('td',{'class':'n col-tps'},String(x.concurrent))))}
@@ -323,10 +339,10 @@ export function pages(bot) {
 <div class="user-only" data-tab="key"><div class="sh"><div><h2>Подключение</h2><p>Адрес и модель для твоего клиента.</p></div></div><div class="panel" id="connect"></div></div>
 <div class="user-only" data-tab="profile"><div class="sh"><div><h2>Сайт и Telegram</h2><p>Один аккаунт на сайте и в боте: общие баланс и чекин.</p></div></div><div class="panel" id="links"></div></div>
 <div class="user-only" data-tab="invite" id="refsec"></div>
-<div class="user-only" data-tab="pay"><div class="sh"><div><h2>Оплата</h2><p>Безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
+<div class="user-only" data-tab="pay"><div class="sh"><div><h2>Оплата</h2><p>Токены, безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
 <section id="models" data-tab="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span>. Аптайм — доля успешных проверок за всё время наблюдения.</p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><button class="btn ghost sm" id="recheck" type="button">Проверить сейчас</button><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
 <div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">Модель</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">Тир</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">Ответ</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">Скорость</button></th><th data-k="up" class="n col-up" aria-sort="none"><button type="button">Аптайм</button></th><th data-k="ok" aria-sort="none"><button type="button">Статус</button></th></tr></thead><tbody id="mbody"><tr><td colspan="6"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
-<section id="pricing" class="guest-only"><div class="sh"><div><h2>Цены</h2><p>Бесплатный старт без карты, безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="plans"><div class="plan"><div class="skel"></div><div class="skel s"></div></div></div>
+<section id="pricing" class="guest-only"><div class="sh"><div><h2>Цены</h2><p>Бесплатный старт без карты, токены и безлимит по объёму, дополнительные запросы за рубли.</p></div></div><div class="plans" id="plans"><div class="plan"><div class="skel"></div><div class="skel s"></div></div></div>
 </section>
 <section id="tiers" data-tab="tiers"><div class="sh"><div><h2>Тиры</h2><p>Что получает аккаунт на каждом уровне. Тиры 3 и 4 выдаются по заявке в боте.</p></div></div>
 <div class="tw"><table><thead><tr><th>Тир</th><th>Что даёт</th><th class="n col-tps">Запросов одновременно</th></tr></thead><tbody id="tl"><tr><td colspan="3"><div class="skel"></div></td></tr></tbody></table></div></section>
@@ -377,6 +393,12 @@ export function siteListener(bot, { now = Date.now } = {}) {
                 if (path === '/api/info') return json(res, 200, { bots: { main: bot.names.main ?? null, reserve: bot.names.reserve ?? null }, enabled: bot.enabled(), tiers: bot.tiers(), ...bot.catalog() });
                 if (path === '/api/status') return json(res, 200, bot.status() ?? { at: 0, rows: [] });
                 if (path === '/api/challenge') { if (limited(ip, 60)) return json(res, 429, { error: 'Слишком часто' }); return json(res, 200, bot.challenge()); }
+                if (path === '/api/quote') {
+                    if (limited(ip, 120)) return json(res, 429, { error: 'Слишком часто' });
+                    const query = new URL(req.url, 'http://x').searchParams;
+                    const number = (name) => (query.has(name) && /^\d{1,9}$/.test(query.get(name)) ? Number(query.get(name)) : null);
+                    return json(res, 200, bot.quote({ tokens: number('tokens') === null ? null : number('tokens') * 1e6, slots: number('slots'), owned: number('owned') ?? 0 }));
+                }
                 if (path === '/api/order-status') { if (limited(ip, 60)) return json(res, 429, { error: 'Слишком часто' }); return json(res, 200, { status: bot.orderStatus(new URL(req.url, 'http://x').searchParams.get('o')) }); }
                 if (path === '/auth/github' && bot.githubOn()) {
                     if (limited(ip, 30)) return send(res, 429, 'text/plain', 'too many tries');
@@ -436,7 +458,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
                 return account ? json(res, 200, account) : json(res, 401, { error: 'Ключ не найден. Возьми его у бота командой /key (или выпусти новый: /newkey).' });
             }
             if (typeof body?.product !== 'string') return json(res, 400, { error: 'Не указан товар' });
-            return json(res, 200, await bot.order(key, body.product));
+            return json(res, 200, await bot.order(key, body.product, body.qty));
         }
         catch (error) {
             return json(res, Number.isInteger(error.status) && error.status < 500 ? error.status : 502, { error: error.status < 500 ? error.message : 'Не получилось создать счёт, попробуй позже' });

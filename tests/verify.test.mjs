@@ -60,6 +60,9 @@ test('verify: a dry run quarantines nothing; unreachable, private, unknown and e
     const exempt = setup({ records, scores: [10] });
     await exempt.verifier.back({ from: { id: 900 } }, 'codex.1');
     assert.deepEqual((await exempt.verifier.run({ act: true })).tally.skipped, 5);
+    const host = setup({ records: [record('claude-opus-5#1', { recordId: 1, name: 'claude-opus-5', host: 'trusted.example' }), record('claude-opus-5#2', { recordId: 2, name: 'claude-opus-5' })], scores: [10] });
+    kv.set('verify:exempt-host:trusted.example', '1'); // a whole provider is kept out of the check: its records, present and future
+    assert.deepEqual((await host.verifier.run({ act: true })).tally, { ok: 0, fail: 1, unreachable: 0, skipped: 1 });
 });
 
 test('verify: the tick starts a run once a day, in the background', async () => {

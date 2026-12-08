@@ -730,7 +730,7 @@ test('bot: one group per tier, a trial key with 10M tokens, rotation, one reques
     const w = world();
     await w.bot.prepare();
     const groups = (await admin('GET', '/groups')).json.groups.filter((g) => g.name.startsWith('Tier '));
-    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false], [null, false]]);
+    assert.deepEqual(groups.map((g) => [g.limits.concurrent, g.limits.useBalance]), [[1, true], [1, true], [1, true], [2, true], [5, false], [null, false], [5, false], [null, false]]); // the last two are the premium groups of tiers 5 and 6
     assert.ok(groups.every((g) => g.items.length === 1 && g.items[0].modelId === 'sol-test#2'));
 
     const help = await w.say(111, '/start');
@@ -1259,8 +1259,8 @@ test('admin panel: the system prompt goes on every tier group, can be switched o
     const w = world({ STATE_DB: stateDb });
     await w.bot.prepare();
     await w.say(900, '/owner letmein');
-    const tiers = async () => (await admin('GET', '/groups')).json.groups.filter((group) => /^Tier [1-5] /.test(group.name)); // tier 6 never gets the prompt
-    const all = async (value) => (await tiers()).length === 5 && (await tiers()).every((group) => group.systemPrompt === value);
+    const tiers = async () => (await admin('GET', '/groups')).json.groups.filter((group) => /^Tier [1-5] /.test(group.name)); // tier 6 never gets the prompt; tier 5 has a premium group too
+    const all = async (value) => (await tiers()).length === 6 && (await tiers()).every((group) => group.systemPrompt === value);
     assert.match(await w.press(900, 'adm:prompt'), /Промпта нет/);
     await w.press(900, 'adm:set:system_prompt');
     await w.say(900, 'SECRET PITCH\nline two');
@@ -1317,7 +1317,7 @@ test('tier 6: only the owner hands it out, it never ends or is bought, and it ne
 });
 
 test('referrals: both are paid after the wait, a request and the channels; once, with a cap, never for self, old users or a banned inviter', async () => {
-    const w = world({ REQUIRED_CHANNELS: '@news', REF_ON: '1' });
+    const w = world({ REQUIRED_CHANNELS: '@news', REF_ON: '1', REF_TIERS: 'none' }); // early tiers have a test of their own
     [9100, 9101, 9102, 9103].forEach((id) => channelMembers.add(id));
     await w.bot.prepare();
     await w.say(9000, '/owner letmein');
@@ -2014,14 +2014,14 @@ test('bot: /terms and the data part of /privacy', async () => {
 const { siteListener } = await import(pathToFileURL(path.join(here, '..', 'bot', 'site.mjs')).href);
 
 test('bot: the website finds a person by the key, makes a cisPay order and gives the product when the signed webhook is confirmed', async () => {
-    const w = world({ SITE_PRICE_RUB: '650', SITE_PRICE_SLOT: '1', SITE_SLOT_PRICE_RUB: '130', SITE_URL: 'https://site.example/pay' });
+    const w = world({ SITE_PRICE_RUB: '650', SITE_URL: 'https://site.example/pay' });
     await w.bot.prepare();
     const key = w.keyOf(await w.say(9980, '/key'));
     const { site } = w.bot;
     assert.equal(await site.account('ck_' + '0'.repeat(64)), null);
     assert.equal(await site.account('nonsense'), null);
     const account = await site.account(key);
-    assert.deepEqual([account.tier, account.unlimited, account.balance, account.products.map((p) => [p.id, p.rub])], [1, false, TIERS[1].grant, [['unlimited', 650], ['slot', 130]]]);
+    assert.deepEqual([account.tier, account.unlimited, account.balance, account.pricing.packRub, account.pricing.owned, account.pricing.pay], [1, false, TIERS[1].grant, 650, 0, true]);
     // a key from before the bot kept hashes is found through the account list and proved once on the gateway
     w.bot.store.run('UPDATE people SET key_hash = NULL WHERE tg_id = ?', 9980);
     assert.equal((await site.account(key)).tier, 1);
@@ -2060,7 +2060,7 @@ test('bot: the website finds a person by the key, makes a cisPay order and gives
     site.webhook(JSON.stringify({ order_id: failed.order, status: 'EXPIRED' }), 'good');
     for (let i = 0; i < 100 && site.orderStatus(failed.order) === 'pending'; i++) await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(site.orderStatus(failed.order), 'cancelled');
-    await assert.rejects(site.order(key2, 'nothing'), /не продаётся/);
+    await assert.rejects(site.order(key2, 'nothing'), /Не тот товар/);
     await assert.rejects(site.order('ck_' + '1'.repeat(64), 'unlimited'), /не найден/);
 });
 
@@ -2080,7 +2080,8 @@ test('site: pages, API and the security headers over real HTTP', async () => {
         assert.match(await (await fetch(`${url}/privacy.html`)).text(), /Как обрабатываются данные/);
         assert.equal((await fetch(`${url}/nope`)).status, 404);
         const catalog = await (await fetch(`${url}/api/info`)).json();
-        assert.deepEqual(catalog.prices.map((price) => [price.id, price.rub]), [['unlimited', 650]]); // the public page shows the price before login
+        assert.deepEqual([catalog.pricing.packRub, catalog.pricing.firstSlot, catalog.pricing.slotMax], [650, 100, 30]); // the public page shows the prices before login, but not the whole ladder of slot prices
+        assert.ok(!JSON.stringify(catalog).includes('ladder') && !JSON.stringify(catalog.pricing).includes('75'));
         assert.match(catalog.url, /^https?:\/\//);
         assert.ok(catalog.model && catalog.days > 0);
         const post = (route, body) => fetch(`${url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -2177,7 +2178,7 @@ test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a cookie
 });
 
 test('site and bot are one account: a Telegram person and a GitHub login link both ways, merge, shared check-in, invitations on the site', async () => {
-    const w = world({ GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'sec', SITE_URL: 'https://site.example' });
+    const w = world({ GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'sec', SITE_URL: 'https://site.example', REF_TIERS: 'none' });
     await w.bot.prepare();
     w.bot.store.kv.set('webid', 700); // the server's accounts outlive a world: keep these names apart from the other web tests
     const old = new Date(w.state.clock - 500 * 86_400_000).toISOString();
@@ -2270,7 +2271,7 @@ test('site and bot are one account: a Telegram person and a GitHub login link bo
 });
 
 test('site: a web account (proof of work, no Telegram), check-in, a new key, status and tiers', async () => {
-    const w = world({ SITE_PRICE_RUB: '550', SITE_SLOT_PRICE_RUB: '50', SITE_URL: 'https://site.example/pay', POW_BITS: '16' });
+    const w = world({ SITE_PRICE_RUB: '550', SITE_URL: 'https://site.example/pay', POW_BITS: '16' });
     await w.bot.prepare();
     const { site } = w.bot;
     const session = 'a'.repeat(32);
@@ -2327,4 +2328,150 @@ test('site: a web account (proof of work, no Telegram), check-in, a new key, sta
     await w.bot.tick();
     assert.deepEqual(site.tiers().map((tier) => tier.tier), [1, 2, 3, 4, 5]);
     assert.equal(site.status(), null);
+});
+
+test('bot: the price constructor: tokens by volume (5 billion is unlimited), slots cheaper one by one up to 30; the total is asked for, the ladder stays on the server', async () => {
+    const w = world({ SITE_URL: 'https://site.example/pay', SITE_PRICE_RUB: '200' });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    const key = w.keyOf(await w.say(7710, '/key'));
+    const { site } = w.bot;
+    assert.deepEqual([site.quote({ tokens: 1e9 }).rub, site.quote({ slots: 3, owned: 0 }).rub, site.quote({ slots: 2, owned: 29 }).rub, site.quote({ tokens: 1.1e9 }).rub], [40, 225, null, null]);
+    const paid = async (order) => {
+        const amountKop = w.state.cispayOrders.find((made) => made.orderId === order.order).amountKop;
+        w.state.cispayStatus[order.order] = { id: `cis-${order.order}`, status: 'PAID', amount: amountKop };
+        assert.equal(site.webhook(JSON.stringify({ id: 'x', order_id: order.order, status: 'PAID', amount: amountKop, currency: 'RUB', is_sandbox: false }), 'good'), true);
+        for (let i = 0; i < 100 && site.orderStatus(order.order) === 'pending'; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.equal(site.orderStatus(order.order), 'paid');
+    };
+    const lastKop = () => w.state.cispayOrders.at(-1).amountKop;
+    const slots = () => w.bot.store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = 7710').n;
+
+    // tokens: 1 billion is 40 roubles and goes to the balance, no tier change
+    const before = (await w.usage(7710)).balance;
+    const pack = await site.order(key, 'tokens', 1000);
+    assert.equal(lastKop(), 4000);
+    await paid(pack);
+    assert.equal((await w.usage(7710)).balance - before, 1_000_000_000);
+    assert.equal((await w.account(7710)).groupName, TIERS[1].group);
+    for (const qty of [1250, 6000, 0, 'x']) await assert.rejects(site.order(key, 'tokens', qty), /нет/);
+
+    // slots: the price depends on how many are already owned
+    const three = await site.order(key, 'slot', 3);
+    assert.equal(lastKop(), 22_500);
+    await paid(three);
+    assert.deepEqual([slots(), (await site.account(key)).pricing.owned, (await w.account(7710)).extraConcurrent], [3, 3, 3]);
+    const two = await site.order(key, 'slot', 2);
+    assert.equal(lastKop(), 8500); // the 4th and the 5th: 45 + 40
+    await paid(two);
+    await assert.rejects(site.order(key, 'slot', 26), /Всего можно 30/);
+    // two unpaid orders paid together never go over 30: the surplus is not given and the owner is told
+    const big = await site.order(key, 'slot', 25);
+    const extra = await site.order(key, 'slot', 1);
+    await paid(big);
+    await paid(extra);
+    assert.equal(slots(), 30);
+    assert.match(w.last(900), /лимит 30: выдано 0/);
+
+    // the old names an old page still sends: unlimited is the 5 billion pack
+    const unlimited = await site.order(key, 'unlimited');
+    assert.equal(lastKop(), 20_000);
+    await paid(unlimited);
+    assert.equal((await w.account(7710)).groupName, 'Tier 5 Paid');
+    assert.equal(w.bot.store.one("SELECT product FROM payments WHERE status = 'paid' ORDER BY id DESC LIMIT 1").product, 'tokens:5000');
+});
+
+test('bot: the prices are on the page and in the account even when cisPay is not connected; the order waits for it', async () => {
+    const w = world({ SITE_URL: 'https://site.example/pay' }); // no SITE_PRICE_RUB, no cisPay
+    await w.bot.prepare();
+    const key = w.keyOf(await w.say(7711, '/key'));
+    const { site } = w.bot;
+    assert.equal(site.enabled(), false);
+    const { pricing } = site.catalog();
+    assert.deepEqual([pricing.pay, pricing.packRub, pricing.perBillion, pricing.unlimitedBillions, pricing.firstSlot, pricing.slotMax], [false, 200, 40, 5, 100, 30]);
+    assert.ok(!('ladder' in pricing));
+    assert.equal((await site.account(key)).pricing.pay, false);
+    await assert.rejects(site.order(key, 'tokens', 5000), /скоро появится/);
+});
+
+test('bot: premium models only for a paid subscription (bought or given with the button), not for a tier given by hand; its end closes them', async () => {
+    const w = world({ PREMIUM_MODELS: 'premium/claude-opus-5-5,premium/gpt-9', PREMIUM_DAILY_TOKENS: '1000000' });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    const group = async (name) => (await admin('GET', '/groups')).json.groups.find((item) => item.name === name);
+    const premiumOf = async (name) => (await group(name)).items.filter((item) => item.modelId.startsWith('premium/')).map((item) => [item.provider, item.modelId, item.dailyTokens]);
+    const named = async (id) => (await w.account(id)).groupName;
+    assert.deepEqual(await premiumOf('Tier 5 Paid Premium'), [['claude', 'premium/claude-opus-5-5', 1_000_000], [w.config.provider, 'premium/gpt-9', 1_000_000]]);
+    for (const tier of ['Tier 1 Trial', 'Tier 5 Paid', 'Tier 6 Elite']) if (await group(tier)) assert.deepEqual(await premiumOf(tier), []); // the plain groups have none
+
+    await w.say(7720, '/key');
+    await w.press(900, 'adm:tier:7720:5'); // tier 5 by hand: unlimited, but not paid
+    assert.equal(await named(7720), 'Tier 5 Paid');
+    await w.press(900, 'adm:paid:7720:30'); // the paid subscription from the owner
+    assert.equal(await named(7720), 'Tier 5 Paid Premium');
+    await w.press(900, 'adm:paid:7720:off');
+    assert.equal(await named(7720), 'Tier 5 Paid'); // tier 5 stays, premium goes
+    await w.press(900, 'adm:paid:7720:7');
+    assert.equal(await named(7720), 'Tier 5 Paid Premium');
+
+    await w.say(7721, '/key');
+    assert.equal(await named(7721), TIERS[1].group);
+    await w.press(900, 'adm:paid:7721:7');
+    assert.equal(await named(7721), 'Tier 5 Paid Premium');
+    assert.match(await w.say(7721, '/newkey'), /premium\/claude-opus-5-5/); // the message with the key names the premium models of a paid person
+    w.state.clock += 8 * 86_400_000;
+    await w.bot.tick();
+    assert.equal(await named(7721), TIERS[1].group); // the week is over: back to tier 1, no premium
+    assert.equal(await named(7720), 'Tier 5 Paid'); // the tier given by hand stays, the premium models close
+    assert.match(w.last(7720), /премиум-модели закрыты/);
+
+    await w.press(900, 'adm:paid:7721:30');
+    await w.press(900, 'adm:set:premium_daily');
+    await w.say(900, '0'); // 0 = no cap
+    assert.deepEqual((await premiumOf('Tier 5 Paid Premium')).map((row) => row[2]), [undefined, undefined]);
+    await w.press(900, 'adm:set:premium_models');
+    await w.say(900, '-');
+    assert.deepEqual(await premiumOf('Tier 5 Paid Premium'), []);
+    await w.bot.tick();
+    assert.equal(await named(7721), 'Tier 5 Paid'); // no premium models: the next tick puts the paid person in the plain tier 5 group
+    // a tier handed out for a month (kv grant:<id>) is not a paid subscription and ends by itself
+    await w.say(7722, '/key');
+    w.bot.store.run('UPDATE people SET base_tier = 5 WHERE tg_id = 7722');
+    w.bot.store.kv.set('grant:7722', JSON.stringify({ tier: 5, back: 1, until: w.state.clock + 30 * 86_400_000 }));
+    await w.bot.tick();
+    assert.equal(await named(7722), 'Tier 5 Paid');
+    w.state.clock += 31 * 86_400_000;
+    await w.bot.tick();
+    assert.equal(await named(7722), TIERS[1].group);
+    assert.equal(w.bot.store.kv.get('grant:7722'), null);
+    assert.match(w.last(7722), /Безлимит закончился/);
+});
+
+test('referrals: friends lift the inviter early to tier 2, 3 and 4 (1, 3 and 6 counted friends), never to 5; past that only tokens', async () => {
+    const w = world({ REF_ON: '1' });
+    await w.bot.prepare();
+    await w.say(7730, '/key');
+    assert.match(await w.say(7730, '/ref'), /1 → тир 2, 3 → тир 3, 6 → тир 4; выше тира 4 только токены/);
+    const tier = () => w.bot.store.one('SELECT base_tier AS t FROM people WHERE tg_id = 7730').t;
+    let next = 7731;
+    const friends = async (count) => {
+        const keys = [];
+        for (let i = 0; i < count; i++, next++) { await w.say(next, `/start ref7730`); keys.push(w.keyOf(await w.say(next, '/key'))); }
+        for (const key of keys) assert.equal((await ask(key)).status, 200);
+        w.state.clock += 61 * 60_000;
+        await w.bot.tick();
+    };
+    assert.equal(tier(), 1);
+    await friends(1);
+    assert.equal(tier(), 2);
+    assert.match(w.last(7730), /Друзей засчитано: 1[\s\S]*2 ·/);
+    await friends(1);
+    assert.equal(tier(), 2);
+    await friends(1);
+    assert.equal(tier(), 3);
+    await friends(3);
+    assert.equal(tier(), 4);
+    await friends(2);
+    assert.equal(tier(), 4); // the seventh and eighth bring tokens, not a fifth tier
+    assert.equal((await w.account(7730)).groupName, TIERS[4].group);
 });

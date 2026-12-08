@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
 import { createCispay, cispayFromEnv } from './cispay.mjs';
+import { BILLION, UNLIMITED_AT, SLOT_MAX, createPricing, parseProduct, pricingFromEnv, productOf } from './pricing.mjs';
 import { createVerifier } from './verify.mjs';
 import { legacyToRich, richRefused, table } from './rich.mjs';
 import { openStore } from './store.mjs';
@@ -36,6 +37,15 @@ const PRODUCTS = {
     unlimited: { title: 'Безлимит (тир 5)', note: 'без лимита токенов, 5 запросов одновременно', en: { title: 'Unlimited (tier 5)', note: 'no token limit, 5 requests at once' } },
     slot: { title: '+1 запрос одновременно', note: 'ещё один параллельный запрос к модели (для суб-агентов)', en: { title: '+1 request at once', note: 'one more parallel request to the model (for sub-agents)' } },
 };
+export const REF_TIER_MAX = 4;
+/** "2=1,3=3,4=6" -> { 2: 1, 3: 3, 4: 6 }: tier 2 for the first counted friend, tier 3 for the third, tier 4 for the sixth. */
+export function refTiersOf(text) {
+    if (text === undefined || text === '') return { 2: 1, 3: 3, 4: 6 };
+    if (String(text).trim().toLowerCase() === 'none') return {}; // no early tiers, friends bring tokens only
+    const entries = String(text).split(/[\s,]+/).filter(Boolean).map((item) => /^([2-9])=(\d{1,4})$/.exec(item));
+    if (entries.includes(null) || entries.some(([, tier, need]) => Number(tier) > REF_TIER_MAX || Number(need) < 1)) throw new Error(`REF_TIERS must look like "2=1,3=3,4=6": tiers 2 to ${REF_TIER_MAX}, friends from 1`);
+    return Object.fromEntries(entries.map(([, tier, need]) => [Number(tier), Number(need)]));
+}
 const product = (key, en) => (en ? PRODUCTS[key].en : PRODUCTS[key]);
 
 // Application forms: tier -> questions asked one by one, then a selfie when `photo` is set.
@@ -91,12 +101,14 @@ export function configFromEnv(env = process.env) {
         prices: { unlimited: { stars: price('PRICE_STARS') }, slot: { stars: price('SLOT_PRICE_STARS') } },
         // The website (site.mjs): the same products for roubles through cisPay, with the key as the login, so people can pay when the bot is gone
         siteUrl: (env.SITE_URL || '').replace(/\/+$/, ''), siteTitle: env.SITE_TITLE || 'API keys', cispay: cispayFromEnv(env),
-        sitePrices: { unlimited: price('SITE_PRICE_RUB'), slot: price('SITE_SLOT_PRICE_RUB') }, // roubles
+        pricing: pricingFromEnv(env), // roubles: tokens by volume (5 billion = unlimited) and slots by how many a person owns; the page shows them with or without cisPay
         cooldownMs: 3000, // between two requests of one person that touch the server
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
         // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
         refOn: env.REF_ON !== '0', // the owner's choice; Telegram's bot terms list "social growth manipulation" among forbidden practices, so this is a risk he took
         refInviter: 100_000_000, refInvited: 50_000_000, refHours: 1, refMax: 50,
+        // Counted friends lift the inviter early: tier -> friends needed. Never above tier 4 (REF_TIER_MAX); past that a friend brings tokens only
+        refTiers: refTiersOf(env.REF_TIERS),
         // Extra models (other upstreams, ids as on the server) get a daily quota of their own per tier; the panel edits both
         extraModels: (env.EXTRA_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         // Frontier models: on the list above, but only tiers from frontierFrom up get them
@@ -104,6 +116,9 @@ export function configFromEnv(env = process.env) {
         claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         modelTiers: {}, providerTiers: {}, // panel only: name -> first tier that has the model, endpoint host -> first tier that uses the provider
         frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
+        // Premium models ("premium/<name>" on the server; the owner pays the upstream): only a person with a paid subscription (bought, or handed over with the 💎 button) gets them, tier 5 given by hand is not enough.
+        // premiumDaily = tokens a day per person per premium model (0 = no cap)
+        premiumModels: (env.PREMIUM_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), premiumDaily: env.PREMIUM_DAILY_TOKENS === undefined || env.PREMIUM_DAILY_TOKENS === '' ? 3_000_000 : Number(env.PREMIUM_DAILY_TOKENS),
         statusEveryMs: env.STATUS_EVERY_MS === undefined || env.STATUS_EVERY_MS === '' ? 600_000 : Number(env.STATUS_EVERY_MS), // 0 = no background scan
         byokEveryMs: env.BYOK_CHECK_MINUTES === undefined || env.BYOK_CHECK_MINUTES === '' ? 600_000 : int('BYOK_CHECK_MINUTES', 10) * 60_000, // how often each brought key is tried
         statusRefreshMs: 60_000, probeTimeoutMs: 120_000,
@@ -182,6 +197,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     }
     const cispay = givenCispay ?? (config.cispay ? createCispay(config.cispay, fetchImpl) : null);
     const groupIds = {}; // tier -> group id on the server
+    const premiumIds = {}; // tier (5 and 6) -> the same group plus the premium models, for people with a paid subscription
     const lastAsk = new Map();
     let token = null;
     let chain = Promise.resolve();
@@ -227,6 +243,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             }
             else if (group.limits?.concurrent !== spec.concurrent) await api('PATCH', `/groups/${group.id}`, { limits: { concurrent: spec.concurrent } }); // the panel changed it
             groupIds[tier] = group.id;
+        }
+        for (const tier of [5, 6]) {
+            const spec = TIERS[tier];
+            const name = `${spec.group} Premium`;
+            let group = groups.find((item) => item.name === name);
+            if (!group) group = (await api('POST', '/groups', { name, items: groups.find((item) => item.id === groupIds[tier])?.items ?? [{ provider: config.provider, modelId: config.modelId }], limits: { concurrent: spec.concurrent, useBalance: !spec.unlimited } })).group;
+            else if (group.limits?.concurrent !== spec.concurrent) await api('PATCH', `/groups/${group.id}`, { limits: { concurrent: spec.concurrent } });
+            premiumIds[tier] = group.id;
         }
         if (config.ownerId) store.kv.set('owner', config.ownerId);
         await pushModels();
@@ -296,6 +320,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         return person(from.id);
     };
     const tierOf = (p) => Math.max(p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier), byokTier(store, p.tg_id), p.boost_tier || 0); // a working key of their own lifts a person (byok.mjs)
+    const isPaid = (p) => Boolean(p.paid_until && p.paid_until > now()); // bought or handed over by the owner; a tier given by hand does not count
+    const groupOf = (p) => { const tier = tierOf(p); return config.premiumModels.length && isPaid(p) && premiumIds[tier] ? premiumIds[tier] : groupIds[tier]; };
     const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
     const label = (tier, en = false) => `${tier} · ${en ? EN_TIERS[tier] : TIERS[tier].name}`;
 
@@ -322,7 +348,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     async function sync(id) {
         const p = person(id);
         if (!p?.account_id) return;
-        const group = groupIds[tierOf(p)];
+        const group = groupOf(p);
         const slots = slotsOf(id);
         const patch = {};
         if (p.synced_group !== group) patch.groupId = group;
@@ -420,7 +446,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const model = esc(publicName(config.modelId));
         return say(p.tg_id, [
             t('Твой ключ (показан один раз, сохрани):', 'Your key (shown once, save it):'), `<code>${esc(made)}</code>`, '',
-            t('Адрес', 'Address') + `: <code>${esc(config.publicApiUrl)}</code>`, t('Модель', 'Model') + `: <code>${model}</code>`, ...(config.extraModels.length ? [t('Ещё модели', 'More models') + `: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
+            t('Адрес', 'Address') + `: <code>${esc(config.publicApiUrl)}</code>`, t('Модель', 'Model') + `: <code>${model}</code>`, ...(config.extraModels.length ? [t('Ещё модели', 'More models') + `: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), ...(isPaid(p) && config.premiumModels.length ? [t('Премиум (платная подписка)', 'Premium (paid subscription)') + `: ${config.premiumModels.map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
             t('Пример', 'Example') + `: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer ${t('КЛЮЧ', 'KEY')}" -H "Content-Type: application/json" -d '{"model":"${model}","input":"${t('Привет', 'Hello')}"}'</code>`, t('API: OpenAI Responses (/responses), как в Codex CLI.', 'API: OpenAI Responses (/responses), as in Codex CLI.'), '',
             t('Баланс и лимиты: /me', 'Balance and limits: /me'),
         ].join('\n'), [[{ text: t('📋 Скопировать ключ', '📋 Copy the key'), copy_text: { text: made } }], ...menuFor(p.tg_id)]);
@@ -603,19 +629,25 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const minTierOf = (modelId) => config.modelTiers[publicName(modelId)] ?? (config.frontierModels.includes(modelId) ? config.frontierFrom : 1);
     const modelsFor = (tier) => config.extraModels.filter((modelId) => minTierOf(modelId) <= tier);
 
-    /** Puts the extra models, each with its tier's daily quota, in every tier group (what the group held before stays). */
+    const premiumItems = () => config.premiumModels.map((modelId) => ({ provider: /claude/i.test(modelId) ? 'claude' : config.provider, modelId, ...(config.premiumDaily ? { dailyTokens: config.premiumDaily } : {}) }));
+    /** Puts the extra models, each with its tier's daily quota, in every tier group (what the group held before stays); the premium groups get the same plus the premium models. */
     async function pushModels() {
         const groups = (await api('GET', '/groups')).groups;
         const shape = (items) => JSON.stringify(items.map((item) => [item.provider, item.modelId, item.dailyTokens ?? null]).sort());
+        const put = async (id, want) => {
+            const group = groups.find((item) => item.id === id);
+            if (group && shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor (premium ones are dropped here)
+        };
         for (const [tier, id] of Object.entries(groupIds)) {
             const group = groups.find((item) => item.id === id);
             if (!group) continue;
-            const keep = group.items.filter((item) => !item.dailyTokens && item.provider !== 'except-host' && !config.extraModels.includes(item.modelId) && !config.claudeModels.includes(item.modelId));
+            const keep = group.items.filter((item) => !item.dailyTokens && item.provider !== 'except-host' && !String(item.modelId ?? '').startsWith('premium/') && !config.extraModels.includes(item.modelId) && !config.claudeModels.includes(item.modelId));
             const quota = TIERS[tier].extra ? { dailyTokens: TIERS[tier].extra } : {};
             const want = [...keep, ...modelsFor(Number(tier)).map((modelId) => ({ provider: config.provider, modelId, ...quota })), ...config.claudeModels.filter((modelId) => minTierOf(modelId) <= Number(tier)).map((modelId) => ({ provider: 'claude', modelId, ...quota })),
                 // providers above this tier: the gateway keeps the group off their records
                 ...Object.entries(config.providerTiers).filter(([, from]) => from > Number(tier)).map(([host]) => ({ provider: 'except-host', modelId: host }))];
-            if (shape(want) !== shape(group.items)) await api('PATCH', `/groups/${id}`, { items: want }); // shortcut: a model removed from the list stays in tiers without a quota, remove it in the server's group editor
+            await put(id, want);
+            if (premiumIds[tier]) await put(premiumIds[tier], [...want, ...premiumItems()]);
         }
     }
     // The status is measured through the real gateway with a key of the bot's own admin account, one tiny request per model.
@@ -757,9 +789,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         return store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = 'pending' WHERE tg_id = ? AND referrer IS NULL", refId, now(), id).changes > 0;
     }
     const registerReferral = (p, payload) => setReferrer(p.tg_id, Number(/^ref(\d+)$/.exec(payload ?? '')?.[1]));
+    /** Which early tier counted friends open; the text of "/ref" and of the page. */
+    const refTierText = (en) => {
+        const list = Object.entries(config.refTiers).sort((a, b) => a[1] - b[1]);
+        return list.length ? (en ? ` Friends also lift you early: ${list.map(([tier, need]) => `${need} → tier ${tier}`).join(', ')}; past tier ${REF_TIER_MAX} only tokens.` : ` Друзья ещё и поднимают тир досрочно: ${list.map(([tier, need]) => `${need} → тир ${tier}`).join(', ')}; выше тира ${REF_TIER_MAX} только токены.`) : '';
+    };
     const refTerms = (en = false) => (en
-        ? `Terms: a friend comes through your link, takes a key (/key), stays ${config.refHours} h in the ${config.channels.length ? 'group and channel' : 'bot'} and makes at least one request to the model. Then you get +${fmt(config.refInviter, true)} tokens and they get +${fmt(config.refInvited, true)}.`
-        : `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.`);
+        ? `Terms: a friend comes through your link, takes a key (/key), stays ${config.refHours} h in the ${config.channels.length ? 'group and channel' : 'bot'} and makes at least one request to the model. Then you get +${fmt(config.refInviter, true)} tokens and they get +${fmt(config.refInvited, true)}.${refTierText(true)}`
+        : `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.${refTierText(false)}`);
     async function refCommand(p) {
         const t = L(p), en = isEn(p);
         if (!config.refOn) return say(p.tg_id, t('Реферальная программа сейчас выключена.', 'The referral program is off at the moment.'), menu);
@@ -773,6 +810,15 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             t(`Приглашено: ${mine.length} · засчитано: ${count('paid') + count('capped')} · ждут условий: ${count('pending')}`, `Invited: ${mine.length} · counted: ${count('paid') + count('capped')} · waiting for the terms: ${count('pending')}`),
             ...(contest && !contest.done ? ['', t(`🏆 Идёт рефконкурс до ${day(contest.to)}: таблица и призы в /top`, `🏆 A referral contest runs until ${day(contest.to)}: standings and prizes in /top`)] : []),
         ].join('\n'), menu);
+    }
+    /** Counted friends lift the inviter to the tier they have earned (never above REF_TIER_MAX, never down). */
+    async function refTier(inviter) {
+        const friends = store.one("SELECT COUNT(*) AS n FROM people WHERE referrer = ? AND ref_status IN ('paid', 'capped')", inviter.tg_id).n;
+        const tier = Math.max(0, ...Object.entries(config.refTiers).filter(([, need]) => friends >= need).map(([level]) => Number(level)));
+        if (!tier || !promote(inviter.tg_id, Math.min(tier, REF_TIER_MAX))) return;
+        await ensureAccount(inviter).catch(() => {});
+        await settle(inviter.tg_id).catch((error) => log.error?.(`referral tier ${inviter.tg_id}: ${error.message}`)); // the tick retries what failed
+        await notify(inviter.tg_id, L(inviter)(`🤝 Друзей засчитано: ${friends}. Твой тир поднялся до <b>${label(tier)}</b>.`, `🤝 Friends counted: ${friends}. Your tier went up to <b>${label(tier, isEn(inviter))}</b>.`));
     }
     async function checkReferral(p) {
         const hours = config.refHours * 3600_000;
@@ -794,6 +840,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         for (const id of capped ? [p.tg_id] : [p.tg_id, inviter.tg_id]) await flush(id).catch((error) => log.error?.(`referral flush ${id}: ${error.message}`)); // the tick retries what failed
         await notify(p.tg_id, L(p)(`🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`, `🤝 Invitation bonus: +${fmt(config.refInvited, true)} tokens. Balance: /me`));
         if (!capped) await notify(inviter.tg_id, L(inviter)(`🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`, `🤝 Your friend ${esc(p.name || p.username || p.tg_id)} met the terms: +${fmt(config.refInviter, true)} tokens. Balance: /me`));
+        await refTier(inviter); // after the tokens: the tier notice is the last word
     }
 
     // ---- referral contest: the owner starts it, whoever has the most counted friends in the period wins -------------------
@@ -1141,7 +1188,30 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const powMac = (body) => createHash('sha256').update(powSecret).update(body).digest('hex').slice(0, 32);
     const usedChallenges = new Set();
     const zeroBits = (buffer) => { let bits = 0; for (const byte of buffer) { if (byte === 0) { bits += 8; continue; } bits += Math.clz32(byte) - 24; break; } return bits; };
-    const sitePriceOf = (productKey) => (cispay ? config.sitePrices[productKey] ?? null : null);
+    const pricing = createPricing(config.pricing);
+    const billions = (tokens) => `${Number((tokens / BILLION).toFixed(1))}`.replace('.', ',');
+    /** What the pricing block of the page needs: the ladder of slot prices stays here, the page gets totals from `quote`. */
+    const pricingOf = (owned) => ({ pay: Boolean(cispay), days: config.paidDays, perBillion: pricing.perBillion, packRub: pricing.packRub, unlimitedBillions: UNLIMITED_AT / BILLION, stepBillions: pricing.step / BILLION, slotMax: SLOT_MAX, owned, firstSlot: pricing.firstSlot });
+    /** One order of the website: what it is, what it costs, and the text of the invoice. */
+    function orderOf(p, key, qty) {
+        const [kind, amount] = key === 'unlimited' ? ['tokens', UNLIMITED_AT / 1e6] : [key, qty === undefined ? 1 : Number(qty)]; // an old page sends 'unlimited' and a bare 'slot' (one)
+        if (kind === 'tokens') {
+            const rub = pricing.tokens(amount * 1e6);
+            if (!rub) throw Object.assign(new Error('Такого пакета токенов нет'), { status: 400 });
+            return { rub, product: productOf('tokens', amount), title: amount * 1e6 >= UNLIMITED_AT ? `Безлимит (5 млрд токенов), ${config.paidDays} дн.` : `${billions(amount * 1e6)} млрд токенов` };
+        }
+        if (kind === 'slot') {
+            const rub = pricing.slots(slotsOf(p.tg_id), amount);
+            if (!rub) throw Object.assign(new Error(`Всего можно ${SLOT_MAX} дополнительных запросов, у тебя уже ${slotsOf(p.tg_id)}`), { status: 400 });
+            return { rub, product: productOf('slot', amount), title: `+${amount} запросов одновременно, ${config.paidDays} дн.` };
+        }
+        throw Object.assign(new Error('Не тот товар'), { status: 400 });
+    }
+    /** How a payment's product column reads in the panel. */
+    const describeProduct = (text) => {
+        const made = parseProduct(text);
+        return made ? (made.kind === 'slot' ? `+${made.qty} запросов одновременно` : made.qty * 1e6 >= UNLIMITED_AT ? 'Безлимит (5 млрд токенов)' : `${billions(made.qty * 1e6)} млрд токенов`) : PRODUCTS[text]?.title ?? text;
+    };
     /** The referral program for one person, as the site shows it (null when it is off). */
     function refOf(p) {
         if (!config.refOn) return null;
@@ -1151,7 +1221,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const contest = contestOf();
         const rows = contest && !contest.done ? standings(contest, 1_000_000) : [];
         return { site: config.siteUrl ? `${config.siteUrl.replace(/\/+$/, '')}/?ref=${p.tg_id}` : null, telegram: bot && p.tg_id > 0 ? `https://t.me/${bot}?start=ref${p.tg_id}` : null,
-            invited: mine.length, counted: count('paid') + count('capped'), pending: count('pending'), inviter: config.refInviter, friend: config.refInvited, max: config.refMax, hours: config.refHours,
+            invited: mine.length, counted: count('paid') + count('capped'), pending: count('pending'), inviter: config.refInviter, friend: config.refInvited, max: config.refMax, hours: config.refHours, tiers: Object.entries(config.refTiers).map(([tier, need]) => ({ tier: Number(tier), friends: need })).sort((a, b) => a.friends - b.friends), tierMax: REF_TIER_MAX,
             contest: contest && !contest.done ? { to: contest.to, prizes: contest.prizes.map((prize) => prizeText(prize)), top: rows.slice(0, 10).map((row) => ({ name: rawName(row), n: row.n })), place: rows.findIndex((row) => row.tg_id === p.tg_id) + 1 || null } : null };
     }
     const site = {
@@ -1169,7 +1239,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0, github: p.github_login ?? null, githubLink: oauthOn() && p.tg_id > 0 && !p.github_login, ref: refOf(p),
                 checkin: base?.checkin ? { tokens: base.checkin, available: p.last_checkin !== day(now()) } : null, weeklyNext: base?.weekly ? p.weekly_next : null,
                 connect: { url: config.publicApiUrl, model: publicName(config.modelId), models: [...new Set(modelsFor(tier).map(publicName))] },
-                products: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) };
+                pricing: pricingOf(slotsOf(p.tg_id)), premium: { open: isPaid(p) && config.premiumModels.length > 0, models: config.premiumModels } };
         },
         checkin: (auth) => exclusive(async () => {
             const p = await personByAuth(auth);
@@ -1250,18 +1320,20 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             return { scanning: true, wait: 0 };
         },
         /** What the public page shows before anyone logs in: the address, the default model and the prices. */
-        catalog: () => ({ github: oauthOn(), url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, prices: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) }),
+        catalog: () => ({ github: oauthOn(), url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, pricing: pricingOf(0), premium: config.premiumModels }),
+        /** The total for a pack or for more slots for somebody who owns `owned`; the page asks while the person moves the sliders. */
+        quote: ({ tokens = null, slots = null, owned = 0 }) => ({ rub: tokens !== null ? pricing.tokens(tokens) : slots !== null ? pricing.slots(owned, slots) : null }),
         tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
         /** A payment page for one product; returns its address. */
-        order: (auth, productKey) => exclusive(async () => {
+        order: (auth, productKey, qty) => exclusive(async () => {
             const p = await personByAuth(auth);
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
-            const rub = sitePriceOf(productKey);
-            if (!rub || !PRODUCTS[productKey]) throw Object.assign(new Error('Этот товар сейчас не продаётся'), { status: 400 });
+            if (!cispay) throw Object.assign(new Error('Оплата в рублях скоро появится'), { status: 503 });
+            const { rub, product: bought, title } = orderOf(p, productKey, qty);
             if (store.one("SELECT COUNT(*) AS n FROM payments WHERE tg_id = ? AND provider = 'cispay' AND status = 'pending' AND created > ?", p.tg_id, now() - 3600_000).n >= 5) throw Object.assign(new Error('Слишком много неоплаченных счетов, подожди час'), { status: 429 });
-            const id = Number(store.run('INSERT INTO payments (tg_id, product, provider, amount, created) VALUES (?, ?, ?, ?, ?)', p.tg_id, productKey, 'cispay', String(rub), now()).lastInsertRowid);
+            const id = Number(store.run('INSERT INTO payments (tg_id, product, provider, amount, created) VALUES (?, ?, ?, ?, ?)', p.tg_id, bought, 'cispay', String(rub), now()).lastInsertRowid);
             try {
-                const made = await cispay.create({ orderId: `yb${id}`, amountKop: Math.round(rub * 100), customerId: `tg${p.tg_id}`.slice(0, 40), description: `${PRODUCTS[productKey].title}, ${config.paidDays} дн.`, payload: String(id), successUrl: `${config.siteUrl}/paid.html?o=yb${id}`, failUrl: `${config.siteUrl}/` });
+                const made = await cispay.create({ orderId: `yb${id}`, amountKop: Math.round(rub * 100), customerId: `tg${p.tg_id}`.slice(0, 40), description: title, payload: String(id), successUrl: `${config.siteUrl}/paid.html?o=yb${id}`, failUrl: `${config.siteUrl}/` });
                 return { url: made.payment_url, order: `yb${id}` };
             }
             catch (error) {
@@ -1389,7 +1461,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const list = offers();
         const siteRow = config.siteUrl ? [[{ text: t('🌐 Оплата на сайте (₽, карта и СБП)', '🌐 Pay on the website (₽, card and SBP)'), url: `${config.siteUrl}/` }]] : [];
         if (!list.length && !siteRow.length) return say(p.tg_id, t('Оплата пока не подключена. Загляни позже.', 'Payment is not connected yet. Look in later.'), menu);
-        const text = Object.keys(PRODUCTS).filter((key) => list.some((offer) => offer.product === key) || sitePriceOf(key))
+        const text = Object.keys(PRODUCTS).filter((key) => list.some((offer) => offer.product === key) || cispay)
             .map((key) => `<b>${product(key, en).title}</b> ${t(`на ${config.paidDays} дн.`, `for ${config.paidDays} days`)}: ${product(key, en).note}`).join('\n');
         return say(p.tg_id, `${text}\n\n${config.siteUrl ? t(`Оплата: ⭐ Telegram Stars здесь или рубли (карта, СБП) на сайте ${config.siteUrl}/: ключ служит входом, сайт работает, даже если бота нет.`, `Payment: ⭐ Telegram Stars here or roubles (card, SBP) on the website ${config.siteUrl}/: the key is the login, the site works even when the bot is gone.`) : t('Оплата только через ⭐ Telegram Stars.', 'Payment only through ⭐ Telegram Stars.')} ${t('Вопросы по оплате и возврату: /paysupport.', 'Questions about payments and refunds: /paysupport.')}`, [...list.map((offer) => [button(`${product(offer.product, en).title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]), ...siteRow]);
     }
@@ -1412,11 +1484,23 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const payment = store.one('SELECT * FROM payments WHERE id = ?', id);
         const p = person(payment.tg_id);
         await ensureAccount(p);
-        if (payment.product === 'unlimited') store.run('UPDATE people SET paid_until = ? WHERE tg_id = ?', Math.max(p.paid_until ?? 0, now()) + config.paidDays * DAY, p.tg_id);
-        else store.run('INSERT INTO slots (tg_id, until) VALUES (?, ?)', p.tg_id, now() + config.paidDays * DAY);
+        const made = parseProduct(payment.product) ?? { kind: payment.product === 'unlimited' ? 'tokens' : 'slot', qty: payment.product === 'unlimited' ? UNLIMITED_AT / 1e6 : 1 }; // the Stars products are the plain names
+        const until = now() + config.paidDays * DAY;
+        const unlimited = made.kind === 'tokens' && made.qty * 1e6 >= UNLIMITED_AT;
+        let slots = made.kind === 'slot' ? made.qty : 0;
+        if (unlimited) store.run('UPDATE people SET paid_until = ? WHERE tg_id = ?', Math.max(p.paid_until ?? 0, now()) + config.paidDays * DAY, p.tg_id);
+        else if (made.kind === 'tokens') queueTokens(p.tg_id, { add: made.qty * 1e6 });
+        else {
+            const room = Math.max(0, SLOT_MAX - slotsOf(p.tg_id)); // two unpaid orders paid together must not go over the limit
+            for (let n = Math.min(slots, room); n > 0; n -= 1) store.run('INSERT INTO slots (tg_id, until) VALUES (?, ?)', p.tg_id, until);
+            if (slots > room && ownerId()) await notify(ownerId(), `⚠️ Платёж №${id} (id ${p.tg_id}): куплено ${slots} запросов, но лимит ${SLOT_MAX}: выдано ${room}. Верни разницу или реши сам.`);
+            slots = Math.min(slots, room);
+        }
         await settle(p.tg_id).catch((error) => log.error?.(`settle ${p.tg_id}: ${error.message}`));
         const t = L(p), en = isEn(p);
-        return notify(p.tg_id, payment.product === 'unlimited' ? t(`Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.`, `Payment received: tier <b>${label(5, en)}</b> until ${day(person(p.tg_id).paid_until)}.`) : t(`Оплата получена: +1 запрос одновременно до ${day(now() + config.paidDays * DAY)}.`, `Payment received: +1 request at once until ${day(now() + config.paidDays * DAY)}.`), menu);
+        return notify(p.tg_id, unlimited ? t(`Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.`, `Payment received: tier <b>${label(5, en)}</b> until ${day(person(p.tg_id).paid_until)}.`)
+            : made.kind === 'tokens' ? t(`Оплата получена: +${billions(made.qty * 1e6)} млрд токенов на баланс.`, `Payment received: +${billions(made.qty * 1e6)} billion tokens on the balance.`)
+                : t(`Оплата получена: +${slots} запросов одновременно до ${day(until)}.`, `Payment received: +${slots} requests at once until ${day(until)}.`), menu);
     }
 
     async function preCheckout(query) {
@@ -1437,7 +1521,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     }
 
     // ---- admin panel (admin.mjs) ---------------------------------------------------------------------------------------
-    const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, ownerId, restart, tickNow, keyName: KEY_NAME });
+    const admin = createAdmin({ pushModels, config, TIERS, PRODUCTS, store, api, tg, say, notify, log, now, DAY, esc, fmt, day, button, person, tierOf, slotsOf, label, promote, settle, queueTokens, flush, applyPayment, ensureAccount, groupIds, premiumIds, groupOf, describeProduct, refTiersOf, ownerId, restart, tickNow, keyName: KEY_NAME });
     admin.applySaved();
     const verifier = givenVerifier ?? createVerifier({ api, store, notify, ownerId, button, esc, now, log });
     const byok = createByok({ verifier, exclusive, log, config, store, api, tg, say, notify, now, esc, button, person, ensureAccount, settle, sync, queueTokens, isOwner: admin.isAdmin, ownerId, TIERS, WEEK, menu, L });
@@ -1633,13 +1717,22 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (config.statusEveryMs > 0 && now() - (lastStatus()?.at ?? 0) >= config.statusEveryMs) void scan();
         await each(store.all("SELECT * FROM people WHERE ref_status = 'pending' AND ref_at <= ? AND COALESCE(ref_checked, 0) <= ? ORDER BY COALESCE(ref_checked, 0) LIMIT 100", now() - config.refHours * 3600_000, now() - 600_000), (p) => (config.refOn ? checkReferral(p) : undefined));
         await each(contestOf()?.done === false && now() >= contestOf().to ? [contestOf()] : [], () => { const live = contestOf(); return live && !live.done ? finishContest(live) : undefined; }); // after the referral checks: the last friends count
+        // A tier handed out for a time (kv "grant:<id>" = {tier, back, until}) ends by itself: the person goes back to the tier they had (the sync below tells them)
+        for (const row of store.all("SELECT key, value FROM kv WHERE key LIKE 'grant:%'")) {
+            const grant = (() => { try { return JSON.parse(row.value); } catch { return null; } })();
+            if (!grant || now() < grant.until) continue;
+            store.run('UPDATE people SET base_tier = ? WHERE tg_id = ? AND base_tier = ?', grant.back, Number(row.key.slice(6)), grant.tier);
+            store.run('DELETE FROM kv WHERE key = ?', row.key);
+        }
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
             const slots = slotsOf(p.tg_id);
-            if (p.synced_group === groupIds[tierOf(p)] && p.synced_slots === slots) return;
-            const lostPaid = p.synced_group === groupIds[5] && tierOf(p) < 5;
+            if (p.synced_group === groupOf(p) && p.synced_slots === slots) return;
+            const lostPaid = (p.synced_group === groupIds[5] || p.synced_group === premiumIds[5]) && tierOf(p) < 5;
+            const lostPremium = !lostPaid && Object.values(premiumIds).includes(p.synced_group) && !isPaid(p);
             const lostSlots = p.synced_slots > slots;
             await sync(p.tg_id);
             if (lostPaid) await notify(p.tg_id, L(p)(`Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`, `Unlimited has ended, you are on tier <b>${label(tierOf(p), isEn(p))}</b> again. Renew: /buy`));
+            else if (lostPremium) await notify(p.tg_id, L(p)('Платная подписка закончилась: премиум-модели закрыты. Продлить: /buy', 'The paid subscription has ended: the premium models are closed. Renew: /buy'));
             else if (lostSlots) await notify(p.tg_id, L(p)('Докупленный запрос одновременно закончился. Продлить: /buy', 'The bought extra request has ended. Renew: /buy'));
         });
     }
@@ -1649,7 +1742,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             const from = (update.message ?? update.callback_query ?? update.pre_checkout_query)?.from;
             if (from && bots.reserve && store.kv.get(`via:${from.id}`) !== current) store.kv.set(`via:${from.id}`, current);
             return handleNow(update);
-        }), tick: tickNow, groupIds, health, markDead, names };
+        }), tick: tickNow, groupIds, premiumIds, groupOf, health, markDead, names };
 }
 
 // ---- Telegram long polling -----------------------------------------------------------------------------------------------

@@ -15,7 +15,7 @@ export function createVerifier({ api, store, notify, ownerId, button, esc, now =
     const skipReason = (record) => {
         if (!record.usable) return 'no key';
         if (/^(byok-|quarantine:)/.test(record.modelId) || /:ABK(#\d+)?$/i.test(record.modelId)) return 'private';
-        if (store.kv.get(exemptKey(record))) return 'exempt';
+        if (store.kv.get(exemptKey(record)) || (record.host && store.kv.get(`verify:exempt-host:${record.host}`))) return 'exempt'; // by record ("↩️ Вернуть") or by the whole provider host (kv, set by hand)
         return referenceId(record.modelId) || referenceId(record.name) ? null : 'no reference';
     };
 
