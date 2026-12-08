@@ -1532,6 +1532,17 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     await w.bot.tick(); // the background scan
     await until(() => JSON.parse(w.bot.store.kv.get('status')).at === w.state.clock);
     assert.equal(JSON.parse(w.bot.store.kv.get('status')).at, w.state.clock);
+    // uptime: three scans at least 5 minutes apart answered, so 100% (fewer samples show no percentage); the site's button follows the one-scan-per-minute rule
+    assert.equal(w.bot.site.status().rows.find((row) => row.model === 'sol-test').uptime, 100);
+    assert.deepEqual(w.bot.site.checkStatus(), { scanning: false, wait: 60 });
+    w.state.clock += 61_000;
+    assert.deepEqual(w.bot.site.checkStatus(), { scanning: true, wait: 0 });
+    assert.equal(w.bot.site.status().scanning, true);
+    await until(() => JSON.parse(w.bot.store.kv.get('status')).at === w.state.clock);
+    assert.equal(w.bot.site.status().scanning, false);
+    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM uptime WHERE model = ?', 'sol-test').n, 3); // the check pressed a minute later is not counted again
+    await w.say(9200, '/status');
+    assert.match(shown(), /<code>sol-test<\/code> · \d+ мс · 100% · /);
 });
 
 test('a record with a coefficient counts its tokens times that coefficient against every limit', async () => {

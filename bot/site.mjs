@@ -171,17 +171,18 @@ function drawLinks(a){
 const sort={key:'model',dir:1};let q='',f='all';
 const kind=(r)=>r.ok?(r.alive>0&&r.alive===r.unsure?'mid':''):'off';
 const label={'':'работает',mid:'только кодинг-клиенты',off:'не отвечает'};
-const val=(r,k)=>k==='model'?r.model:k==='tier'?(r.tier||99):k==='ms'?(r.ok?r.ms:1e9):k==='tps'?(r.tps||-1):(r.ok?0:1);
+const val=(r,k)=>k==='model'?r.model:k==='tier'?(r.tier||99):k==='ms'?(r.ok?r.ms:1e9):k==='tps'?(r.tps||-1):k==='up'?(r.uptime??-1):(r.ok?0:1);
 function drawModels(){
   const list=rows.filter((r)=>(!q||r.model.toLowerCase().includes(q))&&(f==='all'||(f==='up'?r.ok:!r.ok)));
   list.sort((a,b)=>{const x=val(a,sort.key),y=val(b,sort.key);return (x<y?-1:x>y?1:0)*sort.dir});
   const body=$('mbody');body.textContent='';
-  if(!list.length)body.append(el('tr',{},el('td',{'class':'empty',colspan:'5'},rows.length?'Ничего не найдено':'Данных пока нет.')));
+  if(!list.length)body.append(el('tr',{},el('td',{'class':'empty',colspan:'6'},rows.length?'Ничего не найдено':'Данных пока нет.')));
   for(const r of list){const k=kind(r);body.append(el('tr',{},
     el('td',{},el('code',{},r.model)),
     el('td',{'class':'col-tier'},r.tier?el('span',{'class':'badge'},'тир '+r.tier+'+'):'—'),
     el('td',{'class':'n'},r.ok?r.ms+' мс':'—'),
     el('td',{'class':'n col-tps'},r.ok&&r.tps?r.tps+' tps':'—'),
+    el('td',{'class':'n col-up'},r.uptime==null?'—':r.uptime+'%'),
     el('td',{},el('span',{'class':'st'},el('span',{'class':'dot '+k}),label[k]))))}
   for(const th of document.querySelectorAll('th[data-k]'))th.setAttribute('aria-sort',th.dataset.k===sort.key?(sort.dir>0?'ascending':'descending'):'none');
 }
@@ -194,6 +195,21 @@ function drawFacts(st){
   if(rows.length)pill.append(el('span',{'class':'dot '+(up.length===rows.length?'':up.length?'mid':'off')}),'Работает '+up.length+' из '+rows.length+' моделей');
   else pill.append('Статус моделей');
 }
+const recheck=$('recheck');
+recheck.onclick=async()=>{
+  const idle='Проверить сейчас',ago=$('f-ago'),was=rows.length?await call('api/status').then((s)=>s.at,()=>0):0;
+  recheck.disabled=true;recheck.textContent='Проверяю…';ago.textContent='идёт проверка, до пары минут';
+  let answer=await call('api/status/check',{}).catch((e)=>({error:e.message}));
+  if(answer.error||answer.wait){ago.textContent=answer.error||'проверено только что, ещё раз можно через '+answer.wait+' с';recheck.disabled=false;recheck.textContent=idle;return}
+  let done=false;
+  for(let i=0;i<120&&!done;i++){
+    await new Promise((r)=>setTimeout(r,3000));
+    const st=await call('api/status').catch(()=>null);
+    if(st&&(st.at>was||st.scanning===false)){rows=st.rows||[];drawFacts(st);drawModels();done=true;if(st.at<=was)ago.textContent='проверка не удалась, попробуй позже'}
+  }
+  if(!done)ago.textContent='проверка идёт дольше обычного, обнови страницу чуть позже';
+  recheck.disabled=false;recheck.textContent=idle;
+};
 $('q').oninput=(e)=>{q=e.target.value.trim().toLowerCase();drawModels()};
 document.addEventListener('keydown',(e)=>{if(e.key==='/'&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)&&!$('auth').open){e.preventDefault();$('q').focus()}});
 for(const b of document.querySelectorAll('.seg button'))b.onclick=()=>{f=b.dataset.f;for(const x of document.querySelectorAll('.seg button'))x.setAttribute('aria-pressed',String(x===b));drawModels()};
@@ -308,8 +324,8 @@ export function pages(bot) {
 <div class="user-only" data-tab="profile"><div class="sh"><div><h2>Сайт и Telegram</h2><p>Один аккаунт на сайте и в боте: общие баланс и чекин.</p></div></div><div class="panel" id="links"></div></div>
 <div class="user-only" data-tab="invite" id="refsec"></div>
 <div class="user-only" data-tab="pay"><div class="sh"><div><h2>Оплата</h2><p>Безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
-<section id="models" data-tab="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span></p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
-<div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">Модель</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">Тир</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">Ответ</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">Скорость</button></th><th data-k="ok" aria-sort="none"><button type="button">Статус</button></th></tr></thead><tbody id="mbody"><tr><td colspan="5"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
+<section id="models" data-tab="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span>. Аптайм — доля успешных проверок за 24 часа.</p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><button class="btn ghost sm" id="recheck" type="button">Проверить сейчас</button><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
+<div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">Модель</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">Тир</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">Ответ</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">Скорость</button></th><th data-k="up" class="n col-up" aria-sort="none"><button type="button">Аптайм</button></th><th data-k="ok" aria-sort="none"><button type="button">Статус</button></th></tr></thead><tbody id="mbody"><tr><td colspan="6"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
 <section id="pricing" class="guest-only"><div class="sh"><div><h2>Цены</h2><p>Бесплатный старт без карты, безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="plans"><div class="plan"><div class="skel"></div><div class="skel s"></div></div></div>
 </section>
 <section id="tiers" data-tab="tiers"><div class="sh"><div><h2>Тиры</h2><p>Что получает аккаунт на каждом уровне. Тиры 3 и 4 выдаются по заявке в боте.</p></div></div>
@@ -394,7 +410,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
             if (req.method !== 'POST') return send(res, 405, 'text/plain', 'method not allowed');
             const raw = await readBody(req);
             if (path === '/hook') return bot.webhook(raw.toString('utf8'), req.headers['x-signature']) ? json(res, 200, { ok: true }) : json(res, 403, { error: 'bad signature' });
-            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket', '/api/logout', '/api/link-telegram', '/api/link-github'].includes(path)) return send(res, 404, 'text/plain', 'not found');
+            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket', '/api/logout', '/api/link-telegram', '/api/link-github', '/api/status/check'].includes(path)) return send(res, 404, 'text/plain', 'not found');
             // every visitor reaches us from the proxy's address, so these caps are shared by all visitors
             if (limited(ip, path === '/api/account' ? 120 : 30)) return json(res, 429, { error: 'Слишком много попыток, подожди минуту' });
             let body;
@@ -405,6 +421,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
                 if (!ticket || ticket.at < now() - 300_000) return json(res, 400, { error: 'Вход устарел, нажми «Войти через GitHub» ещё раз' });
                 return ticket.result.error ? json(res, 400, { error: ticket.result.error }) : json(res, 200, ticket.result);
             }
+            if (path === '/api/status/check') return json(res, 200, bot.checkStatus()); // public like the table; one real scan per minute for everybody
             if (path === '/api/signup') return json(res, 200, await bot.signup(body?.c, body?.nonce, body?.login, body?.s));
             const sid = cookieOf(req, 'sid');
             if (path === '/api/logout') { bot.logout(sid); return send(res, 200, 'application/json', '{"ok":true}', { 'set-cookie': `sid=; Max-Age=0; Path=/${secure()}` }); }

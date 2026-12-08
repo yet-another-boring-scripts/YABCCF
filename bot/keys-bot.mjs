@@ -663,6 +663,16 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         catch (error) { log.error?.(`status records: ${error.message}`); }
         return counts;
     }
+    // Uptime: the share of status scans in the last 24 h where the model answered (a coding-clients-only answer counts as up). Scans closer than 5 minutes
+    // (people pressing "check") are not counted again, and under 3 samples there is no percentage yet.
+    function recordUptime(rows) {
+        if (now() - (store.one('SELECT MAX(at) AS at FROM uptime')?.at ?? 0) >= 300_000) for (const row of rows) if (row.model) store.run('INSERT INTO uptime (at, model, ok) VALUES (?, ?, ?)', now(), row.model, row.ok ? 1 : 0);
+        store.run('DELETE FROM uptime WHERE at < ?', now() - 7 * DAY);
+    }
+    function uptimeOf(model) {
+        const { n, up } = store.one('SELECT COUNT(*) AS n, COALESCE(SUM(ok), 0) AS up FROM uptime WHERE model = ? AND at > ?', model, now() - DAY);
+        return n >= 3 ? Math.round((100 * up) / n) : null;
+    }
     let scanning = null;
     function scan() {
         scanning ??= (async () => {
@@ -677,7 +687,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
                 const speeds = new Map(((await api('GET', '/speeds').catch(() => null))?.speeds ?? []).map((speed) => [speed.model, speed.tps]));
                 const rows = names.map((name) => ({ ...results.get(name), ...counts.get(name), tps: speeds.get(name) }));
                 if (rows.some((row) => row.code === 401)) store.kv.set('probekey', ''); // the key was removed: make a new one next time
-                store.kv.set('status', JSON.stringify({ at: now(), rows }));
+                recordUptime(rows);
+                store.kv.set('status', JSON.stringify({ at: now(), rows: rows.map((row) => ({ ...row, uptime: uptimeOf(row.model) })) }));
             }
             catch (error) { log.error?.(`status scan: ${error.message}`); }
             finally { scanning = null; }
@@ -697,8 +708,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const mark = (row) => (row.ok ? (row.alive > 0 && row.alive === row.unsure ? '🟡' : '🟢') : '🔴');
     const statusNumbers = (row, en) => {
         const t = (ru, english) => (en ? english : ru);
-        if (!row.ok) return { time: t('не отвечает', 'no answer'), speed: '', nodes: row.total ? `0 ${t('из', 'of')} ${row.total}` : '' };
-        return { time: `${row.ms} ${t('мс', 'ms')}`, speed: row.tps ? `${row.tps} tps` : '', nodes: row.total && row.alive < row.total ? `${row.alive} ${t('из', 'of')} ${row.total} ${t('узлов', 'nodes')}` : '' };
+        if (!row.ok) return { time: t('не отвечает', 'no answer'), speed: '', up: row.uptime == null ? '' : `${row.uptime}%`, nodes: row.total ? `0 ${t('из', 'of')} ${row.total}` : '' };
+        return { time: `${row.ms} ${t('мс', 'ms')}`, speed: row.tps ? `${row.tps} tps` : '', up: row.uptime == null ? '' : `${row.uptime}%`, nodes: row.total && row.alive < row.total ? `${row.alive} ${t('из', 'of')} ${row.total} ${t('узлов', 'nodes')}` : '' };
     };
     const statusParts = (saved, en) => {
         const t = (ru, english) => (en ? english : ru);
@@ -708,20 +719,20 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const every = Math.round(config.statusEveryMs / 60_000) || 1;
         const head = `${up === rows.length ? '✅' : up ? '⚠️' : '⛔'} ${t(`Работает ${up} из ${rows.length}`, `${up} of ${rows.length} working`)}`;
         const foot = t(`Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Дальше автоматически раз в ${every} мин.` : ' Автопроверка выключена, обновить можно кнопкой.'}`, `Checked ${ago ? `${ago} min ago` : 'just now'}.${config.statusEveryMs > 0 ? ` Then automatically every ${every} min.` : ' The automatic check is off, use the button to refresh.'}`);
-        const legend = t('🟢 работает · 🟡 отвечает только кодинг-клиентам · 🔴 не отвечает', '🟢 working · 🟡 answers coding clients only · 🔴 no answer');
+        const legend = t('🟢 работает · 🟡 отвечает только кодинг-клиентам · 🔴 не отвечает · % — аптайм за 24 ч', '🟢 working · 🟡 answers coding clients only · 🔴 no answer · % — uptime over 24 h');
         const families = [];
         for (const row of rows) { if (family(families.at(-1)?.[0]?.model ?? '') !== family(row.model) || !families.length) families.push([]); families.at(-1).push(row); }
         return { head, foot, legend, families, t };
     };
     const statusScreen = (saved, en = false) => {
         const { head, foot, legend, families, t } = statusParts(saved, en);
-        const lines = families.map((rows) => rows.map((row) => { const n = statusNumbers(row, en); return `${mark(row)} <code>${esc(row.model)}</code> · ${[n.time, n.speed, n.nodes].filter(Boolean).join(' · ')}`; }).join('\n'));
+        const lines = families.map((rows) => rows.map((row) => { const n = statusNumbers(row, en); return `${mark(row)} <code>${esc(row.model)}</code> · ${[n.time, n.speed, n.up, n.nodes].filter(Boolean).join(' · ')}`; }).join('\n'));
         return [t('📡 <b>Статус API</b>', '📡 <b>API status</b>'), head, '', lines.join('\n\n'), '', legend, foot].join('\n');
     };
     /** The same screen as a rich message: a table per model family. */
     const statusRich = (saved, en = false) => {
         const { head, foot, legend, families, t } = statusParts(saved, en);
-        const tables = families.map((rows) => `<h4>${esc(family(rows[0].model).toUpperCase())}</h4>${table(['', t('Модель', 'Model'), t('Ответ', 'Reply'), t('Скорость', 'Speed'), t('Узлы', 'Nodes')], rows.map((row) => { const n = statusNumbers(row, en); return [mark(row), `<code>${esc(row.model)}</code>`, n.time, n.speed || '—', n.nodes || '✓']; }))}`).join('');
+        const tables = families.map((rows) => `<h4>${esc(family(rows[0].model).toUpperCase())}</h4>${table(['', t('Модель', 'Model'), t('Ответ', 'Reply'), t('Скорость', 'Speed'), t('Аптайм', 'Uptime'), t('Узлы', 'Nodes')], rows.map((row) => { const n = statusNumbers(row, en); return [mark(row), `<code>${esc(row.model)}</code>`, n.time, n.speed || '—', n.up || '—', n.nodes || '✓']; }))}`).join('');
         return `<h2>${t('📡 Статус API', '📡 API status')}</h2><p><b>${head}</b></p>${tables}<blockquote>${legend}<br>${foot}</blockquote>`;
     };
     /** Shows the last scan; the button asks for a new one, but not more often than every statusRefreshMs. */
@@ -1230,7 +1241,15 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             const code = tokenPut('tglink', p.tg_id, 4);
             return { code, url: names.main || config.botUsername ? `https://t.me/${names.main || config.botUsername}?start=link_${code}` : null };
         },
-        status: () => { const saved = lastStatus(); return saved ? { at: saved.at, rows: grouped(saved.rows).map((row) => ({ model: row.model, tier: minTierOf(row.model), ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0 })) } : null; },
+        status: () => { const saved = lastStatus(); return saved ? { at: saved.at, scanning: scanning !== null, rows: grouped(saved.rows).map((row) => ({ model: row.model, tier: minTierOf(row.model), ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0, uptime: row.uptime ?? null })) } : null; },
+        /** The site's "check now": the same rule as the bot's refresh button (one scan per statusRefreshMs for everyone, the result is shared). */
+        checkStatus: () => {
+            if (scanning) return { scanning: true, wait: 0 };
+            const wait = Math.ceil(((lastStatus()?.at ?? 0) + config.statusRefreshMs - now()) / 1000);
+            if (wait > 0) return { scanning: false, wait };
+            void scan();
+            return { scanning: true, wait: 0 };
+        },
         /** What the public page shows before anyone logs in: the address, the default model and the prices. */
         catalog: () => ({ github: oauthOn(), url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, prices: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) }),
         tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
