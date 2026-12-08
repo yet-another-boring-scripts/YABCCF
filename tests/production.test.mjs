@@ -1755,7 +1755,7 @@ test('bot: reserve bot answers its own people, shows a link to the main bot and 
     await w.sayVia('reserve', 9901, '/start');
     const [bot, text] = w.sent(9901).at(-1);
     assert.equal(bot, 'reserve');
-    assert.match(text, /резервный.*@KeysTestBot/s);
+    assert.match(text, /Этот бот резервный<\/b>, на случай сноса предыдущего бота.*по кнопке ниже.*@KeysTestBot/s);
     assert.ok(w.buttons(9901).includes('https://t.me/KeysTestBot'));
     // the same person comes to the main bot: from now on the main answers, with no banner
     await w.sayVia('main', 9901, '/start');
@@ -1845,4 +1845,12 @@ test('bot: a boost gives tier 4 or 5 while the name mark stands; the daily promo
     assert.match(await w.say(9960, '/promo'), /уже получена/);
     w.state.clock += 24 * 3600_000;
     assert.match(await w.say(9960, '/promo'), /\+30 млн/);
+});
+
+test('bot: /terms and the data part of /privacy', async () => {
+    const w = world();
+    await w.bot.prepare();
+    assert.match(await w.say(9970, '/terms'), /Условия использования[\s\S]*только за Telegram Stars[\s\S]*\/paysupport/);
+    assert.match(await w.say(9970, '/privacy'), /Как обрабатываются данные[\s\S]*\/forget/);
+    assert.match(await w.say(9970, '/start'), /\/terms/);
 });

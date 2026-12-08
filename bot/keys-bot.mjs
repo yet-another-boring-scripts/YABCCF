@@ -234,7 +234,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
         ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['ref', 'Пригласить друга', 'Invite a friend'],
-        ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Что бот хранит о тебе', 'What the bot stores about you'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
+        ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
     const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original']];
@@ -359,12 +359,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const menuFor = (chat) => {
         const t = L(chat);
         return [
+            ...(bots.reserve && viaOf(chat) === 'reserve' && names.main ? [[{ text: t('➡️ Перейти в новый бот', '➡️ Go to the new bot'), url: `https://t.me/${names.main}` }]] : []),
             [button(t('🔑 Мой ключ', '🔑 My key'), 'menu:key'), button(t('📊 Баланс', '📊 Balance'), 'menu:me')],
             [button(t('✅ Чекин', '✅ Check-in'), 'menu:checkin'), button(t('⬆️ Тиры', '⬆️ Tiers'), 'menu:tiers')],
             [button(t('💎 Безлимит', '💎 Unlimited'), 'menu:buy'), config.refOn ? button(t('🤝 Пригласить', '🤝 Invite'), 'menu:ref') : button(t('🔒 Приватность', '🔒 Privacy'), 'menu:privacy')], // the invite button exists only while the program is on
             [button(t('🔌 Свой ключ', '🔌 My own key'), 'menu:byok'), button(t('📡 Статус API', '📡 API status'), 'menu:status')],
             [button('🌐 Язык / Language', 'menu:lang')],
-            ...(bots.reserve && viaOf(chat) === 'reserve' && names.main ? [[{ text: t('➡️ Основной бот', '➡️ Main bot'), url: `https://t.me/${names.main}` }]] : []),
         ];
     };
     const tierLines = (en = false) => {
@@ -388,8 +388,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
 
     async function start(p) {
         const t = L(p), en = isEn(p);
-        const reserveNote = bots.reserve && viaOf(p.tg_id) === 'reserve' ? [t(`🔁 Это <b>резервный</b> бот${names.main ? `. Основной: @${esc(names.main)}` : ''}.${mainDead() ? ' Основной сейчас не отвечает, поэтому работаю я.' : ' Всё работает и здесь, но лучше перейти в основной.'}`, `🔁 This is the <b>reserve</b> bot${names.main ? `. The main one: @${esc(names.main)}` : ''}.${mainDead() ? ' The main bot does not answer now, so I am working in its place.' : ' Everything works here too, but better move to the main one.'}`), ''] : [];
-        await say(p.tg_id, [...reserveNote, t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Данные и условия: /privacy · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Data and terms: /privacy · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
+        const reserveNote = bots.reserve && viaOf(p.tg_id) === 'reserve' ? [t(`🔁 <b>Этот бот резервный</b>, на случай сноса предыдущего бота.${mainDead() ? ' Основной сейчас не отвечает, поэтому работаю я.' : ''} Переходите в новый бот по кнопке ниже${names.main ? ` (@${esc(names.main)})` : ''}.`, `🔁 <b>This is the reserve bot</b>, in case the previous bot is taken down.${mainDead() ? ' The main bot does not answer now, so I am working in its place.' : ''} Please move to the new bot with the button below${names.main ? ` (@${esc(names.main)})` : ''}.`), ''] : [];
+        await say(p.tg_id, [...reserveNote, t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Конфиденциальность и данные: /privacy · условия: /terms · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Privacy and data: /privacy · terms: /terms · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
@@ -832,7 +832,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '• the answers to applications (tiers 3 and 4); the selfie goes only to the owner\'s chat, the bot does not store it;',
         '• if you connect your own key (/byok): the address, the model and the key itself are kept on the API server, and once checked the key works for all users of that model, not only for you; you can delete it in /byok or with /forget;',
         '• the API server counts tokens and remembers up to three addresses a key is used from (protection against passing the key on);',
-        '• your language choice (/lang).',
+        '• your language choice (/lang);',
+        '• your public profile (name, @username, bio) is read only when you press /promo or /boost, to check the marks; the bio is not stored.',
+        '',
+        '<b>How the data is handled</b>',
+        '• Why: to issue the key, count tokens, take payments and answer you; nothing else.',
+        '• How long: until you delete it with /forget; the payment records stay as financial accounting.',
+        '• Who has it: the bot owner (contact: /paysupport) and the model providers for your requests; nothing is sold.',
+        '• Your rights: ask what is stored, correct it or delete it (/forget or /paysupport).',
         '',
         '⚠️ Your requests to the models are passed to third-party model providers, under their rules. Do not send passwords, documents or personal data there.',
         'The data is not sold and not passed to anyone except these providers. Delete everything: /forget. Questions: /paysupport.',
@@ -842,10 +849,37 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '• ответы на заявки (тир 3 и 4); селфи уходит только владельцу в чат, бот сам его не хранит;',
         '• если подключаешь свой ключ (/byok): адрес, модель и сам ключ лежат на сервере API, и после проверки ключ работает для всех пользователей этой модели, а не только для тебя; удалить его можно в /byok или через /forget;',
         '• сервер API считает токены и запоминает до трёх адресов, с которых используется ключ (защита от передачи ключа);',
-        '• выбранный язык (/lang).',
+        '• выбранный язык (/lang);',
+        '• твой открытый профиль (имя, @username, описание) читается только когда ты нажимаешь /promo или /boost, чтобы проверить отметки; описание не сохраняется.',
+        '',
+        '<b>Как обрабатываются данные</b>',
+        '• Зачем: выдать ключ, считать токены, принимать оплату и отвечать тебе; больше ни для чего.',
+        '• Сколько хранятся: пока ты не удалишь их командой /forget; записи об оплатах остаются как финансовый учёт.',
+        '• У кого они: у владельца бота (связь: /paysupport) и у провайдеров моделей для твоих запросов; ничего не продаётся.',
+        '• Твои права: узнать, что хранится, исправить или удалить (/forget или /paysupport).',
         '',
         '⚠️ Твои запросы к моделям передаются сторонним провайдерам моделей, по их правилам. Не отправляй туда пароли, документы и личные данные.',
         'Данные не продаются и не передаются никому, кроме этих провайдеров. Удалить всё: /forget. Вопросы: /paysupport.',
+    ]).join('\n'), menu);
+
+    const termsCommand = (p) => say(p.tg_id, (isEn(p) ? [
+        '📄 <b>Terms of use</b>',
+        `• The service gives API keys to language models. A key works while the account is active and the token balance or the paid period lasts; the limits of each tier are in /tiers.`,
+        `• Paid products are bought for Telegram Stars only: unlimited (tier 5) and extra parallel requests, each for ${config.paidDays} days. The product starts right after the payment.`,
+        '• Refunds: if a payment did not give the product, write /paysupport and the Stars are returned. A product that was delivered and used is not refunded.',
+        '• The models are third-party and may be slow or unavailable; the current state is in /status. No uptime or answer quality is promised.',
+        '• Do not pass your key to others (a key used from 4 or more IPs a day is frozen), do not resell access, do not use it for illegal content or to attack the service. The owner may block an account that breaks this.',
+        '• Your requests go to third-party providers: do not send secrets or personal data (see /privacy).',
+        '• The terms may change; the current ones are always here.',
+    ] : [
+        '📄 <b>Условия использования</b>',
+        `• Сервис выдаёт API-ключи к языковым моделям. Ключ работает, пока аккаунт активен и хватает токенов или идёт оплаченный срок; лимиты тиров в /tiers.`,
+        `• Платное покупается только за Telegram Stars: безлимит (тир 5) и дополнительные параллельные запросы, каждое на ${config.paidDays} дн. Продукт включается сразу после оплаты.`,
+        '• Возврат: если оплата не дала продукт, напиши /paysupport, Stars вернутся. Полученный и использованный продукт не возвращается.',
+        '• Модели сторонние и могут тормозить или быть недоступны; текущее состояние в /status. Бесперебойность и качество ответов не гарантируются.',
+        '• Не передавай ключ другим (ключ, которым пользуются с 4 и более IP в сутки, замораживается), не перепродавай доступ, не используй для незаконного содержимого и атак на сервис. Владелец может заблокировать аккаунт за нарушение.',
+        '• Твои запросы уходят сторонним провайдерам: не отправляй секреты и личные данные (см. /privacy).',
+        '• Условия могут меняться; действующие всегда здесь.',
     ]).join('\n'), menu);
 
     const paysupportCommand = async (p, text) => {
@@ -940,7 +974,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
