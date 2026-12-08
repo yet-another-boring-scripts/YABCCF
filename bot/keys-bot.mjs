@@ -9,6 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
 import { createVerifier } from './verify.mjs';
+import { legacyToRich, richRefused, table } from './rich.mjs';
 import { openStore } from './store.mjs';
 import { webhookFromEnv, webhookListener } from './webhook.mjs';
 
@@ -103,6 +104,11 @@ export function configFromEnv(env = process.env) {
         statusRefreshMs: 60_000, probeTimeoutMs: 120_000,
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
+        // Perks: a word that must stand in the person's name (and, for the promo, in the bio); the owner sets them in the environment
+        perkNameMark: env.PERK_NAME_MARK || null, perkBioMark: env.PERK_BIO_MARK || null, promoTokens: 30_000_000,
+        boostChats: (env.BOOST_CHATS || '').split(',').map((name) => name.trim()).filter(Boolean), // groups/channels where a boost counts; the bot must be an admin there
+        boostTier5From: env.BOOST_TIER5_FROM === undefined || env.BOOST_TIER5_FROM === '' ? 3 : int('BOOST_TIER5_FROM', 3), // boosts: 1..from-1 = tier 4, from and more = tier 5
+        richOn: env.RICH_MESSAGES !== '0', // rich messages (Bot API 10); "0" = plain messages only
         signups: env.SIGNUPS !== 'closed', // "closed": nobody new gets a key (the admin panel switches it too)
         broadcastDelayMs: 50, // between two messages of a broadcast (Telegram allows about 30 a second)
     };
@@ -227,7 +233,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const COMMANDS = [
         ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
-        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['ref', 'Пригласить друга', 'Invite a friend'],
+        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['ref', 'Пригласить друга', 'Invite a friend'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Что бот хранит о тебе', 'What the bot stores about you'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
@@ -243,7 +249,20 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     }
 
     // ---- Telegram helpers ----------------------------------------------------------------------------------------------
-    const say = (chat, text, rows) => tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...(rows ? { reply_markup: { inline_keyboard: rows === menu ? menuFor(chat) : rows } } : {}) });
+    // Rich message (Bot API 10) when switched on; a refusal from Telegram (old bot API, a message it cannot parse) falls back to the plain message.
+    let richOffUntil = 0;
+    const say = async (chat, text, rows, richHtml) => {
+        const markup = rows ? { reply_markup: { inline_keyboard: rows === menu ? menuFor(chat) : rows } } : {};
+        if (config.richOn && now() >= richOffUntil) {
+            try { return await tg('sendRichMessage', { chat_id: chat, rich_message: { html: richHtml ?? legacyToRich(text) }, ...markup }); }
+            catch (error) {
+                if (!richRefused(error)) throw error;
+                if (error.code !== 400) richOffUntil = now() + 3_600_000; // the method does not exist: stop trying for an hour
+                log.warn?.(`rich message refused (${error.message}), plain instead`);
+            }
+        }
+        return tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', disable_web_page_preview: true, ...markup });
+    };
     // Someone who blocked the bot (or deleted the chat) is never written to again until they write first: a bot that keeps messaging
     // people who left is what Telegram treats as spam.
     const notify = (chat, text, rows) => {
@@ -269,7 +288,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         store.run('INSERT INTO people (tg_id, username, name, first_seen) VALUES (?, ?, ?, ?) ON CONFLICT (tg_id) DO UPDATE SET username = excluded.username, name = excluded.name', from.id, from.username ?? null, from.first_name ?? null, now());
         return person(from.id);
     };
-    const tierOf = (p) => Math.max(p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier), byokTier(store, p.tg_id)); // a working key of their own lifts a person (byok.mjs)
+    const tierOf = (p) => Math.max(p.base_tier >= 6 ? 6 : p.paid_until && p.paid_until > now() ? 5 : Math.max(1, p.base_tier), byokTier(store, p.tg_id), p.boost_tier || 0); // a working key of their own lifts a person (byok.mjs)
     const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
     const label = (tier, en = false) => `${tier} · ${en ? EN_TIERS[tier] : TIERS[tier].name}`;
 
@@ -358,6 +377,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             t(`4 · Проверенный: ${f(TIERS[4].weekly)} токенов каждую неделю. Нужно: строгая заявка с селфи`, `4 · Verified: ${f(TIERS[4].weekly)} tokens every week. Needed: a strict application with a selfie`),
             t('5 · Безлимит: без лимита токенов, платный (⭐ Stars)', '5 · Unlimited: no token limit, paid (⭐ Stars)'),
             t('🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает', '🔌 Your own key (/byok): a temporary tier 4, tier 5 after the owner checks it, while the key works'),
+            ...(config.boostChats.length ? [t('🚀 Бусты (/boost): буст нашего чата даёт тир 4, а несколько бустов тир 5, пока они действуют', '🚀 Boosts (/boost): boosting our chat gives tier 4, several boosts tier 5, while they last')] : []),
+            ...(config.perkNameMark && config.perkBioMark ? [t(`🎁 Акция (/promo): ${fmt(config.promoTokens)} токенов в день`, `🎁 Promo (/promo): ${fmt(config.promoTokens, true)} tokens a day`)] : []),
             '',
             t(`Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`, `Requests at once: ${TIERS[1].concurrent} on tiers 1–3, ${TIERS[4].concurrent} on tier 4, ${TIERS[5].concurrent} on tier 5; more can be bought.`),
             t('Чем выше тир, тем больше моделей и провайдеров открыто.', 'The higher the tier, the more models and providers are open.'),
@@ -391,7 +412,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             t('Адрес', 'Address') + `: <code>${esc(config.publicApiUrl)}</code>`, t('Модель', 'Model') + `: <code>${model}</code>`, ...(config.extraModels.length ? [t('Ещё модели', 'More models') + `: ${[...new Set(modelsFor(tierOf(p)).map(publicName))].map((id) => `<code>${esc(id)}</code>`).join(', ')}`] : []), '',
             t('Пример', 'Example') + `: <code>curl ${esc(config.publicApiUrl)}/responses -H "Authorization: Bearer ${t('КЛЮЧ', 'KEY')}" -H "Content-Type: application/json" -d '{"model":"${model}","input":"${t('Привет', 'Hello')}"}'</code>`, t('API: OpenAI Responses (/responses), как в Codex CLI.', 'API: OpenAI Responses (/responses), as in Codex CLI.'), '',
             t('Баланс и лимиты: /me', 'Balance and limits: /me'),
-        ].join('\n'), menu);
+        ].join('\n'), [[{ text: t('📋 Скопировать ключ', '📋 Copy the key'), copy_text: { text: made } }], ...menuFor(p.tg_id)]);
     }
 
     async function meCommand(p) {
@@ -403,7 +424,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const spec = TIERS[tier];
         const slots = slotsOf(p.tg_id);
         const lines = [t(`Тир ${label(tier)}`, `Tier ${label(tier, en)}`)];
-        lines.push(spec.unlimited ? t(`Токены: без лимита${tier === 6 ? '' : ` (до ${day(p.paid_until)})`}`, `Tokens: no limit${tier === 6 ? '' : ` (until ${day(p.paid_until)})`}`) : t(`Баланс: <b>${f(usage.balance)}</b> токенов`, `Balance: <b>${f(usage.balance)}</b> tokens`));
+        lines.push(spec.unlimited ? t(`Токены: без лимита${tier === 6 || !(p.paid_until > now()) ? '' : ` (до ${day(p.paid_until)})`}`, `Tokens: no limit${tier === 6 || !(p.paid_until > now()) ? '' : ` (until ${day(p.paid_until)})`}`) : t(`Баланс: <b>${f(usage.balance)}</b> токенов`, `Balance: <b>${f(usage.balance)}</b> tokens`));
         if (spec.unlimited && usage.balance > 0) lines.push(t(`Остаток на обычных тирах: ${f(usage.balance)}`, `Left for the regular tiers: ${f(usage.balance)}`));
         lines.push(t(`Сегодня (UTC): потрачено ${f(usage.tokens)} токенов, запросов ${usage.requests}`, `Today (UTC): ${f(usage.tokens)} tokens spent, ${usage.requests} requests`));
         if (config.extraModels.length) lines.push(spec.extra ? t(`Доп. модели: сегодня ${f(usage.extraTokens ?? 0)} из ${f(spec.extra)} токенов`, `Extra models: ${f(usage.extraTokens ?? 0)} of ${f(spec.extra)} tokens today`) : t('Доп. модели: без лимита', 'Extra models: no limit'));
@@ -660,12 +681,36 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const main = publicName(config.modelId);
         return rows.toSorted((a, b) => order.indexOf(family(a.model)) - order.indexOf(family(b.model)) || (b.model === main) - (a.model === main) || sizeOf(a.model) - sizeOf(b.model) || a.model.localeCompare(b.model, 'en', { numeric: true }));
     };
-    const statusScreen = (saved, en = false) => {
+    // One row per model: a coloured dot, the name, then what matters (answer time, speed, how many of its servers answer) in plain words.
+    const mark = (row) => (row.ok ? (row.alive > 0 && row.alive === row.unsure ? '🟡' : '🟢') : '🔴');
+    const statusNumbers = (row, en) => {
         const t = (ru, english) => (en ? english : ru);
-        const rows = grouped(saved.rows).flatMap((row, at, all) => [...(at && family(all[at - 1].model) !== family(row.model) ? [''] : []), `${row.ok ? (row.alive > 0 && row.alive === row.unsure ? '🟡' : '🟢') : '🔴'} <code>${esc(row.model)}</code>${row.total ? ` (${row.alive}/${row.total})` : ''} · ${row.ok ? `${row.tps ? `${row.tps} tps · ` : ''}${row.ms} ${t('мс', 'ms')}` : t('не отвечает', 'no answer')}`]);
+        if (!row.ok) return { time: t('не отвечает', 'no answer'), speed: '', nodes: row.total ? `0 ${t('из', 'of')} ${row.total}` : '' };
+        return { time: `${row.ms} ${t('мс', 'ms')}`, speed: row.tps ? `${row.tps} tps` : '', nodes: row.total && row.alive < row.total ? `${row.alive} ${t('из', 'of')} ${row.total} ${t('узлов', 'nodes')}` : '' };
+    };
+    const statusParts = (saved, en) => {
+        const t = (ru, english) => (en ? english : ru);
+        const rows = grouped(saved.rows);
+        const up = rows.filter((row) => row.ok).length;
         const ago = Math.max(0, Math.round((now() - saved.at) / 60_000));
         const every = Math.round(config.statusEveryMs / 60_000) || 1;
-        return [t('📡 <b>Статус API</b>', '📡 <b>API status</b>'), ...rows, '', t(`Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Фоновая проверка раз в ${every} мин.` : ' Фоновая проверка выключена, обновить можно кнопкой.'}`, `Checked ${ago ? `${ago} min ago` : 'just now'}.${config.statusEveryMs > 0 ? ` Background check every ${every} min.` : ' The background check is off, use the button to refresh.'}`)].join('\n');
+        const head = `${up === rows.length ? '✅' : up ? '⚠️' : '⛔'} ${t(`Работает ${up} из ${rows.length}`, `${up} of ${rows.length} working`)}`;
+        const foot = t(`Проверено ${ago ? `${ago} мин назад` : 'только что'}.${config.statusEveryMs > 0 ? ` Дальше автоматически раз в ${every} мин.` : ' Автопроверка выключена, обновить можно кнопкой.'}`, `Checked ${ago ? `${ago} min ago` : 'just now'}.${config.statusEveryMs > 0 ? ` Then automatically every ${every} min.` : ' The automatic check is off, use the button to refresh.'}`);
+        const legend = t('🟢 работает · 🟡 отвечает только кодинг-клиентам · 🔴 не отвечает', '🟢 working · 🟡 answers coding clients only · 🔴 no answer');
+        const families = [];
+        for (const row of rows) { if (family(families.at(-1)?.[0]?.model ?? '') !== family(row.model) || !families.length) families.push([]); families.at(-1).push(row); }
+        return { head, foot, legend, families, t };
+    };
+    const statusScreen = (saved, en = false) => {
+        const { head, foot, legend, families, t } = statusParts(saved, en);
+        const lines = families.map((rows) => rows.map((row) => { const n = statusNumbers(row, en); return `${mark(row)} <code>${esc(row.model)}</code> · ${[n.time, n.speed, n.nodes].filter(Boolean).join(' · ')}`; }).join('\n'));
+        return [t('📡 <b>Статус API</b>', '📡 <b>API status</b>'), head, '', lines.join('\n\n'), '', legend, foot].join('\n');
+    };
+    /** The same screen as a rich message: a table per model family. */
+    const statusRich = (saved, en = false) => {
+        const { head, foot, legend, families, t } = statusParts(saved, en);
+        const tables = families.map((rows) => `<h4>${esc(family(rows[0].model).toUpperCase())}</h4>${table(['', t('Модель', 'Model'), t('Ответ', 'Reply'), t('Скорость', 'Speed'), t('Узлы', 'Nodes')], rows.map((row) => { const n = statusNumbers(row, en); return [mark(row), `<code>${esc(row.model)}</code>`, n.time, n.speed || '—', n.nodes || '✓']; }))}`).join('');
+        return `<h2>${t('📡 Статус API', '📡 API status')}</h2><p><b>${head}</b></p>${tables}<blockquote>${legend}<br>${foot}</blockquote>`;
     };
     /** Shows the last scan; the button asks for a new one, but not more often than every statusRefreshMs. */
     async function statusCommand(p, refresh = false) {
@@ -675,10 +720,11 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const wait = saved ? saved.at + config.statusRefreshMs - now() : 0;
         if (!saved || (refresh && wait <= 0)) {
             await say(p.tg_id, t('Проверяю, это займёт до полуминуты…', 'Checking, this takes up to half a minute…'));
-            scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus(), en) : t('Проверить не удалось, попробуй позже.', 'The check failed, try again later.'), refreshButton)).catch(() => {}); // not awaited: the bot keeps answering others
+            scan().then(() => say(p.tg_id, lastStatus() ? statusScreen(lastStatus(), en) : t('Проверить не удалось, попробуй позже.', 'The check failed, try again later.'), refreshButton, lastStatus() ? statusRich(lastStatus(), en) : undefined)).catch(() => {}); // not awaited: the bot keeps answering others
             return;
         }
-        return say(p.tg_id, `${statusScreen(saved, en)}${refresh ? t(`\nОбновлять можно раз в минуту, статус один на всех. Следующий раз через ${Math.ceil(wait / 1000)} сек.`, `\nYou can refresh once a minute, the status is the same for everyone. Next time in ${Math.ceil(wait / 1000)} s.`) : ''}`, refreshButton);
+        const slow = refresh ? t(`Обновлять можно раз в минуту, статус один на всех. Следующий раз через ${Math.ceil(wait / 1000)} сек.`, `You can refresh once a minute, the status is the same for everyone. Next time in ${Math.ceil(wait / 1000)} s.`) : '';
+        return say(p.tg_id, `${statusScreen(saved, en)}${slow ? `\n\n${slow}` : ''}`, refreshButton, `${statusRich(saved, en)}${slow ? `<p>${slow}</p>` : ''}`);
     }
 
     // ---- referrals -------------------------------------------------------------------------------------------------
@@ -723,6 +769,60 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         for (const id of capped ? [p.tg_id] : [p.tg_id, inviter.tg_id]) await flush(id).catch((error) => log.error?.(`referral flush ${id}: ${error.message}`)); // the tick retries what failed
         await notify(p.tg_id, L(p)(`🤝 Бонус за приглашение: +${fmt(config.refInvited)} токенов. Баланс: /me`, `🤝 Invitation bonus: +${fmt(config.refInvited, true)} tokens. Balance: /me`));
         if (!capped) await notify(inviter.tg_id, L(inviter)(`🤝 Твой друг ${esc(p.name || p.username || p.tg_id)} выполнил условия: +${fmt(config.refInviter)} токенов. Баланс: /me`, `🤝 Your friend ${esc(p.name || p.username || p.tg_id)} met the terms: +${fmt(config.refInviter, true)} tokens. Balance: /me`));
+    }
+
+    // ---- perks: a tier for boosting a chat, and the daily promo -----------------------------------------------------
+    const hasMark = (text, mark) => !mark || String(text ?? '').toLowerCase().includes(mark.toLowerCase());
+    const profileOf = async (id) => { const chat = await tg('getChat', { chat_id: id }); return { nick: [chat.first_name, chat.last_name, chat.username].filter(Boolean).join(' '), bio: chat.bio ?? '' }; };
+    /** Boosts the person has on the configured chats now; null when Telegram could not say (then nothing is taken away). */
+    async function boostsOf(id) {
+        let count = 0;
+        for (const chat of config.boostChats) {
+            try { count += ((await tg('getUserChatBoosts', { chat_id: chat, user_id: id })).boosts ?? []).filter((boost) => !boost.expiration_date || boost.expiration_date * 1000 > now()).length; }
+            catch (error) { log.warn?.(`cannot read boosts in ${chat}: ${error.message} (is the bot an admin there?)`); return null; }
+        }
+        return count;
+    }
+    /** Looks at the person's boosts and name and sets the tier they give; 1..from-1 boosts = tier 4, more = tier 5, only while the name mark stands. */
+    async function refreshBoost(p) {
+        store.run('UPDATE people SET boost_checked = ? WHERE tg_id = ?', now(), p.tg_id);
+        const [{ nick }, count] = await Promise.all([profileOf(p.tg_id), boostsOf(p.tg_id)]);
+        if (count === null) return { tier: p.boost_tier, count: p.boost_count, mark: true, unknown: true };
+        const mark = hasMark(nick, config.perkNameMark);
+        const tier = !mark ? 0 : count >= config.boostTier5From ? 5 : count >= 1 ? 4 : 0;
+        store.run('UPDATE people SET boost_tier = ?, boost_count = ? WHERE tg_id = ?', tier, count, p.tg_id);
+        if (tier) {
+            await ensureAccount(p);
+            if (tier === 4 && p.boost_tier !== 4 && p.base_tier < 4) { queueTokens(p.tg_id, { set: TIERS[4].weekly }); store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, p.tg_id); }
+        }
+        if (tier !== p.boost_tier) await settle(p.tg_id).catch((error) => log.error?.(`settle ${p.tg_id}: ${error.message}`));
+        return { tier, count, mark };
+    }
+    async function boostCommand(p) {
+        const t = L(p), en = isEn(p);
+        if (!config.boostChats.length) return say(p.tg_id, t('Тир за бусты пока не настроен.', 'The tier for boosts is not set up yet.'), menu);
+        if (tooFast(p.tg_id, 'boost')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
+        const result = await refreshBoost(p);
+        const chats = (await Promise.all(config.boostChats.map(channelLine))).map((info) => (info.url ? `<a href="${esc(info.url)}">${esc(info.title)}</a>` : esc(info.title))).join(', ');
+        const rule = t(`Забусти ${chats}: от 1 буста тир 4, от ${config.boostTier5From} бустов тир 5, пока бусты действуют.${config.perkNameMark ? ` В имени или нике должно быть «${esc(config.perkNameMark)}».` : ''}`, `Boost ${chats}: 1 boost or more is tier 4, ${config.boostTier5From} or more is tier 5, while the boosts last.${config.perkNameMark ? ` Your name or nickname must contain “${esc(config.perkNameMark)}”.` : ''}`);
+        const state = result.tier ? t(`✅ Сейчас: бустов ${result.count}, тир <b>${label(result.tier)}</b>. Бусты и имя перепроверяются сами.`, `✅ Now: ${result.count} boosts, tier <b>${label(result.tier, en)}</b>. The boosts and the name are rechecked automatically.`)
+            : !result.mark ? t(`❌ Бусты есть (${result.count}), но в имени нет «${esc(config.perkNameMark)}».`, `❌ You have boosts (${result.count}) but your name has no “${esc(config.perkNameMark)}”.`)
+                : t('❌ Бустов пока нет.', '❌ No boosts yet.');
+        return say(p.tg_id, `${rule}\n\n${state}${result.unknown ? t('\n(Telegram не ответил, показано прежнее.)', '\n(Telegram did not answer, the previous state is shown.)') : ''}`, menu);
+    }
+    async function promoCommand(p) {
+        const t = L(p), f = (n) => fmt(n, isEn(p));
+        if (!config.perkNameMark || !config.perkBioMark) return say(p.tg_id, t('Акции сейчас нет.', 'There is no promo now.'), menu);
+        const rule = t(`🎁 <b>Акция</b>: ${f(config.promoTokens)} токенов каждый день. Нужно, чтобы в имени или нике было «${esc(config.perkNameMark)}», а в описании профиля «${esc(config.perkBioMark)}». Забирать раз в сутки: /promo.`, `🎁 <b>Promo</b>: ${f(config.promoTokens)} tokens every day. Your name or nickname must contain “${esc(config.perkNameMark)}” and your profile bio “${esc(config.perkBioMark)}”. Take it once a day: /promo.`);
+        if (!p.account_id) return say(p.tg_id, `${rule}\n\n${t('Сначала возьми ключ: /key.', 'Take a key first: /key.')}`, menu);
+        if (tooFast(p.tg_id, 'promo')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
+        const { nick, bio } = await profileOf(p.tg_id);
+        if (!hasMark(nick, config.perkNameMark)) return say(p.tg_id, `${rule}\n\n${t(`❌ В имени нет «${esc(config.perkNameMark)}».`, `❌ Your name has no “${esc(config.perkNameMark)}”.`)}`, menu);
+        if (!hasMark(bio, config.perkBioMark)) return say(p.tg_id, `${rule}\n\n${t(`❌ В описании профиля нет «${esc(config.perkBioMark)}».`, `❌ Your bio has no “${esc(config.perkBioMark)}”.`)}`, menu);
+        if (!store.run('UPDATE people SET promo_day = ? WHERE tg_id = ? AND (promo_day IS NULL OR promo_day <> ?)', day(now()), p.tg_id, day(now())).changes) return say(p.tg_id, t('Сегодня акция уже получена. Новая откроется в 00:00 UTC.', 'Today\'s promo is already taken. The next one opens at 00:00 UTC.'), menu);
+        queueTokens(p.tg_id, { add: config.promoTokens });
+        await flush(p.tg_id);
+        return say(p.tg_id, t(`🎁 +${f(config.promoTokens)} токенов. Баланс: /me`, `🎁 +${f(config.promoTokens)} tokens. Balance: /me`), menu);
     }
 
     // ---- Telegram's bot rules: a privacy policy, payment support, deletion of a person's data --------------------------------------
@@ -840,7 +940,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -886,7 +986,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (kind === 'menu' && a === 'lang') return langScreen(p);
         if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, L(p)('✅ Подписка есть, можно пользоваться.', '✅ Subscribed, you can use the bot now.'), menu); }
         if (await mustSubscribe(p)) return;
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'byok') return byok.callback(p, a, b);
         if (kind === 'up' && a === '2') return tier2(p);
@@ -979,11 +1079,16 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
                 await notify(p.tg_id, L(p)('Подписка на месте, ключ снова работает.', 'The subscription is back, the key works again.'));
             }
         });
-        await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
+        await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR boost_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
             queueTokens(row.tg_id, { set: TIERS[4].weekly });
             await flush(row.tg_id);
             await notify(row.tg_id, L(row)(`Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`, `Weekly refill: the balance is ${fmt(TIERS[4].weekly, true)} tokens again.`));
+        });
+        // Boosts end and names change: whoever has a boost tier is looked at again every 3 hours (20 a tick, the longest unchecked first).
+        await each(store.all('SELECT * FROM people WHERE boost_tier > 0 AND COALESCE(boost_checked, 0) <= ? ORDER BY COALESCE(boost_checked, 0) LIMIT 20', now() - 3 * 3600_000), async (p) => {
+            const result = await refreshBoost(p);
+            if (result.tier < p.boost_tier && !result.unknown) await notify(p.tg_id, L(p)(`Бусты или «${esc(config.perkNameMark ?? '')}» в имени пропали: тир за буст снят, ты на тире <b>${label(tierOf(person(p.tg_id)))}</b>. Вернуть: /boost`, `The boosts or “${esc(config.perkNameMark ?? '')}” in your name are gone: the boost tier was removed, you are on tier <b>${label(tierOf(person(p.tg_id)), isEn(p))}</b>. Get it back: /boost`));
         });
         await byok.tick(each);
         verifier.tick();

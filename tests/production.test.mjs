@@ -659,7 +659,7 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
-            MODEL_ID: 'sol-test#2', OWNER_CLAIM_CODE: 'letmein', STATUS_EVERY_MS: '0', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', ...extraEnv,
+            MODEL_ID: 'sol-test#2', OWNER_CLAIM_CODE: 'letmein', STATUS_EVERY_MS: '0', PRICE_STARS: '500', SLOT_PRICE_STARS: '100', RICH_MESSAGES: '0', ...extraEnv,
         }),
         stateDb: extraEnv.STATE_DB ?? ':memory:', cooldownMs: 0, broadcastDelayMs: 0,
     };
@@ -669,6 +669,8 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         if (state.deadBots?.has(name)) throw Object.assign(new Error(`telegram ${method}: Unauthorized`), { code: 401 });
         if (method === 'sendMessage' && state.blockedChats?.has(params.chat_id)) throw Object.assign(new Error('telegram sendMessage: Forbidden: bot was blocked by the user'), { code: 403 });
         if (method === 'getMe') return { username: 'KeysTestBot' };
+        if (method === 'getChat' && state.profiles?.[params.chat_id]) return state.profiles[params.chat_id];
+        if (method === 'getUserChatBoosts') return { boosts: state.boosts?.[params.user_id] ?? [] };
         if (method === 'getChatMember') {
             if (params.chat_id === '@broken') throw new Error('chat not found');
             return { status: channelMembers.has(params.user_id) ? 'member' : 'left' };
@@ -1394,7 +1396,8 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     await w.say(9200, '/status');
     await until(shown);
     assert.match(shown(), /🟢 <code>sol-test<\/code>[\s\S]*🟢 <code>extra-a<\/code>/);
-    assert.match(shown(), /<code>sol-test<\/code> \(\d+\/\d+\)/); // how many of its records answer
+    assert.match(shown(), /Работает \d+ из \d+/);
+    assert.match(shown(), /<code>sol-test<\/code> · \d+ мс/);
     const count = w.texts(9200).length;
     assert.match(await w.press(9200, 'st:go'), /через 60 сек/); // too soon: the last result is shown again
     assert.equal(w.texts(9200).length, count + 1);
@@ -1776,4 +1779,70 @@ test('bot: reserve bot answers its own people, shows a link to the main bot and 
     assert.match(w.sent(9900).at(-1)[1], /снова отвечает/);
     await w.sayVia('main', 9902, '/start');
     assert.equal(w.sent(9902).at(-1)[0], 'main');
+});
+
+test('bot: rich messages go out with sendRichMessage, a refusal falls back to the plain message, the key has a copy button', async () => {
+    const w = world({ RICH_MESSAGES: '1' });
+    await w.bot.prepare();
+    const rich = (chat) => w.calls.filter((c) => c.method === 'sendRichMessage' && c.params.chat_id === chat);
+    await w.say(9950, '/start');
+    assert.equal(rich(9950).length, 1);
+    assert.equal(w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 9950).length, 0);
+    assert.match(rich(9950)[0].params.rich_message.html, /^<p>.*<b>.*<\/b>/s);
+    assert.ok(rich(9950)[0].params.reply_markup.inline_keyboard.length > 3);
+    await w.say(9950, '/key');
+    const copy = rich(9950).at(-1).params.reply_markup.inline_keyboard[0][0];
+    assert.match(copy.copy_text.text, /^ck_[0-9a-f]{64}$/);
+    // the status is a table
+    await w.say(9950, '/status');
+    for (let i = 0; i < 100 && !rich(9950).some((c) => c.params.rich_message.html.includes('<table')); i++) await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.match(rich(9950).at(-1).params.rich_message.html, /<h2>📡 Статус API<\/h2>.*<table[^>]*>.*<code>sol-test<\/code>/s);
+});
+
+test('bot: when Telegram refuses a rich message the plain one is sent', async () => {
+    const w = world({ RICH_MESSAGES: '1' });
+    await w.bot.prepare();
+    w.state.refuse = true;
+    const original = w.calls.push.bind(w.calls);
+    w.calls.push = (call) => { if (call.method === 'sendRichMessage' && w.state.refuse) throw Object.assign(new Error('telegram sendRichMessage: Bad Request'), { code: 400 }); return original(call); };
+    assert.match(await w.say(9951, '/start'), /Бесплатные и платные/);
+    assert.equal(w.calls.filter((c) => c.method === 'sendRichMessage').length, 0);
+});
+
+test('bot: a boost gives tier 4 or 5 while the name mark stands; the daily promo needs the mark in the name and the bio', async () => {
+    const w = world({ BOOST_CHATS: '@boosted', PERK_NAME_MARK: 'Mark', PERK_BIO_MARK: '@PromoBot' });
+    await w.bot.prepare();
+    const live = () => Math.floor(w.state.clock / 1000) + 86_400;
+    w.state.profiles = { 9960: { first_name: 'Ann Mark', bio: 'I use @PromoBot' }, 9961: { first_name: 'Bob', bio: '' }, 9962: { first_name: 'Cid Mark', bio: '' } };
+    w.state.boosts = { 9960: [{ expiration_date: live() }], 9961: [{ expiration_date: live() }] };
+    await w.say(9960, '/key');
+    await w.say(9961, '/key');
+    await w.say(9962, '/key');
+    // no mark in the name: the boost gives nothing
+    assert.match(await w.say(9961, '/boost'), /в имени нет «Mark»/);
+    // one boost = tier 4 with the weekly balance
+    assert.match(await w.say(9960, '/boost'), /бустов 1, тир <b>4 · Проверенный/);
+    assert.equal((await w.usage(9960)).balance, TIERS[4].weekly);
+    assert.equal((await w.account(9960)).groupName, 'Tier 4 Verified');
+    // three boosts = tier 5, unlimited
+    w.state.boosts[9960] = [1, 2, 3].map(() => ({ expiration_date: live() }));
+    w.state.clock += 4 * 3600_000;
+    await w.bot.tick();
+    assert.equal((await w.account(9960)).groupName, 'Tier 5 Paid');
+    assert.match(await w.say(9960, '/me'), /Токены: без лимита/);
+    // the boosts expire: back to tier 1, told once
+    w.state.boosts[9960] = [];
+    w.state.clock += 4 * 3600_000;
+    await w.bot.tick();
+    assert.equal((await w.account(9960)).groupName, 'Tier 1 Trial');
+    assert.match(w.last(9960), /тир за буст снят/);
+    // the promo
+    assert.match(await w.say(9961, '/promo'), /В имени нет/);
+    assert.match(await w.say(9962, '/promo'), /В описании профиля нет «@PromoBot»/);
+    const before = (await w.usage(9960)).balance;
+    assert.match(await w.say(9960, '/promo'), /\+30 млн/);
+    assert.equal((await w.usage(9960)).balance, before + 30_000_000);
+    assert.match(await w.say(9960, '/promo'), /уже получена/);
+    w.state.clock += 24 * 3600_000;
+    assert.match(await w.say(9960, '/promo'), /\+30 млн/);
 });
