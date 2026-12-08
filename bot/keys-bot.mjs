@@ -245,7 +245,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
     const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original'], ['contest', 'Рефконкурс: запуск и итоги', 'Referral contest: start and results']];
-    const shown = (list, en = false) => list.filter(([name]) => (!['ref', 'top'].includes(name) || config.refOn) && (name !== 'github' || config.githubTokens > 0)).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
+    const shown = (list, en = false) => list.filter(([name]) => (!['ref', 'top'].includes(name) || config.refOn) && (name !== 'github' || config.githubTokens > 0 || oauthOn())).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
     async function publishCommands() {
         for (const [name, bot] of Object.entries(bots)) {
             const set = (params) => bot.call('setMyCommands', params);
@@ -465,6 +465,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
 
     async function subscriptions(userId) {
         const missing = [];
+        if (userId <= 0) return missing; // a web account has no Telegram to look in
         for (const channel of config.channels) {
             try {
                 const member = await tg('getChatMember', { chat_id: channel, user_id: userId });
@@ -741,11 +742,11 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     // ---- referrals -------------------------------------------------------------------------------------------------
     const botName = async () => names.main || config.botUsername || (await health(), names.main); // links bring new people to the main bot
     /** A new person who came through a link "?start=ref<id>" is tied to the inviter; the reward comes later (checkReferral). */
-    function registerReferral(p, payload) {
-        const refId = Number(/^ref(\d+)$/.exec(payload ?? '')?.[1]);
-        if (!config.refOn || !refId || refId === p.tg_id || !person(refId)) return false;
-        return store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = 'pending' WHERE tg_id = ? AND referrer IS NULL", refId, now(), p.tg_id).changes > 0;
+    function setReferrer(id, refId) {
+        if (!config.refOn || !refId || refId === id || !person(refId)) return false;
+        return store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = 'pending' WHERE tg_id = ? AND referrer IS NULL", refId, now(), id).changes > 0;
     }
+    const registerReferral = (p, payload) => setReferrer(p.tg_id, Number(/^ref(\d+)$/.exec(payload ?? '')?.[1]));
     const refTerms = (en = false) => (en
         ? `Terms: a friend comes through your link, takes a key (/key), stays ${config.refHours} h in the ${config.channels.length ? 'group and channel' : 'bot'} and makes at least one request to the model. Then you get +${fmt(config.refInviter, true)} tokens and they get +${fmt(config.refInvited, true)}.`
         : `Условия: друг приходит по твоей ссылке, берёт ключ (/key), остаётся ${config.refHours} ч в ${config.channels.length ? 'группе и канале' : 'боте'} и делает хотя бы один запрос к модели. Тогда тебе +${fmt(config.refInviter)} токенов, ему +${fmt(config.refInvited)}.`);
@@ -790,7 +791,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const saveContest = (contest) => store.kv.set('contest', JSON.stringify(contest));
     /** Friends count when checkReferral settled them inside the period; a tie goes to whoever reached the number first. */
     const standings = (contest, limit = 10) => store.all("SELECT i.tg_id, i.name, i.username, COUNT(*) AS n, MAX(r.ref_paid_at) AS last FROM people r JOIN people i ON i.tg_id = r.referrer WHERE r.ref_status IN ('paid', 'capped') AND r.ref_paid_at >= ? AND r.ref_paid_at < ? AND COALESCE(r.banned, 0) = 0 AND COALESCE(i.banned, 0) = 0 GROUP BY i.tg_id ORDER BY n DESC, last ASC LIMIT ?", contest.from, contest.to, limit);
-    const shortName = (row) => esc(String(row.name || (row.username ? `@${row.username}` : `id${row.tg_id}`)).slice(0, 24));
+    const rawName = (row) => String(row.name || (row.username ? `@${row.username}` : `id${row.tg_id}`)).slice(0, 24);
+    const shortName = (row) => esc(rawName(row));
     const prizeText = (prize, en = false) => (prize.days ? (en ? `${prize.days} days of unlimited` : `${prize.days} дн. безлимита`) : (en ? `${fmt(prize.tokens, true)} tokens` : `${fmt(prize.tokens)} токенов`));
     const MEDALS = ['🥇', '🥈', '🥉'];
     const placeOf = (index) => MEDALS[index] ?? `${index + 1}.`;
@@ -937,22 +939,31 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (opens) throw webFail(`Аккаунту ${user.login} меньше ${config.githubMonths} месяцев (создан ${day(user.created)}); подойдёт с ${day(opens)}`);
         return Number(store.kv.get(githubUsedKey(user.id)) ?? 0);
     }
-    /** A new web account for a GitHub user that webOwner() let through; returns its key. */
-    async function webAccount(user) {
+    /** A new web account for a GitHub user that webOwner() let through (`ref` = who invited them); returns { id, key }. */
+    async function webAccount(user, ref = 0) {
         webOpen();
         const id = -(Number(store.kv.get('webid') ?? 0) + 1);
         store.kv.set('webid', -id);
-        store.run('INSERT INTO people (tg_id, name, first_seen) VALUES (?, ?, ?)', id, 'web', now());
+        store.run('INSERT INTO people (tg_id, name, first_seen) VALUES (?, ?, ?)', id, user.login, now());
         if (!(await ensureAccount(person(id)))) { store.run('DELETE FROM people WHERE tg_id = ?', id); throw webFail('Набор закрыт: ключи закончились', 429); }
         promote(id, 1);
         store.kv.set(githubUsedKey(user.id), id);
         store.run('UPDATE people SET github_id = ?, github_login = ? WHERE tg_id = ?', user.id, user.login, id);
+        setReferrer(id, ref);
         await settle(id);
-        return issueKey(person(id));
+        return { id, key: await issueKey(person(id)) };
     }
     const githubWebCode = (login, session) => `yabccf-${createHash('sha256').update(`${githubSecret()}:web:${login.toLowerCase()}:${session}`).digest('hex').slice(0, 8)}`; // bound to the browser's secret: a code seen in somebody's bio opens nothing
     async function githubCommand(p, text) {
         const t = L(p), f = (n) => fmt(n, isEn(p)), months = config.githubMonths;
+        if (oauthOn()) { // the site proves the GitHub account (OAuth) and links it to this person: one account for the site and the bot
+            if (p.github_login) return say(p.tg_id, t(`GitHub ${esc(p.github_login)} уже привязан: сайт и бот — один аккаунт.`, `GitHub ${esc(p.github_login)} is already linked: the site and the bot are one account.`), menu);
+            if (!p.account_id) return say(p.tg_id, t('Сначала возьми ключ: /key.', 'Take a key first: /key.'), menu);
+            if (tooFast(p.tg_id, 'github')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
+            const link = `${config.siteUrl.replace(/\/+$/, '')}/auth/github?link=${tokenPut('ghlink', p.tg_id, 16)}`;
+            return say(p.tg_id, t(`🐙 <b>Привяжи GitHub</b> (аккаунту ${months}+ месяцев, один GitHub на один аккаунт). Тогда сайт и бот — один аккаунт: общие баланс и чекин${config.githubTokens ? `, и +${f(config.githubTokens)} токенов` : ''}.\n\nСсылка работает 10 минут: ${link}`,
+                `🐙 <b>Link GitHub</b> (the account must be ${months}+ months old, one GitHub per account). Then the site and the bot are one account: shared balance and check-in${config.githubTokens ? `, and +${f(config.githubTokens)} tokens` : ''}.\n\nThe link works for 10 minutes: ${link}`), menu);
+        }
         if (!config.githubTokens) return say(p.tg_id, t('Бонус за GitHub сейчас выключен.', 'The GitHub bonus is off at the moment.'), menu);
         const code = githubCode(p.tg_id);
         const rule = t(`🐙 <b>Бонус за GitHub</b>: +${f(config.githubTokens)} токенов один раз, если аккаунту GitHub ${months} месяцев и больше (младше бонус не начисляется).\n\n1. На GitHub открой Settings → Public profile и впиши в Bio код <code>${code}</code> (потом его можно убрать).\n2. Пришли сюда: <code>/github твой_логин</code>\n\nОдин GitHub-аккаунт даёт бонус один раз, личный код подходит только тебе.`,
@@ -980,6 +991,100 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         queueTokens(p.tg_id, { add: config.githubTokens });
         await flush(p.tg_id).catch((error) => log.error?.(`github flush ${p.tg_id}: ${error.message}`)); // the tick retries what failed
         return say(p.tg_id, t(`🐙 Аккаунт ${esc(user.login)} старше ${months} месяцев: +${f(config.githubTokens)} токенов. Баланс: /me`, `🐙 The account ${esc(user.login)} is older than ${months} months: +${f(config.githubTokens)} tokens. Balance: /me`), menu);
+    }
+
+    // ---- one account for the site and the bot: sessions and the links between a web account (GitHub) and a Telegram person --------
+    const sha = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 32);
+    const kvJson = (key) => { try { return JSON.parse(store.kv.get(key) ?? 'null'); } catch { return null; } };
+    /** A login on the site: only a hash of the cookie is kept, so a copy of the database opens nothing. */
+    function sessionStart(id) {
+        const sid = randomBytes(24).toString('hex');
+        store.kv.set(`sess:${sha(sid)}`, JSON.stringify({ id, exp: now() + 30 * DAY }));
+        return sid;
+    }
+    function personBySession(sid) {
+        const data = /^[0-9a-f]{48}$/.test(sid ?? '') ? kvJson(`sess:${sha(sid)}`) : null;
+        const p = data && data.exp >= now() ? person(data.id) : null;
+        return p?.account_id && !p.banned ? p : null;
+    }
+    const sessionEnd = (sid) => store.run('DELETE FROM kv WHERE key = ?', `sess:${sha(sid)}`);
+    /** Whoever a site call is from: a key (a string) or a login ({ sid }). */
+    const personByAuth = (auth) => (auth && typeof auth === 'object' ? personBySession(auth.sid) : personByKey(auth));
+    /** One-time tokens that live ten minutes: 'ghlink' (a Telegram person may attach a GitHub) and 'tglink' (a web account may attach a Telegram). */
+    function tokenPut(kind, id, bytes) {
+        const token = randomBytes(bytes).toString('hex');
+        store.kv.set(`${kind}:${token}`, JSON.stringify({ id, exp: now() + 600_000 }));
+        return token;
+    }
+    function tokenTake(kind, token) {
+        if (!/^[0-9a-f]{8,32}$/.test(token ?? '')) return null;
+        const data = kvJson(`${kind}:${token}`);
+        store.run('DELETE FROM kv WHERE key = ?', `${kind}:${token}`);
+        return data && data.exp >= now() ? data : null;
+    }
+    /** The web account `webId` joins Telegram person `p`: tokens, tier, paid time, slots, payments, friends and the GitHub link move over, and the web account goes. Returns true when the web account itself became p's account (p had none), false when its tokens were moved into p's account and its key died. */
+    async function mergeWeb(webId, p) {
+        const web = person(webId);
+        if (!web || web.tg_id >= 0 || p.tg_id <= 0) return false;
+        const adopted = !p.account_id;
+        if (adopted) store.run('UPDATE people SET account_id = ?, key_hash = ?, synced_group = ?, synced_slots = ?, pending_add = ?, pending_set = ?, pending_floor = ?, weekly_next = ? WHERE tg_id = ?', web.account_id, web.key_hash, web.synced_group, web.synced_slots, web.pending_add, web.pending_set, web.pending_floor, web.weekly_next, p.tg_id);
+        else {
+            const have = (await api('GET', `/users/${web.account_id}/usage`)).balance;
+            await api('DELETE', `/users/${web.account_id}`); // before anything is moved: if it fails, nothing is half done
+            queueTokens(p.tg_id, { add: Math.max(0, have ?? 0) + web.pending_add });
+        }
+        store.run("UPDATE people SET base_tier = MAX(base_tier, ?), paid_until = NULLIF(MAX(COALESCE(paid_until, 0), ?), 0), last_checkin = NULLIF(MAX(COALESCE(last_checkin, ''), ?), ''), github_id = ?, github_login = ? WHERE tg_id = ?",
+            web.base_tier, web.paid_until ?? 0, web.last_checkin ?? '', web.github_id, web.github_login, p.tg_id);
+        store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = ?, ref_paid_at = ?, ref_checked = ? WHERE tg_id = ? AND referrer IS NULL AND ? <> ?", web.referrer, web.ref_at, web.ref_status, web.ref_paid_at, web.ref_checked, p.tg_id, web.referrer ?? p.tg_id, p.tg_id);
+        store.run('UPDATE people SET referrer = ? WHERE referrer = ?', p.tg_id, webId);
+        for (const table of ['slots', 'payments', 'byok', 'applications']) store.run(`UPDATE ${table} SET tg_id = ? WHERE tg_id = ?`, p.tg_id, webId);
+        if (web.github_id) store.kv.set(githubUsedKey(web.github_id), p.tg_id);
+        store.run("UPDATE kv SET value = json_set(value, '$.id', ?) WHERE key LIKE 'sess:%' AND json_extract(value, '$.id') = ?", p.tg_id, webId);
+        store.run('DELETE FROM people WHERE tg_id = ?', webId);
+        await settle(p.tg_id).catch((error) => log.error?.(`merge settle ${p.tg_id}: ${error.message}`)); // the tick retries what failed
+        return adopted;
+    }
+    /** What GitHub said about the visitor (an OAuth code) -> { id, login, type, created }. */
+    async function githubExchange(code) {
+        const headers = { accept: 'application/json', 'user-agent': 'yabccf-bot' };
+        const token = (await (await fetchImpl('https://github.com/login/oauth/access_token', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ client_id: config.githubClientId, client_secret: config.githubClientSecret, code, redirect_uri: oauthCallback() }), signal: AbortSignal.timeout(10_000) }).catch(() => null))?.json().catch(() => null))?.access_token;
+        if (!token) throw webFail('GitHub не подтвердил вход, нажми кнопку ещё раз');
+        const res = await fetchImpl('https://api.github.com/user', { headers: { ...headers, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
+        const data = res?.ok ? await res.json().catch(() => null) : null; // the token has no scopes and is dropped here
+        if (!data?.id || !data.created_at) throw webFail('GitHub сейчас не отвечает, попробуй чуть позже', 503);
+        return { id: data.id, login: data.login, type: data.type, created: Date.parse(data.created_at) };
+    }
+    /** A Telegram person attaches the GitHub account they just proved: a bonus once, or the site account of that GitHub joins them. */
+    async function githubLink(p, user) {
+        if (!p?.account_id || p.tg_id <= 0) throw webFail('Сначала возьми ключ в боте: /key');
+        const owner = webOwner(user);
+        if (p.github_id && p.github_id !== user.id) throw webFail(`К этому Telegram уже привязан другой GitHub (${p.github_login})`, 409);
+        if (owner === p.tg_id) return { sid: sessionStart(p.tg_id), notice: 'GitHub уже привязан' };
+        if (owner > 0) throw webFail('Этот аккаунт GitHub уже привязан к другому Telegram', 409);
+        if (owner < 0) {
+            if (!person(owner)?.account_id) throw webFail('Этот аккаунт GitHub уже получил ключ', 409);
+            await mergeWeb(owner, p);
+            return { sid: sessionStart(p.tg_id), notice: 'Аккаунт с сайта объединён с твоим Telegram' };
+        }
+        store.kv.set(githubUsedKey(user.id), p.tg_id);
+        store.run('UPDATE people SET github_id = ?, github_login = ? WHERE tg_id = ?', user.id, user.login, p.tg_id);
+        if (config.githubTokens) {
+            queueTokens(p.tg_id, { add: config.githubTokens });
+            await flush(p.tg_id).catch((error) => log.error?.(`github flush ${p.tg_id}: ${error.message}`)); // the tick retries what failed
+        }
+        return { sid: sessionStart(p.tg_id), notice: `GitHub ${user.login} привязан${config.githubTokens ? `: +${fmt(config.githubTokens)} токенов` : ''}` };
+    }
+    /** In the bot: the code from the site's "Привязать Telegram" (also /start link_<code>) joins the web account to this person. */
+    async function linkTelegram(p, code) {
+        const t = L(p), en = isEn(p);
+        const data = tokenTake('tglink', code);
+        const web = data ? person(data.id) : null;
+        if (!web?.account_id || web.tg_id >= 0) return say(p.tg_id, t('Код не подошёл или устарел. Возьми новый на сайте: Аккаунт → «Привязать Telegram».', 'The code did not fit or has expired. Take a new one on the site: Account → "Link Telegram".'), menu);
+        if (p.github_id && web.github_id && p.github_id !== web.github_id) return say(p.tg_id, t(`К этому Telegram уже привязан другой GitHub (${esc(p.github_login)}).`, `Another GitHub (${esc(p.github_login)}) is already linked to this Telegram.`), menu);
+        const login = web.github_login;
+        const adopted = await mergeWeb(web.tg_id, p);
+        return say(p.tg_id, t(`✅ Готово: сайт (GitHub ${esc(login)}) и бот теперь один аккаунт, баланс и чекин общие. ${adopted ? 'Ключ остался прежним.' : 'Ключ с сайта больше не работает: твой ключ тот, что в боте (/newkey выпустит новый).'} Баланс: /me`,
+            `✅ Done: the site (GitHub ${esc(login)}) and the bot are one account now, the balance and the check-in are shared. ${adopted ? 'The key stayed the same.' : 'The site key does not work any more: your key is the bot\'s (/newkey issues a new one).'} Balance: /me`), menu);
     }
 
     // ---- the website: pay in roubles with the key as the login (site.mjs is the HTTP side) ----------------------------------------
@@ -1027,25 +1132,37 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const usedChallenges = new Set();
     const zeroBits = (buffer) => { let bits = 0; for (const byte of buffer) { if (byte === 0) { bits += 8; continue; } bits += Math.clz32(byte) - 24; break; } return bits; };
     const sitePriceOf = (productKey) => (cispay ? config.sitePrices[productKey] ?? null : null);
+    /** The referral program for one person, as the site shows it (null when it is off). */
+    function refOf(p) {
+        if (!config.refOn) return null;
+        const mine = store.all('SELECT ref_status FROM people WHERE referrer = ?', p.tg_id);
+        const count = (status) => mine.filter((row) => row.ref_status === status).length;
+        const bot = names.main || config.botUsername;
+        const contest = contestOf();
+        const rows = contest && !contest.done ? standings(contest, 1_000_000) : [];
+        return { site: config.siteUrl ? `${config.siteUrl.replace(/\/+$/, '')}/?ref=${p.tg_id}` : null, telegram: bot && p.tg_id > 0 ? `https://t.me/${bot}?start=ref${p.tg_id}` : null,
+            invited: mine.length, counted: count('paid') + count('capped'), pending: count('pending'), inviter: config.refInviter, friend: config.refInvited, max: config.refMax, hours: config.refHours,
+            contest: contest && !contest.done ? { to: contest.to, prizes: contest.prizes.map((prize) => prizeText(prize)), top: rows.slice(0, 10).map((row) => ({ name: rawName(row), n: row.n })), place: rows.findIndex((row) => row.tg_id === p.tg_id) + 1 || null } : null };
+    }
     const site = {
         enabled: () => Boolean(cispay),
         url: () => config.siteUrl,
         title: () => config.siteTitle,
         names,
         /** What the page shows about the owner of a key. */
-        async account(key) {
-            const p = await personByKey(key);
+        async account(auth) {
+            const p = await personByAuth(auth);
             if (!p?.account_id) return null;
             const usage = await api('GET', `/users/${p.account_id}/usage`);
             const tier = tierOf(p);
             const base = TIERS[p.base_tier];
-            return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0,
+            return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0, github: p.github_login ?? null, githubLink: oauthOn() && p.tg_id > 0 && !p.github_login, ref: refOf(p),
                 checkin: base?.checkin ? { tokens: base.checkin, available: p.last_checkin !== day(now()) } : null, weeklyNext: base?.weekly ? p.weekly_next : null,
                 connect: { url: config.publicApiUrl, model: publicName(config.modelId), models: [...new Set(modelsFor(tier).map(publicName))] },
                 products: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) };
         },
-        checkin: (key) => exclusive(async () => {
-            const p = await personByKey(key);
+        checkin: (auth) => exclusive(async () => {
+            const p = await personByAuth(auth);
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
             const spec = TIERS[p.base_tier];
             if (!spec?.checkin) throw Object.assign(new Error('На твоём тире чекина нет'), { status: 400 });
@@ -1055,8 +1172,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             return { tokens: spec.checkin };
         }),
         /** A new key for the owner of `key`; the old one stops working. */
-        rotate: (key) => exclusive(async () => {
-            const p = await personByKey(key);
+        rotate: (auth) => exclusive(async () => {
+            const p = await personByAuth(auth);
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
             return { key: await issueKey(p) };
         }),
@@ -1078,32 +1195,48 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             if (webOwner(user)) throw webFail('Этот аккаунт GitHub уже получил ключ', 409);
             const code = githubWebCode(user.login, session);
             if (!user.bio.includes(code)) return { code, login: user.login }; // no key yet: the page shows what to put into the bio
-            return { key: await webAccount(user) };
+            return { key: (await webAccount(user)).key };
         }),
         /** Is "Войти через GitHub" set up (an OAuth app: GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET, and the site address for the callback). */
         githubOn: oauthOn,
         githubAuthUrl: (state) => `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id: config.githubClientId, redirect_uri: oauthCallback(), state })}`,
         /** The visitor came back from GitHub with `code`: a new web account for a new GitHub account, a new key (the old one stops) for one that has an account already. */
-        githubLogin: (code) => exclusive(async () => {
-            const headers = { accept: 'application/json', 'user-agent': 'yabccf-bot' };
-            const token = (await (await fetchImpl('https://github.com/login/oauth/access_token', { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ client_id: config.githubClientId, client_secret: config.githubClientSecret, code, redirect_uri: oauthCallback() }), signal: AbortSignal.timeout(10_000) }).catch(() => null))?.json().catch(() => null))?.access_token;
-            if (!token) throw webFail('GitHub не подтвердил вход, нажми кнопку ещё раз');
-            const res = await fetchImpl('https://api.github.com/user', { headers: { ...headers, authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000) }).catch(() => null);
-            const data = res?.ok ? await res.json().catch(() => null) : null; // the token has no scopes and is dropped here
-            if (!data?.id || !data.created_at) throw webFail('GitHub сейчас не отвечает, попробуй чуть позже', 503);
-            const user = { id: data.id, login: data.login, type: data.type, created: Date.parse(data.created_at) };
+        githubLogin: (code, { link, ref } = {}) => exclusive(async () => {
+            const user = await githubExchange(code);
+            if (link) { // a Telegram person asked to attach this GitHub (the bot's /github or the site's button); a stale link must not turn into a new web account
+                const linkTo = tokenTake('ghlink', link);
+                if (!linkTo) throw webFail('Ссылка для привязки устарела или уже использована: возьми новую (в боте /github или на сайте «Привязать GitHub»)');
+                return githubLink(person(linkTo.id), user);
+            }
             const owner = webOwner(user);
-            if (owner < 0 && person(owner)?.account_id) return { key: await issueKey(person(owner)), again: true };
-            if (owner) throw webFail('Этот аккаунт GitHub уже получил ключ', 409);
-            return { key: await webAccount(user) };
+            if (owner && !person(owner)?.account_id) throw webFail('Этот аккаунт GitHub уже получил ключ', 409);
+            if (owner) return { sid: sessionStart(owner) }; // an account of this GitHub (made on the site, or linked in the bot): log in, the key stays as it is
+            const made = await webAccount(user, ref);
+            return { sid: sessionStart(made.id), key: made.key }; // a new account: its key is shown once
         }),
+        logout: (sid) => sessionEnd(sid),
+        /** A one-time token for attaching a GitHub to the Telegram person behind this key (the page sends the visitor to /auth/github?link=...). */
+        async githubLinkToken(auth) {
+            const p = await personByAuth(auth);
+            if (!p?.account_id) throw webFail('Ключ не найден', 401);
+            if (!oauthOn() || p.tg_id < 0 || p.github_login) throw webFail('GitHub привязать нельзя: он уже привязан или вход через GitHub выключен');
+            return { token: tokenPut('ghlink', p.tg_id, 16) };
+        },
+        /** A code for the bot (t.me/<bot>?start=link_<code>) that attaches a Telegram to this web account. */
+        async telegramLink(auth) {
+            const p = await personByAuth(auth);
+            if (!p?.account_id) throw webFail('Ключ не найден', 401);
+            if (p.tg_id > 0) throw webFail('Telegram уже привязан');
+            const code = tokenPut('tglink', p.tg_id, 4);
+            return { code, url: names.main || config.botUsername ? `https://t.me/${names.main || config.botUsername}?start=link_${code}` : null };
+        },
         status: () => { const saved = lastStatus(); return saved ? { at: saved.at, rows: grouped(saved.rows).map((row) => ({ model: row.model, tier: minTierOf(row.model), ok: row.ok, ms: row.ms, tps: row.tps ?? null, alive: row.alive ?? null, total: row.total ?? null, unsure: row.unsure ?? 0 })) } : null; },
         /** What the public page shows before anyone logs in: the address, the default model and the prices. */
         catalog: () => ({ github: oauthOn(), url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, prices: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) }),
         tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
         /** A payment page for one product; returns its address. */
-        order: (key, productKey) => exclusive(async () => {
-            const p = await personByKey(key);
+        order: (auth, productKey) => exclusive(async () => {
+            const p = await personByAuth(auth);
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
             const rub = sitePriceOf(productKey);
             if (!rub || !PRODUCTS[productKey]) throw Object.assign(new Error('Этот товар сейчас не продаётся'), { status: 400 });
@@ -1222,6 +1355,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (p.account_id) await api('DELETE', `/users/${p.account_id}`).catch((error) => log.warn?.(`forget account ${p.account_id}: ${error.message}`));
         for (const table of ['applications', 'sessions', 'slots', 'byok']) store.run(`DELETE FROM ${table} WHERE tg_id = ?`, p.tg_id);
         for (const key of ['blocked', 'lang', 'via']) store.run('DELETE FROM kv WHERE key = ?', `${key}:${p.tg_id}`);
+        store.run("DELETE FROM kv WHERE key LIKE 'sess:%' AND json_extract(value, '$.id') = ?", p.tg_id);
         store.run('DELETE FROM people WHERE tg_id = ?', p.tg_id);
         return say(p.tg_id, t('Готово: твои данные удалены. Если захочешь вернуться, напиши /start.', 'Done: your data was deleted. If you want to come back, send /start.'));
     }
@@ -1299,7 +1433,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/github': (p, text) => githubCommand(p, text), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/github': (p, text) => githubCommand(p, text), '/link': (p, text) => linkTelegram(p, text.split(/\s+/)[1]), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -1376,6 +1510,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
             return say(p.tg_id, 'Ты владелец бота: заявки на тиры 3 и 4 будут приходить сюда.');
         }
+        const linking = command === '/start' ? /^link_([0-9a-f]{8})$/.exec(text.split(/\s+/)[1] ?? '')?.[1] : null;
+        if (linking) return linkTelegram(p, linking);
         if (command && commands[command]) {
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
             admin.clearAwait(p.tg_id);
@@ -1460,6 +1596,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             await flush(row.tg_id);
             await notify(row.tg_id, L(row)(`Недельное пополнение: баланс снова ${fmt(TIERS[4].weekly)} токенов.`, `Weekly refill: the balance is ${fmt(TIERS[4].weekly, true)} tokens again.`));
         });
+        store.run("DELETE FROM kv WHERE (key LIKE 'sess:%' OR key LIKE 'ghlink:%' OR key LIKE 'tglink:%') AND json_extract(value, '$.exp') < ?", now());
         // Boosts end and names change: whoever has a boost tier is looked at again every 3 hours (20 a tick, the longest unchecked first).
         await each(store.all('SELECT * FROM people WHERE boost_tier > 0 AND COALESCE(boost_checked, 0) <= ? ORDER BY COALESCE(boost_checked, 0) LIMIT 20', now() - 3 * 3600_000), async (p) => {
             const result = await refreshBoost(p);

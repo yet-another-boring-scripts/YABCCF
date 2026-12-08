@@ -82,7 +82,8 @@ test.after(async () => {
 });
 
 const call = async (method, route, { headers = {}, body } = {}) => {
-    const res = await fetch(base + route, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+    const send = () => fetch(base + route, { method, headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...headers }, body: body ? JSON.stringify(body) : undefined });
+    const res = await send().catch((error) => { if (error.cause?.code !== 'ECONNRESET') throw error; return send(); }); // a keep-alive socket the busy server already closed
     const text = await res.text();
     let json; try { json = JSON.parse(text); } catch { json = undefined; }
     return { status: res.status, json, text, headers: res.headers };
@@ -697,7 +698,7 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
             return user ? Response.json(user) : Response.json({ message: 'Not Found' }, { status: 404 });
         }
         if (state.failBalance && String(url).endsWith('/balance')) return Response.json({ error: 'down' }, { status: 503 });
-        return fetch(url, init);
+        return fetch(url, init).catch((error) => { if (error.cause?.code !== 'ECONNRESET') throw error; return fetch(url, init); }); // a keep-alive socket the busy server already closed
     };
     state.verdict = 'unreachable';
     const verifier = { hasReference: () => true, check: async () => ({ status: state.verdict, score: 50 }), run: async () => ({}), tick: () => {}, busy: () => false, back: async () => {} };
@@ -2056,7 +2057,35 @@ test('site: pages, API and the security headers over real HTTP', async () => {
     finally { server.close(); }
 });
 
-test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a new key for a returning account', async () => {
+/** The site on a real port, plus the whole GitHub trip: /auth/github -> GitHub -> callback (state must match the cookie) -> a ticket the page turns into a key or a notice. */
+async function oauthSite(w) {
+    const server = (await import('node:http')).createServer(siteListener(w.bot.site));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    let n = 0;
+    const hit = (route, init = {}) => fetch(`${url}${route}`, { ...init, headers: { ...init.headers, 'x-forwarded-for': `10.1.${n >> 8}.${++n & 255}` } }); // each call from its own address: the site caps calls per address
+    const api = async (route, body) => { const res = await hit(route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: res.status, ...(await res.json()) }; };
+    // the whole trip: /auth/github -> GitHub -> callback (state must match the cookie) -> a ticket the page turns into a key
+    const login = async (code, { state, query = '' } = {}) => {
+        const start = await hit(`/auth/github${query}`, { redirect: 'manual' });
+        assert.equal(start.status, 302);
+        const target = new URL(start.headers.get('location'));
+        assert.deepEqual([target.origin + target.pathname, target.searchParams.get('client_id'), target.searchParams.get('redirect_uri')], ['https://github.com/login/oauth/authorize', 'cid', 'https://site.example/auth/github/callback']);
+        const cookies = start.headers.getSetCookie();
+        assert.match(cookies[0], /^gh_state=[0-9a-f]{32}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=600; Secure$/);
+        const back = await hit(`/auth/github/callback?code=${code}&state=${state ?? target.searchParams.get('state')}`, { redirect: 'manual', headers: { cookie: cookies.map((c) => c.split(';')[0]).join('; ') } });
+        assert.equal(back.status, 302);
+        const sid = /^sid=([0-9a-f]{48}); HttpOnly; SameSite=Lax; Path=\/; Max-Age=2592000; Secure$/.exec(back.headers.getSetCookie().find((c) => c.startsWith('sid=')) ?? '')?.[1];
+        const ticket = /^\.\.\/\.\.\/#gh=([0-9a-f]{32})$/.exec(back.headers.get('location'))[1];
+        const first = await api('/api/github-ticket', { t: ticket });
+        assert.equal((await api('/api/github-ticket', { t: ticket })).status, 400); // a ticket works once
+        return { ...first, sid };
+    };
+        const withCookie = async (route, sid) => { const res = await hit(route, { method: 'POST', headers: { 'content-type': 'application/json', cookie: `sid=${sid}` }, body: '{}' }); return { status: res.status, cookies: res.headers.getSetCookie(), ...(await res.json()) }; };
+    return { url, api, login, withCookie, server };
+}
+
+test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a cookie login for a returning account', async () => {
     const w = world({ GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'sec', SITE_URL: 'https://site.example' });
     await w.bot.prepare();
     w.bot.store.kv.set('webid', 500); // the server's accounts outlive a world: keep these names apart from the other web test
@@ -2067,25 +2096,7 @@ test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a new ke
         corp: { id: 33, login: 'corp', type: 'Organization', created_at: created(900) },
         tg: { id: 34, login: 'tguser', type: 'User', created_at: created(500) },
     };
-    const server = (await import('node:http')).createServer(siteListener(w.bot.site));
-    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const url = `http://127.0.0.1:${server.address().port}`;
-    const api = async (route, body) => { const res = await fetch(`${url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }); return { status: res.status, ...(await res.json()) }; };
-    // the whole trip: /auth/github -> GitHub -> callback (state must match the cookie) -> a ticket the page turns into a key
-    const login = async (code, { state } = {}) => {
-        const start = await fetch(`${url}/auth/github`, { redirect: 'manual' });
-        assert.equal(start.status, 302);
-        const target = new URL(start.headers.get('location'));
-        assert.deepEqual([target.origin + target.pathname, target.searchParams.get('client_id'), target.searchParams.get('redirect_uri')], ['https://github.com/login/oauth/authorize', 'cid', 'https://site.example/auth/github/callback']);
-        const cookie = start.headers.get('set-cookie');
-        assert.match(cookie, /^gh_state=[0-9a-f]{32}; HttpOnly; SameSite=Lax; Path=\/; Max-Age=600; Secure$/);
-        const back = await fetch(`${url}/auth/github/callback?code=${code}&state=${state ?? target.searchParams.get('state')}`, { redirect: 'manual', headers: { cookie: cookie.split(';')[0] } });
-        assert.equal(back.status, 302);
-        const ticket = /^\.\.\/\.\.\/#gh=([0-9a-f]{32})$/.exec(back.headers.get('location'))[1];
-        const first = await api('/api/github-ticket', { t: ticket });
-        assert.equal((await api('/api/github-ticket', { t: ticket })).status, 400); // a ticket works once
-        return first;
-    };
+    const { url, api, login, withCookie, server } = await oauthSite(w);
     try {
         assert.equal((await (await fetch(`${url}/api/info`)).json()).github, true);
         const first = await login('c1');
@@ -2094,12 +2105,14 @@ test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a new ke
         assert.deepEqual(w.state.oauthSeen[0], { client_id: 'cid', client_secret: 'sec', code: 'c1', redirect_uri: 'https://site.example/auth/github/callback' });
         assert.equal((await ask(first.key, 'tokens:1000')).status, 200);
         assert.equal((await w.bot.site.account(first.key)).balance, TIERS[1].grant - 1000);
-        // the same GitHub account again: a new key, the old one stops, the balance stays
+        // the same GitHub account again: a login (a cookie), the key and the balance stay
         const again = await login('c1');
-        assert.equal(again.again, true);
-        assert.notEqual(again.key, first.key);
-        assert.equal((await ask(first.key, 'hi')).status, 401);
-        assert.equal((await ask(again.key, 'hi')).status, 200);
+        assert.equal(again.key, undefined);
+        assert.notEqual(again.sid, first.sid);
+        assert.equal((await ask(first.key, 'hi')).status, 200);
+        const mine = await w.bot.site.account({ sid: again.sid });
+        assert.deepEqual([mine.github, mine.web], ['Veteran', true]);
+        assert.equal(await w.bot.site.account({ sid: 'f'.repeat(48) }), null);
         assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0').n, 1); // still one web account
         // refusals reach the page as an error, with no account made
         assert.match((await login('young')).error, /меньше 12 месяцев/);
@@ -2115,8 +2128,106 @@ test('site: sign in with GitHub (OAuth): state cookie, one-time ticket, a new ke
         assert.match((await api('/api/github-ticket', { t: ticket })).error, /не получился/);
         assert.equal(w.state.oauthSeen.length, seen);
         assert.equal((await api('/api/github-ticket', { t: 'x' })).status, 400);
+        // the cookie is the login: /api/account works with it alone, /api/logout ends it
+        assert.equal((await withCookie('/api/account', again.sid)).github, 'Veteran');
+        assert.match((await withCookie('/api/logout', again.sid)).cookies[0], /^sid=; Max-Age=0/);
+        assert.equal((await withCookie('/api/account', again.sid)).status, 401);
+        assert.equal((await withCookie('/api/account', first.sid)).status, 200); // another login of the same account is untouched
         // with OAuth on, the bio-code way is closed
         await assert.rejects(w.bot.site.signup('1.2.3', '0', 'octo', 'a'.repeat(32)), /Вход только через GitHub/);
+    }
+    finally { server.close(); }
+});
+
+test('site and bot are one account: a Telegram person and a GitHub login link both ways, merge, shared check-in, invitations on the site', async () => {
+    const w = world({ GITHUB_CLIENT_ID: 'cid', GITHUB_CLIENT_SECRET: 'sec', SITE_URL: 'https://site.example' });
+    await w.bot.prepare();
+    w.bot.store.kv.set('webid', 700); // the server's accounts outlive a world: keep these names apart from the other web tests
+    const old = new Date(w.state.clock - 500 * 86_400_000).toISOString();
+    for (const [code, id, name] of [['a', 41, 'alpha'], ['b', 42, 'beta'], ['c', 43, 'gamma'], ['d', 44, 'delta'], ['e', 45, 'epsilon']]) w.state.oauth[code] = { id, login: name, type: 'User', created_at: old };
+    const { api, login, server } = await oauthSite(w);
+    const { site, store } = w.bot;
+    const balanceOf = async (auth) => (await site.account(auth)).balance;
+    try {
+        // 1) a site account joins a Telegram person who has a key: the balances add up, the site key dies, the login stays
+        const alpha = await login('a');
+        const tgKey = w.keyOf(await w.say(9701, '/key'));
+        assert.equal((await ask(alpha.key)).status, 200);
+        const [webHad, tgHad] = [await balanceOf({ sid: alpha.sid }), await balanceOf(tgKey)];
+        const link = await site.telegramLink({ sid: alpha.sid });
+        assert.match(link.url, /^https:\/\/t\.me\/KeysTestBot\?start=link_[0-9a-f]{8}$/);
+        assert.match(await w.say(9701, '/link 00000000'), /не подошёл/);
+        assert.match(await w.say(9701, `/link ${link.code}`), /один аккаунт[\s\S]*Ключ с сайта больше не работает/);
+        assert.match(await w.say(9701, `/link ${link.code}`), /не подошёл/); // the code works once
+        assert.equal((await ask(alpha.key)).status, 401);
+        assert.equal((await ask(tgKey)).status, 200);
+        const joined = await site.account({ sid: alpha.sid }); // the same cookie now opens the Telegram person
+        assert.deepEqual([joined.web, joined.github, joined.balance], [false, 'alpha', await balanceOf(tgKey)]);
+        assert.ok(Math.abs(joined.balance - (tgHad + webHad)) < 5000); // a few tokens went to the requests above
+        assert.equal(store.one('SELECT COUNT(*) AS n FROM people WHERE tg_id < 0').n, 0);
+        assert.equal(store.one('SELECT tg_id FROM people WHERE github_id = 41').tg_id, 9701);
+        // one check-in for both doors
+        assert.equal((await site.checkin({ sid: alpha.sid })).tokens, 500_000);
+        assert.match(await w.say(9701, '/checkin'), /уже был/);
+        await assert.rejects(site.checkin(tgKey), /уже был/);
+        // the same GitHub again: a cookie login of that person, no new account
+        assert.equal((await login('a')).key, undefined);
+        assert.equal(store.one('SELECT COUNT(*) AS n FROM people WHERE github_id = 41').n, 1);
+
+        // 2) a Telegram person without a key: the site account becomes theirs, the key stays
+        const beta = await login('b');
+        await w.say(9702, '/start');
+        const betaLink = await site.telegramLink({ sid: beta.sid });
+        assert.match(await w.say(9702, `/start link_${betaLink.code}`), /один аккаунт[\s\S]*Ключ остался прежним/);
+        assert.equal((await ask(beta.key)).status, 200);
+        assert.equal(store.one('SELECT account_id FROM people WHERE tg_id = 9702').account_id, store.one('SELECT account_id FROM people WHERE github_id = 42').account_id);
+        assert.match(await w.say(9702, '/checkin'), /\+500\D000/); // from the bot first this time
+        await assert.rejects(site.checkin({ sid: beta.sid }), /уже был/);
+        await assert.rejects(site.telegramLink({ sid: beta.sid }), /уже привязан/);
+
+        // 3) a Telegram person attaches a GitHub from the bot: a bonus once, then the same GitHub opens the site
+        const before = await balanceOf(w.keyOf(await w.say(9703, '/key')));
+        const token = /auth\/github\?link=([0-9a-f]{32})/.exec(await w.say(9703, '/github'))[1];
+        const gamma = await login('c', { query: `?link=${token}` });
+        assert.match(gamma.notice, /gamma привязан: \+5 млн/);
+        assert.equal(store.one('SELECT github_login FROM people WHERE tg_id = 9703').github_login, 'gamma');
+        assert.equal(await balanceOf({ sid: gamma.sid }) - before, 5_000_000);
+        assert.match((await login('c', { query: `?link=${token}` })).error, /устарела/); // a link works once
+        assert.match(await w.say(9703, '/github'), /уже привязан/);
+        assert.equal((await site.account({ sid: (await login('c')).sid })).web, false);
+        await assert.rejects(site.githubLinkToken({ sid: gamma.sid }), /уже привязан/);
+        // a GitHub of another Telegram person cannot be attached
+        await w.say(9704, '/key');
+        const stolen = /link=([0-9a-f]{32})/.exec(await w.say(9704, '/github'))[1];
+        assert.match((await login('c', { query: `?link=${stolen}` })).error, /другому Telegram/);
+
+        // 4) a Telegram person attaches a GitHub that has a site account: the site account joins them
+        const delta = await login('d');
+        const deltaHad = await balanceOf({ sid: delta.sid });
+        const mine = await balanceOf(w.keyOf(await w.say(9705, '/key')));
+        const merge = /link=([0-9a-f]{32})/.exec(await w.say(9705, '/github'))[1];
+        assert.match((await login('d', { query: `?link=${merge}` })).notice, /объединён/);
+        assert.equal((await ask(delta.key)).status, 401);
+        assert.equal(store.one('SELECT tg_id FROM people WHERE github_id = 44').tg_id, 9705);
+        assert.ok((await site.account({ sid: delta.sid })).balance > mine + deltaHad - 5000);
+
+        // 5) a visitor who came through an invitation link: tied to the inviter, the reward after the usual conditions
+        const inviterKey = w.keyOf(await w.say(9706, '/key'));
+        const epsilon = await login('e', { query: '?ref=9706' });
+        assert.deepEqual({ ...store.one("SELECT referrer, ref_status AS s FROM people WHERE github_id = 45") }, { referrer: 9706, s: 'pending' });
+        const ref = (await site.account(inviterKey)).ref;
+        assert.deepEqual([ref.site, ref.telegram, ref.invited, ref.pending, ref.counted], ['https://site.example/?ref=9706', 'https://t.me/KeysTestBot?start=ref9706', 1, 1, 0]);
+        assert.equal((await ask(epsilon.key)).status, 200);
+        const [inviterBefore, friendBefore] = [await balanceOf(inviterKey), await balanceOf({ sid: epsilon.sid })];
+        w.state.clock += 61 * 60_000;
+        await w.bot.tick();
+        assert.equal(store.one('SELECT ref_status AS s FROM people WHERE github_id = 45').s, 'paid');
+        assert.deepEqual([await balanceOf(inviterKey) - inviterBefore, await balanceOf({ sid: epsilon.sid }) - friendBefore], [100_000_000, 50_000_000]);
+        assert.deepEqual((({ pending, counted }) => [pending, counted])((await site.account(inviterKey)).ref), [0, 1]);
+        // an unknown inviter or a made-up value ties nobody
+        w.state.oauth.f = { id: 46, login: 'phi', type: 'User', created_at: old };
+        await login('f', { query: '?ref=123456789' });
+        assert.equal(store.one('SELECT referrer FROM people WHERE github_id = 46').referrer, null);
     }
     finally { server.close(); }
 });

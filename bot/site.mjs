@@ -1,7 +1,8 @@
 // The website of the keys bot: pay in roubles (cisPay) with the API key as the login, so people can still pay when the bot is gone.
 // One small HTTP listener; the host's Caddy forwards a secret path prefix to it, so every link here is relative. No cookies, no
-// sessions: each call carries the key, which is only used to find the account (bot.site, keys-bot.mjs). The one cookie is the
-// short-lived state of "Войти через GitHub" (OAuth); its result reaches the page as a one-time ticket, never as a key in a URL.
+// sessions: a call carries the key (which only finds the account) or, after "Войти через GitHub", the session cookie `sid` (bot.site,
+// keys-bot.mjs). The other cookies are the short-lived state of that GitHub trip (OAuth); its result reaches the page as a one-time
+// ticket, never as a key in a URL.
 import { randomBytes } from 'node:crypto';
 import { legacyToRich } from './rich.mjs';
 
@@ -68,6 +69,7 @@ const fmt=(n)=>new Intl.NumberFormat('ru-RU').format(n);
 const date=(ms)=>new Date(ms).toLocaleDateString('ru-RU');
 const copy=(text,button)=>navigator.clipboard.writeText(text).then(()=>{const old=button.textContent;button.textContent='Скопировано';setTimeout(()=>{button.textContent=old},1500)},()=>{button.textContent='Выдели вручную'});
 let key=sessionStorage.getItem('key')||'';
+{const r=new URLSearchParams(location.search).get('ref');if(/^-?\d{1,15}$/.test(r||''))localStorage.setItem('ref',r)}
 const busy=async(button,job)=>{button.disabled=true;try{await job()}catch(e){say(e.message,'bad')}finally{button.disabled=false}};
 const copyBtn=(text)=>{const b=el('button',{type:'button','class':'btn ghost sm'},'Копировать');b.onclick=()=>copy(text,b);return b};
 const copyRow=(label,text)=>el('div',{'class':'copyrow'},el('div',{'class':'l'},label),el('div',{'class':'copy'},el('code',{},text),copyBtn(text)));
@@ -88,7 +90,7 @@ async function pow(){
 }
 const hex=()=>Array.from(crypto.getRandomValues(new Uint8Array(16)),(b)=>b.toString(16).padStart(2,'0')).join('');
 let sess=localStorage.getItem('ghs');if(!sess){sess=hex();localStorage.setItem('ghs',sess)}
-const openGh=()=>{if(info&&info.github){location.href='auth/github';return}if($('auth').open)$('auth').close();say('');$('glogin').value=localStorage.getItem('ghl')||'';$('gh').showModal();$('glogin').focus()};
+const openGh=()=>{if(info&&info.github){const r=localStorage.getItem('ref');location.href='auth/github'+(r?'?ref='+r:'');return}if($('auth').open)$('auth').close();say('');$('glogin').value=localStorage.getItem('ghl')||'';$('gh').showModal();$('glogin').focus()};
 async function signup(){
   const login=$('glogin').value.trim();localStorage.setItem('ghl',login);
   say('Проверяю GitHub…');
@@ -100,12 +102,12 @@ async function signup(){
   showFresh('Твой ключ готов');
   await show(true);
 }
-function logout(){sessionStorage.removeItem('key');key='';$('key').value='';$('fresh').textContent='';document.body.classList.remove('in');say('');scrollTo(0,0)}
-async function show(keepFresh){
-  say('Проверяю…');
+function logout(){call('api/logout',{}).catch(()=>{});sessionStorage.removeItem('key');key='';$('key').value='';$('fresh').textContent='';document.body.classList.remove('in');say('');scrollTo(0,0)}
+async function show(keepFresh,quiet){
+  if(!quiet)say('Проверяю…');
   try{
     const a=await call('api/account',{key});
-    sessionStorage.setItem('key',key);say('');
+    if(key)sessionStorage.setItem('key',key);say('');
     if($('auth').open)$('auth').close();
     document.body.classList.add('in');if(!keepFresh)$('fresh').textContent='';
     $('tierbadge').textContent='Тир '+a.tier+' · '+a.tierName;
@@ -126,8 +128,33 @@ async function show(keepFresh){
     for(const item of a.products){
       const b=el('button',{type:'button','class':'btn wide'},'Оплатить');b.onclick=()=>busy(b,async()=>{say('Создаю счёт…');const o=await call('api/order',{key,product:item.id});location.href=o.url});
       box.append(el('div',{'class':'plan'},el('h3',{},item.title),el('p',{'class':'note'},item.note),el('div',{'class':'price'},fmt(item.rub)+' ₽',el('small',{},' / '+a.days+' дн.')),b))}
-    scrollTo(0,0);
-  }catch(e){say(e.message,'bad');sessionStorage.removeItem('key');key=''}
+    drawLinks(a);
+    if(!quiet)scrollTo(0,0);
+  }catch(e){if(!quiet)say(e.message,'bad');sessionStorage.removeItem('key');key=''}
+}
+function drawLinks(a){
+  const box=$('links');box.textContent='';
+  const row=(label,body)=>el('div',{'class':'copyrow'},el('div',{'class':'l'},label),body);
+  box.append(row('GitHub',a.github?el('span',{},'✓ '+a.github):a.githubLink?(()=>{const b=el('button',{type:'button','class':'btn ghost sm'},'Привязать GitHub');b.onclick=()=>busy(b,async()=>{const r=await call('api/link-github',{key});location.href='auth/github?link='+r.token});return b})():el('span',{'class':'dim'},'не привязан')));
+  if(a.web){
+    const b=el('button',{type:'button','class':'btn ghost sm'},'Привязать Telegram');const out=el('div',{});
+    b.onclick=()=>busy(b,async()=>{const r=await call('api/link-telegram',{key});out.textContent='';
+      out.append(el('p',{'class':'dim'},'Открой ссылку в Telegram и нажми Start (код живёт 10 минут). Бот объединит аккаунты: баланс сложится, ключ останется ключом бота.'));
+      if(r.url){const go=el('a',{'class':'btn sm',href:r.url,target:'_blank',rel:'noopener'},'Открыть в Telegram');out.append(go)}
+      out.append(copyRow('Или отправь боту команду','/link '+r.code))});
+    box.append(row('Telegram',el('div',{},b,out)));
+  }else box.append(row('Telegram',el('span',{},'✓ привязан')));
+  const sec=$('refsec');sec.textContent='';
+  const r=a.ref;if(!r)return;
+  sec.append(el('div',{'class':'sh'},el('div',{},el('h2',{},'Пригласи друга'),el('p',{},'Когда друг получит ключ, сделает запрос к модели и пробудет '+r.hours+' ч: тебе +'+fmt(r.inviter)+' токенов, ему +'+fmt(r.friend)+' (до '+r.max+' друзей).'))));
+  const p=el('div',{'class':'panel'});
+  if(r.site)p.append(copyRow('Ссылка для друга (сайт)',r.site));
+  if(r.telegram)p.append(copyRow('Ссылка в Telegram',r.telegram));
+  p.append(el('p',{'class':'dim'},'Приглашено: '+r.invited+' · засчитано: '+r.counted+' · ждут условий: '+r.pending));
+  const c=r.contest;
+  if(c){p.append(el('h3',{},'Рефконкурс до '+date(c.to)),el('p',{'class':'dim'},'Призы: '+c.prizes.join(' · ')+(c.place?'. Ты на '+c.place+' месте.':'')));
+    if(c.top.length){const ol=el('ol',{'class':'steps'});for(const t of c.top)ol.append(el('li',{},el('b',{},t.name),el('span',{},' — '+t.n)));p.append(ol)}}
+  sec.append(p);
 }
 
 // ---- the model table ----------------------------------------------------------------------------------------------
@@ -202,7 +229,7 @@ const ticket=/^#gh=([0-9a-f]{32})$/.exec(location.hash);
 if(ticket){
   history.replaceState(null,'',location.pathname+location.search);
   say('Проверяю вход через GitHub…');
-  call('api/github-ticket',{t:ticket[1]}).then(async(r)=>{key=r.key;sessionStorage.setItem('key',key);showFresh(r.again?'Новый ключ готов, старый больше не работает':'Твой ключ готов');await show(true)}).catch((e)=>say(e.message,'bad'));
+  call('api/github-ticket',{t:ticket[1]}).then(async(r)=>{key=r.key||'';if(key){sessionStorage.setItem('key',key);showFresh('Твой ключ готов')}await show(true);if(r.notice)say(r.notice,'ok')}).catch((e)=>say(e.message,'bad'));
 }
 (async()=>{
   info=await call('api/info').catch(()=>null);
@@ -211,7 +238,7 @@ if(ticket){
   const st=await call('api/status').catch(()=>null);
   rows=st&&st.rows?st.rows:[];
   drawFacts(st);drawModels();
-  if(key&&!ticket){$('key').value=key;show(false)}
+  if(key&&!ticket){$('key').value=key;show(false)}else if(!ticket)show(false,true)
 })();
 })();`;
 
@@ -260,7 +287,7 @@ export function pages(bot) {
 <div class="facts"><div class="fact"><b id="f-models">—</b><span>моделей в списке</span></div><div class="fact"><b id="f-up">—</b><span>работают сейчас</span></div><div class="fact"><b id="f-ms">—</b><span>средний ответ</span></div><div class="fact"><b id="f-tiers">—</b><span>уровней доступа</span></div></div>
 </div></section></div>
 <div class="wrap">
-<div id="account" class="user-only"><div class="acc-head"><h1>Аккаунт</h1></div><div id="fresh"></div><section id="acc"></section><div class="sh"><div><h2>Подключение</h2><p>Адрес и модель для твоего клиента.</p></div></div><div class="panel" id="connect"></div><div class="sh"><div><h2>Оплата</h2><p>Безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
+<div id="account" class="user-only"><div class="acc-head"><h1>Аккаунт</h1></div><div id="fresh"></div><section id="acc"></section><div class="sh"><div><h2>Подключение</h2><p>Адрес и модель для твоего клиента.</p></div></div><div class="panel" id="connect"></div><div class="sh"><div><h2>Сайт и Telegram</h2><p>Один аккаунт на сайте и в боте: общие баланс и чекин.</p></div></div><div class="panel" id="links"></div><div id="refsec"></div><div class="sh"><div><h2>Оплата</h2><p>Безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
 <section id="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span></p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
 <div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">Модель</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">Тир</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">Ответ</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">Скорость</button></th><th data-k="ok" aria-sort="none"><button type="button">Статус</button></th></tr></thead><tbody id="mbody"><tr><td colspan="5"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
 <section id="pricing" class="guest-only"><div class="sh"><div><h2>Цены</h2><p>Бесплатный старт без карты, безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="plans"><div class="plan"><div class="skel"></div><div class="skel s"></div></div></div>
@@ -289,6 +316,9 @@ export function siteListener(bot, { now = Date.now } = {}) {
         return list.length > max;
     };
     const tickets = new Map(); // ticket -> { at, result }: what a GitHub login ended with, taken once by the page
+    const cookieOf = (req, name) => new RegExp(`(?:^|;\\s*)${name}=([0-9a-f-]+)`).exec(req.headers.cookie ?? '')?.[1];
+    const secure = () => (bot.url().startsWith('https:') ? '; Secure' : '');
+    const setCookie = (name, value, seconds) => `${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${seconds}${secure()}`;
     const send = (res, code, type, body, extra = {}) => res.writeHead(code, { 'content-type': `${type}; charset=utf-8`, ...SECURITY, ...extra }).end(body);
     const json = (res, code, data) => send(res, code, 'application/json', JSON.stringify(data));
     const readBody = (req) => new Promise((resolve, reject) => {
@@ -313,20 +343,28 @@ export function siteListener(bot, { now = Date.now } = {}) {
                 if (path === '/auth/github' && bot.githubOn()) {
                     if (limited(ip, 30)) return send(res, 429, 'text/plain', 'too many tries');
                     const state = randomBytes(16).toString('hex');
-                    return res.writeHead(302, { location: bot.githubAuthUrl(state), 'set-cookie': `gh_state=${state}; HttpOnly; SameSite=Lax; Path=/; Max-Age=600${bot.url().startsWith('https:') ? '; Secure' : ''}`, ...SECURITY }).end();
+                    const query = new URL(req.url, 'http://x').searchParams;
+                    const link = /^[0-9a-f]{32}$/.test(query.get('link') ?? '') ? query.get('link') : null; // a Telegram person attaches this GitHub
+                    const ref = /^-?\d{1,15}$/.test(query.get('ref') ?? '') ? query.get('ref') : null; // who invited the visitor
+                    const cookies = [setCookie('gh_state', state, 600), ...(link ? [setCookie('gh_link', link, 600)] : []), ...(ref ? [setCookie('gh_ref', ref, 600)] : [])];
+                    return res.writeHead(302, { location: bot.githubAuthUrl(state), 'set-cookie': cookies, ...SECURITY }).end();
                 }
                 if (path === '/auth/github/callback' && bot.githubOn()) {
                     if (limited(ip, 30)) return send(res, 429, 'text/plain', 'too many tries');
                     const query = new URL(req.url, 'http://x').searchParams;
-                    const state = /(?:^|;\s*)gh_state=([0-9a-f]{32})/.exec(req.headers.cookie ?? '')?.[1];
-                    let result;
+                    const state = cookieOf(req, 'gh_state');
+                    let result, sid;
                     if (!state || state !== query.get('state')) result = { error: 'Вход не получился: вернись на сайт и нажми кнопку ещё раз' };
                     else if (!query.get('code')) result = { error: 'GitHub отменил вход' };
-                    else result = await bot.githubLogin(query.get('code')).catch((error) => ({ error: error.status < 500 ? error.message : 'GitHub сейчас не отвечает, попробуй чуть позже' }));
+                    else {
+                        const link = cookieOf(req, 'gh_link'), ref = Number(cookieOf(req, 'gh_ref')) || 0;
+                        ({ sid, ...result } = await bot.githubLogin(query.get('code'), { link, ref }).catch((error) => ({ error: error.status < 500 ? error.message : 'GitHub сейчас не отвечает, попробуй чуть позже' })));
+                    }
                     for (const [id, ticket] of tickets) if (ticket.at < now() - 300_000) tickets.delete(id);
                     const ticket = randomBytes(16).toString('hex');
                     tickets.set(ticket, { at: now(), result });
-                    return res.writeHead(302, { location: `../../#gh=${ticket}`, 'set-cookie': 'gh_state=; Max-Age=0; Path=/', ...SECURITY }).end();
+                    const cleared = ['gh_state', 'gh_link', 'gh_ref'].map((name) => `${name}=; Max-Age=0; Path=/`);
+                    return res.writeHead(302, { location: `../../#gh=${ticket}`, 'set-cookie': [...(sid ? [setCookie('sid', sid, 30 * 86400)] : []), ...cleared], ...SECURITY }).end();
                 }
                 const page = pages(bot)[path === '/index.html' ? '/' : path];
                 return page ? send(res, 200, 'text/html', page) : send(res, 404, 'text/plain', 'not found');
@@ -334,7 +372,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
             if (req.method !== 'POST') return send(res, 405, 'text/plain', 'method not allowed');
             const raw = await readBody(req);
             if (path === '/hook') return bot.webhook(raw.toString('utf8'), req.headers['x-signature']) ? json(res, 200, { ok: true }) : json(res, 403, { error: 'bad signature' });
-            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket'].includes(path)) return send(res, 404, 'text/plain', 'not found');
+            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket', '/api/logout', '/api/link-telegram', '/api/link-github'].includes(path)) return send(res, 404, 'text/plain', 'not found');
             // every visitor reaches us from the proxy's address, so these caps are shared by all visitors
             if (limited(ip, path === '/api/account' ? 120 : 30)) return json(res, 429, { error: 'Слишком много попыток, подожди минуту' });
             let body;
@@ -346,9 +384,14 @@ export function siteListener(bot, { now = Date.now } = {}) {
                 return ticket.result.error ? json(res, 400, { error: ticket.result.error }) : json(res, 200, ticket.result);
             }
             if (path === '/api/signup') return json(res, 200, await bot.signup(body?.c, body?.nonce, body?.login, body?.s));
-            const key = typeof body?.key === 'string' ? body.key.trim() : '';
+            const sid = cookieOf(req, 'sid');
+            if (path === '/api/logout') { bot.logout(sid); return send(res, 200, 'application/json', '{"ok":true}', { 'set-cookie': `sid=; Max-Age=0; Path=/${secure()}` }); }
+            const typed = typeof body?.key === 'string' ? body.key.trim() : '';
+            const key = typed || { sid }; // a pasted key wins; otherwise the GitHub login
             if (path === '/api/checkin') return json(res, 200, await bot.checkin(key));
             if (path === '/api/rotate') return json(res, 200, await bot.rotate(key));
+            if (path === '/api/link-telegram') return json(res, 200, await bot.telegramLink(key));
+            if (path === '/api/link-github') return json(res, 200, await bot.githubLinkToken(key));
             if (path === '/api/account') {
                 const account = await bot.account(key);
                 return account ? json(res, 200, account) : json(res, 401, { error: 'Ключ не найден. Возьми его у бота командой /key (или выпусти новый: /newkey).' });
