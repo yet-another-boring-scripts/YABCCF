@@ -688,7 +688,10 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
     };
     state.verdict = 'unreachable';
     const verifier = { hasReference: () => true, check: async () => ({ status: state.verdict, score: 50 }), run: async () => ({}), tick: () => {}, busy: () => false, back: async () => {} };
-    const bot = createBot(config, { tg, tgReserve: reserve ? tgOf('reserve') : null, fetchImpl, now: () => state.clock, log: quiet, restart: () => restarts.push(1), verifier });
+    state.cispayOrders = [];
+    state.cispayStatus = {};
+    const cispay = { create: async (order) => { state.cispayOrders.push(order); return { id: `cis-${order.orderId}`, payment_url: `https://pay.example/${order.orderId}` }; }, status: async ({ orderId }) => state.cispayStatus[orderId] ?? { status: 'PENDING' }, verify: (raw, signature) => signature === 'good' };
+    const bot = createBot(config, { tg, tgReserve: reserve ? tgOf('reserve') : null, cispay: extraEnv.SITE_PRICE_RUB ? cispay : undefined, fetchImpl, now: () => state.clock, log: quiet, restart: () => restarts.push(1), verifier });
     const user = (id) => ({ id, username: `u${id}`, first_name: `N${id}` });
     const texts = (chat) => calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === chat).map((c) => c.params.text);
     return {
@@ -1850,7 +1853,86 @@ test('bot: a boost gives tier 4 or 5 while the name mark stands; the daily promo
 test('bot: /terms and the data part of /privacy', async () => {
     const w = world();
     await w.bot.prepare();
-    assert.match(await w.say(9970, '/terms'), /Условия использования[\s\S]*только за Telegram Stars[\s\S]*\/paysupport/);
+    assert.match(await w.say(9970, '/terms'), /Условия использования[\s\S]*за Telegram Stars[\s\S]*\/paysupport/);
     assert.match(await w.say(9970, '/privacy'), /Как обрабатываются данные[\s\S]*\/forget/);
     assert.match(await w.say(9970, '/start'), /\/terms/);
+});
+
+const { siteListener } = await import(pathToFileURL(path.join(here, '..', 'bot', 'site.mjs')).href);
+
+test('bot: the website finds a person by the key, makes a cisPay order and gives the product when the signed webhook is confirmed', async () => {
+    const w = world({ SITE_PRICE_RUB: '650', SITE_PRICE_SLOT: '1', SITE_SLOT_PRICE_RUB: '130', SITE_URL: 'https://site.example/pay' });
+    await w.bot.prepare();
+    const key = w.keyOf(await w.say(9980, '/key'));
+    const { site } = w.bot;
+    assert.equal(await site.account('ck_' + '0'.repeat(64)), null);
+    assert.equal(await site.account('nonsense'), null);
+    const account = await site.account(key);
+    assert.deepEqual([account.tier, account.unlimited, account.balance, account.products.map((p) => [p.id, p.rub])], [1, false, TIERS[1].grant, [['unlimited', 650], ['slot', 130]]]);
+    // a key from before the bot kept hashes is found through the account list and proved once on the gateway
+    w.bot.store.run('UPDATE people SET key_hash = NULL WHERE tg_id = ?', 9980);
+    assert.equal((await site.account(key)).tier, 1);
+    assert.ok(w.bot.store.one('SELECT key_hash FROM people WHERE tg_id = 9980').key_hash);
+    // /newkey makes the old key useless for the site
+    const key2 = w.keyOf(await w.say(9980, '/newkey'));
+    assert.equal(await site.account(key), null);
+    assert.ok(await site.account(key2));
+
+    const made = await site.order(key2, 'unlimited');
+    assert.equal(made.url, `https://pay.example/${made.order}`);
+    assert.deepEqual([w.state.cispayOrders[0].amountKop, w.state.cispayOrders[0].customerId], [65_000, 'tg9980']);
+    assert.equal(site.orderStatus(made.order), 'pending');
+    const event = (extra = {}) => JSON.stringify({ id: 'cis-1', order_id: made.order, status: 'PAID', amount: 65_000, currency: 'RUB', is_sandbox: false, ...extra });
+    const settled = async () => { for (let i = 0; i < 100 && site.orderStatus(made.order) === 'pending'; i++) await new Promise((resolve) => setTimeout(resolve, 20)); };
+    assert.equal(site.webhook(event(), 'bad'), false); // a wrong signature
+    // cisPay says something else than the webhook: nothing is given
+    w.state.cispayStatus[made.order] = { status: 'PENDING', amount: 65_000 };
+    assert.equal(site.webhook(event(), 'good'), true);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(site.orderStatus(made.order), 'pending');
+    w.state.cispayStatus[made.order] = { id: 'cis-1', status: 'PAID', amount: 65_000 };
+    assert.equal(site.webhook(event({ is_sandbox: true }), 'good'), true); // sandbox payments are ignored
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(site.orderStatus(made.order), 'pending');
+    assert.equal(site.webhook(event(), 'good'), true);
+    await settled();
+    assert.equal(site.orderStatus(made.order), 'paid');
+    assert.equal((await w.account(9980)).groupName, 'Tier 5 Paid');
+    assert.match(w.last(9980), /Оплата получена/);
+    site.webhook(event(), 'good'); // a repeat changes nothing
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    assert.equal(w.bot.store.all("SELECT * FROM payments WHERE status = 'paid'").length, 1);
+    // a failed payment is closed
+    const failed = await site.order(key2, 'slot');
+    site.webhook(JSON.stringify({ order_id: failed.order, status: 'EXPIRED' }), 'good');
+    for (let i = 0; i < 100 && site.orderStatus(failed.order) === 'pending'; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(site.orderStatus(failed.order), 'cancelled');
+    await assert.rejects(site.order(key2, 'nothing'), /не продаётся/);
+    await assert.rejects(site.order('ck_' + '1'.repeat(64), 'unlimited'), /не найден/);
+});
+
+test('site: pages, API and the security headers over real HTTP', async () => {
+    const w = world({ SITE_PRICE_RUB: '650', SITE_URL: 'https://site.example/pay' });
+    await w.bot.prepare();
+    const key = w.keyOf(await w.say(9981, '/key'));
+    const server = (await import('node:http')).createServer(siteListener(w.bot.site));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    try {
+        const home = await fetch(`${url}/`);
+        assert.equal(home.status, 200);
+        assert.match(home.headers.get('content-security-policy'), /script-src 'self'/);
+        assert.match(await home.text(), /<script src="app\.js">/);
+        assert.match(await (await fetch(`${url}/terms.html`)).text(), /Условия использования/);
+        assert.match(await (await fetch(`${url}/privacy.html`)).text(), /Как обрабатываются данные/);
+        assert.equal((await fetch(`${url}/nope`)).status, 404);
+        const post = (route, body) => fetch(`${url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+        assert.equal((await post('/api/account', { key: 'x' })).status, 401);
+        const ok = await (await post('/api/account', { key })).json();
+        assert.equal(ok.tier, 1);
+        assert.equal((await post('/api/order', { key, product: 'unlimited' })).status, 200);
+        assert.equal((await fetch(`${url}/hook`, { method: 'POST', body: '{}' })).status, 403);
+        assert.equal((await (await fetch(`${url}/api/order-status?o=yb999999`)).json()).status, null);
+    }
+    finally { server.close(); }
 });

@@ -226,7 +226,7 @@ export function createAdmin(ctx) {
             `По тирам (с ключом): ${byTier}`,
             `Платный безлимит сейчас: ${all.filter((p) => p.paid_until > now()).length}`,
             `Новых за сутки: ${day1} · за неделю: ${day7}`,
-            `Оплат: ${paidCount} · получено ${fmt(sum('stars'))} ⭐`,
+            `Оплат: ${paidCount} · получено ${fmt(sum('stars'))} ⭐ · ${fmt(sum('cispay'))} ₽`,
             `Заявок: ждёт ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'pending'").n}, одобрено ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'approved'").n}, отклонено ${store.one("SELECT COUNT(*) AS n FROM applications WHERE status = 'rejected'").n}`,
             `Зачислений в очереди: ${queued}`,
             `Сервер YABCCF: ${server ? (server.enabled ? 'на связи, Production включён' : 'на связи, Production ВЫКЛЮЧЕН') : '<b>не отвечает</b>'}`,
@@ -250,7 +250,7 @@ export function createAdmin(ctx) {
 
     function paysScreen() {
         const list = store.all('SELECT * FROM payments ORDER BY id DESC LIMIT 10');
-        const lines = list.map((pay) => `№${pay.id} · ${pay.status} · ${esc(PRODUCTS[pay.product]?.title ?? pay.product)} · ${pay.amount} ⭐ · id ${pay.tg_id} · ${day(pay.created)}`);
+        const lines = list.map((pay) => `№${pay.id} · ${pay.status} · ${esc(PRODUCTS[pay.product]?.title ?? pay.product)} · ${pay.amount} ${pay.provider === 'cispay' ? '₽' : '⭐'} · id ${pay.tg_id} · ${day(pay.created)}`);
         const rows = list.filter((pay) => pay.status === 'pending').map((pay) => [button(`Засчитать №${pay.id}`, `adm:payok:${pay.id}`), button(`Отменить №${pay.id}`, `adm:paycancel:${pay.id}`)]);
         rows.push(back());
         return { text: list.length ? `💰 <b>Последние платежи</b>\n\n${lines.join('\n')}\n\n«Засчитать» включает доступ без проверки оплаты: только если деньги точно пришли.` : '💰 Платежей пока нет.', rows };

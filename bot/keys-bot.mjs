@@ -3,14 +3,16 @@
 // Every person becomes an "api" account (tg<id>) on the server. The tier decides the model group (how many requests may run
 // at once) and how the token balance is filled; the server spends the balance and stops a key at zero. The bot talks only to
 // the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
+import { createCispay, cispayFromEnv } from './cispay.mjs';
 import { createVerifier } from './verify.mjs';
 import { legacyToRich, richRefused, table } from './rich.mjs';
 import { openStore } from './store.mjs';
+import { siteListener } from './site.mjs';
 import { webhookFromEnv, webhookListener } from './webhook.mjs';
 
 const DAY = 86_400_000;
@@ -87,6 +89,9 @@ export function configFromEnv(env = process.env) {
         paidDays: int('PAID_DAYS', 30),
         // Prices; a product with no price is not offered. Stars only: Telegram allows digital goods to be sold for Stars alone.
         prices: { unlimited: { stars: price('PRICE_STARS') }, slot: { stars: price('SLOT_PRICE_STARS') } },
+        // The website (site.mjs): the same products for roubles through cisPay, with the key as the login, so people can pay when the bot is gone
+        siteUrl: (env.SITE_URL || '').replace(/\/+$/, ''), siteTitle: env.SITE_TITLE || 'API keys', cispay: cispayFromEnv(env),
+        sitePrices: { unlimited: price('SITE_PRICE_RUB'), slot: price('SITE_SLOT_PRICE_RUB') }, // roubles
         cooldownMs: 3000, // between two requests of one person that touch the server
         tier2Days: env.TIER2_DAYS === undefined || env.TIER2_DAYS === '' ? 3 : int('TIER2_DAYS', 3),
         // Referrals: both get tokens once the invited person has been in the channels for refHours and made a request
@@ -114,7 +119,7 @@ export function configFromEnv(env = process.env) {
     };
 }
 
-export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl = fetch, now = Date.now, log = console, restart = () => {}, verifier: givenVerifier } = {}) {
+export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl = fetch, now = Date.now, log = console, restart = () => {}, verifier: givenVerifier, cispay: givenCispay } = {}) {
     const config = structuredClone(givenConfig); // the admin panel changes these live; the caller's copy stays as it was
     const TIERS = structuredClone(DEFAULT_TIERS);
     const store = openStore(config.stateDb);
@@ -174,6 +179,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             catch (error) { if (error.code === 401) markDead(name); }
         }
     }
+    const cispay = givenCispay ?? (config.cispay ? createCispay(config.cispay, fetchImpl) : null);
     const groupIds = {}; // tier -> group id on the server
     const lastAsk = new Map();
     let token = null;
@@ -389,7 +395,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     async function start(p) {
         const t = L(p), en = isEn(p);
         const reserveNote = bots.reserve && viaOf(p.tg_id) === 'reserve' ? [t(`🔁 <b>Этот бот резервный</b>, на случай сноса предыдущего бота.${mainDead() ? ' Основной сейчас не отвечает, поэтому работаю я.' : ''} Переходите в новый бот по кнопке ниже${names.main ? ` (@${esc(names.main)})` : ''}.`, `🔁 <b>This is the reserve bot</b>, in case the previous bot is taken down.${mainDead() ? ' The main bot does not answer now, so I am working in its place.' : ''} Please move to the new bot with the button below${names.main ? ` (@${esc(names.main)})` : ''}.`), ''] : [];
-        await say(p.tg_id, [...reserveNote, t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Конфиденциальность и данные: /privacy · условия: /terms · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Privacy and data: /privacy · terms: /terms · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
+        await say(p.tg_id, [...reserveNote, t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Конфиденциальность и данные: /privacy · условия: /terms · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Privacy and data: /privacy · terms: /terms · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(config.siteUrl ? ['', t(`🌐 Сайт: ${config.siteUrl}/ (оплата рублями, ключ = вход)`, `🌐 Website: ${config.siteUrl}/ (pay in roubles, the key is the login)`)] : []), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
     }
 
     async function keyCommand(p, rotate) {
@@ -406,6 +412,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         }
         for (const key of existing) await api('DELETE', `/users/${accountId}/api-keys/${key.id}`);
         const made = (await api('POST', `/users/${accountId}/api-keys`, { name: KEY_NAME })).key.key;
+        store.run('UPDATE people SET key_hash = ? WHERE tg_id = ?', createHash('sha256').update(made).digest('hex'), p.tg_id);
         const model = esc(publicName(config.modelId));
         return say(p.tg_id, [
             t('Твой ключ (показан один раз, сохрани):', 'Your key (shown once, save it):'), `<code>${esc(made)}</code>`, '',
@@ -825,8 +832,97 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         return say(p.tg_id, t(`🎁 +${f(config.promoTokens)} токенов. Баланс: /me`, `🎁 +${f(config.promoTokens)} tokens. Balance: /me`), menu);
     }
 
+    // ---- the website: pay in roubles with the key as the login (site.mjs is the HTTP side) ----------------------------------------
+    const KEY_FORMAT = /^ck_[0-9a-f]{64}$/;
+    const hashOf = (key) => createHash('sha256').update(key).digest('hex');
+    let previews = { at: 0, map: new Map() }; // "ck_abcd…1234" -> tg ids, for keys issued before the bot kept hashes
+    async function indexPreviews() {
+        const map = new Map();
+        const rows = store.all('SELECT tg_id, account_id FROM people WHERE account_id IS NOT NULL');
+        let next = 0;
+        await Promise.all(Array.from({ length: 8 }, async () => {
+            for (let row = rows[next++]; row; row = rows[next++]) {
+                try { for (const key of (await api('GET', `/users/${row.account_id}/api-keys`)).keys) map.set(key.preview, [...(map.get(key.preview) ?? []), row.tg_id]); }
+                catch (error) { log.warn?.(`key index ${row.tg_id}: ${error.message}`); }
+            }
+        }));
+        previews = { at: now(), map };
+    }
+    /** The person a key belongs to (null when it is not a live key of an account). A key seen for the first time is proved once on the gateway, then known by its hash. */
+    async function personByKey(key) {
+        if (!KEY_FORMAT.test(key ?? '')) return null;
+        const hash = hashOf(key);
+        const known = store.one('SELECT * FROM people WHERE key_hash = ?', hash);
+        if (known) return known.banned ? null : known;
+        const preview = `${key.slice(0, 7)}…${key.slice(-4)}`;
+        if (!previews.map.has(preview) && now() - previews.at > 60_000) await indexPreviews(); // a legacy key: the account list is read at most once a minute
+        const ids = previews.map.get(preview);
+        if (ids?.length !== 1) return null;
+        const res = await fetchImpl(`${config.serverUrl}/v1/models`, { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10_000) }); // proof the key is real (once per person: it counts as one address of the key)
+        if (!res.ok) return null;
+        store.run('UPDATE people SET key_hash = ? WHERE tg_id = ?', hash, ids[0]);
+        const found = person(ids[0]);
+        return found.banned ? null : found;
+    }
+    const sitePriceOf = (productKey) => (cispay ? config.sitePrices[productKey] ?? null : null);
+    const site = {
+        enabled: () => Boolean(cispay),
+        url: () => config.siteUrl,
+        title: () => config.siteTitle,
+        names,
+        /** What the page shows about the owner of a key. */
+        async account(key) {
+            const p = await personByKey(key);
+            if (!p?.account_id) return null;
+            const usage = await api('GET', `/users/${p.account_id}/usage`);
+            const tier = tierOf(p);
+            return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays,
+                products: Object.keys(PRODUCTS).filter((id) => sitePriceOf(id)).map((id) => ({ id, title: PRODUCTS[id].title, note: PRODUCTS[id].note, rub: sitePriceOf(id) })) };
+        },
+        /** A payment page for one product; returns its address. */
+        order: (key, productKey) => exclusive(async () => {
+            const p = await personByKey(key);
+            if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
+            const rub = sitePriceOf(productKey);
+            if (!rub || !PRODUCTS[productKey]) throw Object.assign(new Error('Этот товар сейчас не продаётся'), { status: 400 });
+            if (store.one("SELECT COUNT(*) AS n FROM payments WHERE tg_id = ? AND provider = 'cispay' AND status = 'pending' AND created > ?", p.tg_id, now() - 3600_000).n >= 5) throw Object.assign(new Error('Слишком много неоплаченных счетов, подожди час'), { status: 429 });
+            const id = Number(store.run('INSERT INTO payments (tg_id, product, provider, amount, created) VALUES (?, ?, ?, ?, ?)', p.tg_id, productKey, 'cispay', String(rub), now()).lastInsertRowid);
+            try {
+                const made = await cispay.create({ orderId: `yb${id}`, amountKop: Math.round(rub * 100), customerId: `tg${p.tg_id}`.slice(0, 40), description: `${PRODUCTS[productKey].title}, ${config.paidDays} дн.`, payload: String(id), successUrl: `${config.siteUrl}/paid.html?o=yb${id}`, failUrl: `${config.siteUrl}/` });
+                return { url: made.payment_url, order: `yb${id}` };
+            }
+            catch (error) {
+                store.run("UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'", id);
+                throw error;
+            }
+        }),
+        orderStatus: (order) => { const row = store.one("SELECT status FROM payments WHERE id = ? AND provider = 'cispay'", Number(/^yb(\d+)$/.exec(order ?? '')?.[1])); return row ? row.status : null; },
+        /** A signed webhook from cisPay: a paid order is checked once more with cisPay and then given to the person. */
+        webhook: (raw, signature) => {
+            if (!cispay?.verify(raw, signature)) return false;
+            let event;
+            try { event = JSON.parse(raw); } catch { return false; }
+            void exclusive(async () => {
+                const id = Number(/^yb(\d+)$/.exec(event.order_id ?? '')?.[1]);
+                const payment = id && store.one("SELECT * FROM payments WHERE id = ? AND provider = 'cispay'", id);
+                if (!payment) return log.warn?.(`cisPay: unknown order ${event.order_id}`);
+                if (event.is_sandbox && !config.cispay.sandbox) return log.warn?.(`cisPay: sandbox payment ${event.order_id} ignored`);
+                if (event.status === 'PAID') {
+                    const real = await cispay.status({ orderId: event.order_id });
+                    if (real.status !== 'PAID' || Number(real.amount) !== Math.round(Number(payment.amount) * 100)) return log.error?.(`cisPay: order ${event.order_id} is not paid as expected (${real.status}, ${real.amount}): check it by hand`);
+                    return applyPayment(id, String(real.id ?? event.id));
+                }
+                if (event.status === 'FAILED' || event.status === 'EXPIRED') store.run("UPDATE payments SET status = 'cancelled' WHERE id = ? AND status = 'pending'", id);
+                if (event.status === 'REFUNDED' && ownerId()) await notify(ownerId(), `↩️ cisPay вернул платёж №${id} (${payment.amount} ₽, id ${payment.tg_id}). Доступ не отзывался: реши сам.`);
+            }).catch((error) => log.error?.(`cisPay webhook: ${error.message}`));
+            return true;
+        },
+        /** The two documents of the bot as simple HTML for the site's pages. */
+        documents: () => ({ terms: termsText(false), privacy: privacyText(false) }),
+    };
+
     // ---- Telegram's bot rules: a privacy policy, payment support, deletion of a person's data --------------------------------------
-    const privacyCommand = (p) => say(p.tg_id, (isEn(p) ? [
+    const privacyText = (en) => (en ? [
         '🔒 <b>What the bot stores</b>',
         '• your Telegram id, name and @username, the date of the first visit, tier, token balance, payments;',
         '• the answers to applications (tiers 3 and 4); the selfie goes only to the owner\'s chat, the bot does not store it;',
@@ -860,13 +956,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '',
         '⚠️ Твои запросы к моделям передаются сторонним провайдерам моделей, по их правилам. Не отправляй туда пароли, документы и личные данные.',
         'Данные не продаются и не передаются никому, кроме этих провайдеров. Удалить всё: /forget. Вопросы: /paysupport.',
-    ]).join('\n'), menu);
+    ]).join('\n');
+    const privacyCommand = (p) => say(p.tg_id, privacyText(isEn(p)), menu);
 
-    const termsCommand = (p) => say(p.tg_id, (isEn(p) ? [
+    const termsText = (en) => (en ? [
         '📄 <b>Terms of use</b>',
         `• The service gives API keys to language models. A key works while the account is active and the token balance or the paid period lasts; the limits of each tier are in /tiers.`,
-        `• Paid products are bought for Telegram Stars only: unlimited (tier 5) and extra parallel requests, each for ${config.paidDays} days. The product starts right after the payment.`,
-        '• Refunds: if a payment did not give the product, write /paysupport and the Stars are returned. A product that was delivered and used is not refunded.',
+        `• Paid products are bought for Telegram Stars in the bot${config.siteUrl ? ' or for roubles on the website (card, SBP)' : ''}: unlimited (tier 5) and extra parallel requests, each for ${config.paidDays} days. The product starts right after the payment.`,
+        '• Refunds: if a payment did not give the product, write /paysupport and the payment is returned. A product that was delivered and used is not refunded.',
         '• The models are third-party and may be slow or unavailable; the current state is in /status. No uptime or answer quality is promised.',
         '• Do not pass your key to others (a key used from 4 or more IPs a day is frozen), do not resell access, do not use it for illegal content or to attack the service. The owner may block an account that breaks this.',
         '• Your requests go to third-party providers: do not send secrets or personal data (see /privacy).',
@@ -874,13 +971,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     ] : [
         '📄 <b>Условия использования</b>',
         `• Сервис выдаёт API-ключи к языковым моделям. Ключ работает, пока аккаунт активен и хватает токенов или идёт оплаченный срок; лимиты тиров в /tiers.`,
-        `• Платное покупается только за Telegram Stars: безлимит (тир 5) и дополнительные параллельные запросы, каждое на ${config.paidDays} дн. Продукт включается сразу после оплаты.`,
-        '• Возврат: если оплата не дала продукт, напиши /paysupport, Stars вернутся. Полученный и использованный продукт не возвращается.',
+        `• Платное покупается за Telegram Stars в боте${config.siteUrl ? ' или за рубли на сайте (карта, СБП)' : ''}: безлимит (тир 5) и дополнительные параллельные запросы, каждое на ${config.paidDays} дн. Продукт включается сразу после оплаты.`,
+        '• Возврат: если оплата не дала продукт, напиши /paysupport, платёж вернётся. Полученный и использованный продукт не возвращается.',
         '• Модели сторонние и могут тормозить или быть недоступны; текущее состояние в /status. Бесперебойность и качество ответов не гарантируются.',
         '• Не передавай ключ другим (ключ, которым пользуются с 4 и более IP в сутки, замораживается), не перепродавай доступ, не используй для незаконного содержимого и атак на сервис. Владелец может заблокировать аккаунт за нарушение.',
         '• Твои запросы уходят сторонним провайдерам: не отправляй секреты и личные данные (см. /privacy).',
         '• Условия могут меняться; действующие всегда здесь.',
-    ]).join('\n'), menu);
+    ]).join('\n');
+    const termsCommand = (p) => say(p.tg_id, termsText(isEn(p)), menu);
 
     const paysupportCommand = async (p, text) => {
         const t = L(p);
@@ -911,10 +1009,11 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     async function buyCommand(p) {
         const t = L(p), en = isEn(p);
         const list = offers();
-        if (!list.length) return say(p.tg_id, t('Оплата пока не подключена. Загляни позже.', 'Payment is not connected yet. Look in later.'), menu);
-        const text = Object.keys(PRODUCTS).filter((key) => list.some((offer) => offer.product === key))
+        const siteRow = config.siteUrl ? [[{ text: t('🌐 Оплата на сайте (₽, карта и СБП)', '🌐 Pay on the website (₽, card and SBP)'), url: `${config.siteUrl}/` }]] : [];
+        if (!list.length && !siteRow.length) return say(p.tg_id, t('Оплата пока не подключена. Загляни позже.', 'Payment is not connected yet. Look in later.'), menu);
+        const text = Object.keys(PRODUCTS).filter((key) => list.some((offer) => offer.product === key) || sitePriceOf(key))
             .map((key) => `<b>${product(key, en).title}</b> ${t(`на ${config.paidDays} дн.`, `for ${config.paidDays} days`)}: ${product(key, en).note}`).join('\n');
-        return say(p.tg_id, `${text}\n\n${t('Оплата только через ⭐ Telegram Stars. Вопросы по оплате и возврату: /paysupport.', 'Payment only through ⭐ Telegram Stars. Questions about payments and refunds: /paysupport.')}`, list.map((offer) => [button(`${product(offer.product, en).title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]));
+        return say(p.tg_id, `${text}\n\n${config.siteUrl ? t(`Оплата: ⭐ Telegram Stars здесь или рубли (карта, СБП) на сайте ${config.siteUrl}/: ключ служит входом, сайт работает, даже если бота нет.`, `Payment: ⭐ Telegram Stars here or roubles (card, SBP) on the website ${config.siteUrl}/: the key is the login, the site works even when the bot is gone.`) : t('Оплата только через ⭐ Telegram Stars.', 'Payment only through ⭐ Telegram Stars.')} ${t('Вопросы по оплате и возврату: /paysupport.', 'Questions about payments and refunds: /paysupport.')}`, [...list.map((offer) => [button(`${product(offer.product, en).title}: ${priceText(offer)}`, `buy:${offer.product}:${offer.provider}`)]), ...siteRow]);
     }
 
     async function startPayment(p, key, provider) {
@@ -1062,9 +1161,25 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (session && !command) return session.tier === byok.FORM_TIER ? byok.input(p, message, session) : formInput(p, message, session);
     }
 
+    // While the main bot answers, the reserve is only a signpost: it says it is the reserve and where the new bot is (admins and payments pass through).
+    async function reserveSignpost(update) {
+        if (current !== 'reserve' || !bots.reserve || mainDead() || update.pre_checkout_query || update.message?.successful_payment) return false;
+        const query = update.callback_query;
+        const from = (query ?? update.message)?.from;
+        if (!from || admin.isAdmin(from.id)) return false;
+        if (query) await tg('answerCallbackQuery', { callback_query_id: query.id }).catch(() => {});
+        if ((query?.message?.chat ?? update.message?.chat)?.type !== 'private') return true;
+        const en = isEn(from.id) || (!store.kv.get(`lang:${from.id}`) && Boolean(from.language_code) && !/^(ru|uk|be|kk|uz|ky|tg|az|hy|ka)\b/i.test(from.language_code));
+        const t = (ru, english) => (en ? english : ru);
+        const text = t(`🔁 <b>Этот бот резервный</b>, на случай сноса предыдущего бота. Переходите в новый бот по кнопке ниже${names.main ? ` (@${esc(names.main)})` : ''}.`, `🔁 <b>This is the reserve bot</b>, in case the previous bot is taken down. Please move to the new bot with the button below${names.main ? ` (@${esc(names.main)})` : ''}.`);
+        await say(from.id, text, names.main ? [[{ text: t('➡️ Перейти в новый бот', '➡️ Go to the new bot'), url: `https://t.me/${names.main}` }]] : undefined);
+        return true;
+    }
+
     const seenChats = new Set();
     async function handleNow(update) {
         try {
+            if (await reserveSignpost(update)) return;
             if (update.pre_checkout_query) return await preCheckout(update.pre_checkout_query);
             if (update.callback_query) return await onCallback(update.callback_query);
             const message = update.message;
@@ -1147,7 +1262,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         });
     }
 
-    return { prepare, store, admin, handle: (update, via = 'main') => exclusive(() => {
+    return { prepare, store, admin, site, handle: (update, via = 'main') => exclusive(() => {
             current = bots[via] ? via : 'main';
             const from = (update.message ?? update.callback_query ?? update.pre_checkout_query)?.from;
             if (from && bots.reserve && store.kv.get(`via:${from.id}`) !== current) store.kv.set(`via:${from.id}`, current);
@@ -1234,23 +1349,28 @@ async function main() {
     const poll = pollOf('main', call);
     if (reserveCall) void pollOf('reserve', reserveCall)().catch((error) => console.error(`reserve polling stopped: ${error.message}`)); // the reserve always polls: no second webhook address needed
 
+    // One HTTP server for both: Telegram's webhook (it carries the secret header) and the website (everything else).
+    const siteHandler = config.siteUrl ? siteListener(bot.site) : null;
+    let queue = Promise.resolve();
+    const hookHandler = hook ? webhookListener({ secret: hook.secret, onUpdate: (update) => { queue = queue.then(() => take(update)); } }) : null;
+    const server = hookHandler || siteHandler ? createServer((req, res) => (hookHandler && req.headers['x-telegram-bot-api-secret-token'] !== undefined ? hookHandler(req, res) : siteHandler ? siteHandler(req, res) : res.writeHead(404).end())) : null;
+    const closeServer = () => { if (!siteHandler) server?.close(); }; // the site keeps the port when the webhook is given up
+    const port = hook?.port ?? Number(process.env.SITE_PORT || 8788);
+    if (server) await new Promise((resolve, reject) => server.once('error', reject).listen(port, '0.0.0.0', resolve));
     if (!hook) {
-        console.info('keys bot is running (long polling)');
+        console.info(`keys bot is running (long polling${siteHandler ? `, site on :${port}` : ''})`);
         return poll();
     }
     // Webhook: the public address must reach this port before Telegram is told about it; if it does not, the bot polls instead.
-    let queue = Promise.resolve();
-    const server = createServer(webhookListener({ secret: hook.secret, onUpdate: (update) => { queue = queue.then(() => take(update)); } }));
     const register = () => call('setWebhook', { url: hook.url, secret_token: hook.secret, allowed_updates: ALLOWED_UPDATES, max_connections: 1 }); // one at a time keeps the order
     try {
-        await new Promise((resolve, reject) => server.once('error', reject).listen(hook.port, '0.0.0.0', resolve));
         const probe = await fetch(hook.url, { method: 'POST', headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': hook.secret }, body: '{"update_id":-1}', signal: AbortSignal.timeout(10_000) });
         if (probe.status !== 200) throw new Error(`the address answers ${probe.status}`);
         await register();
     }
     catch (error) {
         console.error(`webhook not used, long polling instead: ${error.message}`);
-        server.close();
+        closeServer();
         console.info('keys bot is running (long polling)');
         return poll();
     }
@@ -1263,7 +1383,7 @@ async function main() {
             if (info.pending_update_count > 0 && info.last_error_date * 1000 > Date.now() - 6 * 60_000) {
                 console.error(`webhook fails (${info.last_error_message}), long polling instead`);
                 clearInterval(watch);
-                server.close();
+                closeServer();
                 await queue;
                 await poll();
             }
