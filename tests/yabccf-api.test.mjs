@@ -491,3 +491,22 @@ test('a stream that has started and then thinks for a while is waited for; one t
     }
     finally { production.setProductionMode(false); [thinker, mute, spare].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });
+
+test('a record that serves coding clients only is learned: that kind of client skips it afterwards, others still use it', async () => {
+    let strict = 0, open = 0;
+    const closed = http.createServer((req, res) => { req.resume(); req.on('end', () => { strict += 1; res.writeHead(403, { 'content-type': 'application/json' }); res.end('{"error":{"code":"client_not_allowed","message":"coding clients only"}}'); }); });
+    const free = http.createServer((req, res) => { req.resume(); req.on('end', () => { open += 1; res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: 'x', object: 'chat.completion', choices: [{ index: 0, message: { role: 'assistant', content: 'Hello' }, finish_reason: 'stop' }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } })); }); });
+    await Promise.all([closed, free].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    const rec = (id, model, server) => db.providerModelsDb.createCustomProviderModel('codex', { id, model, config: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'C-KEY' } });
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    const group = production.saveGroup(null, { name: 'Clients', items: [{ provider: 'codex', modelId: '*' }], limits: { useBalance: false } });
+    const userKey = db.apiKeysDb.createApiKey(production.createUser({ username: 'client-user', passwordHash: 'x', role: 'user', groupId: group.id }).id, 'k').apiKey;
+    production.setProductionMode(true);
+    const made = [rec('club-model#1', 'club-model', closed), rec('club-model#2', 'club-model', free)];
+    const ask = async (agent) => (await call('/v1/chat/completions', { apiKey: userKey, headers: { 'user-agent': agent }, body: { model: 'club-model', messages: [{ role: 'user', content: 'hi' }] } })).text();
+    try {
+        for (let i = 0; i < 4; i++) assert.match(await ask('my-script/1.0'), /Hello/);
+        assert.ok(strict <= 1, `the strict site was asked ${strict} times`); // once, then learned
+    }
+    finally { production.setProductionMode(false); [closed, free].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
+});

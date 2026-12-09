@@ -246,6 +246,11 @@ const unstick = (id, record, key) => { if (same(sticky.get(id), record, key)) st
 // Records whose upstream has chat/completions switched off ("use /v1/responses"): found out from its refusal, then used through chat-responses.js.
 const responsesOnly = new Set();
 const CHAT_OFF = /chat[_\s/.-]*completions?[_\s-]*(disabled|not supported|unsupported)|\/v1\/responses|responses api|not.{0,20}(supported|found).{0,40}chat/i;
+// Some sites serve coding clients only (403 client_not_allowed). That is learned per record and per kind of client (the user-agent's product name): such a client skips the record for 6 hours, other clients still use it.
+const NOT_ALLOWED = /client_not_allowed|仅支持编程客户端/;
+const closedTo = new Map();
+const familyOf = (req) => String(req.get('user-agent') || 'none').split(/[\/\s]/)[0].toLowerCase();
+const isClosed = (record, req) => (closedTo.get(`${record.recordId}|${familyOf(req)}`) ?? 0) > Date.now();
 const rejected = (status) => status >= 400 && status < 500; // the request, endpoint or model was refused, not the key (the key statuses are handled before): only another provider is worth trying
 
 
@@ -366,8 +371,10 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
                 refused = true;
                 continue;
             }
-            const action = await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
-            if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; lose(); }
+            const notAllowed = upstream.status === 403 && NOT_ALLOWED.test(errorText);
+            const action = notAllowed ? null : await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
+            if (notAllowed) { closedTo.set(`${record.recordId}|${familyOf(req)}`, Date.now() + 6 * 3600_000); refused = true; lose(); } // the key is fine: only this kind of client is not served here
+            else if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; lose(); }
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; lose(); }
             else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; lose(); }
             else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; lose(); }
@@ -476,7 +483,7 @@ const handle = (protocol) => (req, res) => {
     // The first key of every record, then the second of every record, and so on (each record's own order kept): a record that
     // cannot take this request (another endpoint, say) must not use up the tries before the next provider is reached.
     // The ones cooling down after a refusal go last.
-    const live = records.filter((record) => !isOut(record));
+    const live = records.filter((record) => !isOut(record) && !isClosed(record, req));
     const lists = (live.length ? live : records).map((record) => keysToTry(record.config.apiKey).map((key) => ({ record, key })));
     const attempts = Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, round) => lists.map((list) => list[round]).filter(Boolean)).flat();
     const ordered = [...attempts.filter(({ key }) => !isCooling(key)), ...attempts.filter(({ key }) => isCooling(key))];
