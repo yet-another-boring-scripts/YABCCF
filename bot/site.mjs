@@ -142,13 +142,16 @@ async function show(keepFresh,quiet){
 function builder(host,pr,premium){
   const room=pr.slotMax-pr.owned,step=Math.round(pr.stepBillions*1000),top=Math.round(pr.unlimitedBillions*1000);
   const pay=(btn,order)=>{btn.onclick=()=>{if(!key)return openAuth();if(!pr.pay){say('Оплата в рублях скоро появится.','bad');return}busy(btn,async()=>{say('Создаю счёт…');const o=await call('api/order',Object.assign({key},order()));location.href=o.url})};btn.textContent=key?'Оплатить':'Войти и оплатить'};
+  const ubtn=el('button',{type:'button','class':'btn wide'}),extra=Math.min(pr.ultraSlots,pr.slotMax-pr.owned),list0=Array.isArray(premium)?premium:(premium&&premium.models)||[];
+  pay(ubtn,()=>({product:'ultra'}));ubtn.disabled=Boolean(key)&&extra<1;
+  host.append(el('div',{'class':'plan hot'},el('h3',{},'Ультра'),el('div',{'class':'price'},fmt(pr.ultraRub)+' ₽'),el('p',{'class':'note'},'На '+pr.days+' дн. Всё сразу, дешевле, чем по отдельности.'),el('ul',{'class':'ticks'},el('li',{},'Безлимит токенов'),el('li',{},'+'+pr.ultraSlots+' запросов одновременно'),el('li',{},'Премиум-модели'+(pr.premiumDaily?' (до '+fmt(Math.round(pr.premiumDaily/1e6))+' млн токенов в день на модель)':'')+(list0.length?': '+list0.join(', '):''))),extra<1?el('p',{'class':'note'},'Запросов уже максимум ('+pr.slotMax+'), Ультра не докупить.'):'',ubtn));
   const tin=el('input',{type:'number',min:pr.stepBillions,max:pr.unlimitedBillions,step:pr.stepBillions,value:pr.unlimitedBillions,'aria-label':'Токенов, миллиардов'});
   const tout=el('div',{'class':'price'}),tnote=el('p',{'class':'note'}),tbtn=el('button',{type:'button','class':'btn wide'}),chips=el('div',{'class':'chips'});
   const millions=()=>Math.round(Number(String(tin.value).replace(',','.'))*1000);
   const drawT=()=>{const m=millions(),ok=m>=step&&m<=top&&m%step===0;tout.textContent='';tout.append(ok?fmt(Math.round(pr.packRub*m/top))+' ₽':'—');tbtn.disabled=!ok&&Boolean(key);tnote.textContent=ok?(m>=top?'Безлимит на '+pr.days+' дн.: без лимита токенов, 5 запросов одновременно.':'Токены на баланс, без срока действия.'):'От '+pr.stepBillions+' до '+pr.unlimitedBillions+' млрд, шаг '+pr.stepBillions+' млрд.'};
   for(const v of [1,2,3,pr.unlimitedBillions]){const c=el('button',{type:'button','class':'btn ghost sm'},v===pr.unlimitedBillions?v+' млрд · безлимит':v+' млрд');c.onclick=()=>{tin.value=v;drawT()};chips.append(c)}
   tin.oninput=drawT;pay(tbtn,()=>({product:'tokens',qty:millions()}));drawT();
-  host.append(el('div',{'class':'plan hot'},el('h3',{},'Токены и безлимит'),el('p',{'class':'note'},'Сколько нужно, столько и берёшь. '+pr.unlimitedBillions+' млрд токенов — это безлимит.'),chips,el('label',{'class':'dim','for':'tk'},'Токенов, млрд'),tin,tout,tnote,tbtn));
+  host.append(el('div',{'class':'plan'},el('h3',{},'Токены и безлимит'),el('p',{'class':'note'},'Сколько нужно, столько и берёшь. '+pr.unlimitedBillions+' млрд токенов — это безлимит.'),chips,el('label',{'class':'dim','for':'tk'},'Токенов, млрд'),tin,tout,tnote,tbtn));
   tin.id='tk';
   const sin=el('input',{type:'number',min:1,max:Math.max(room,1),step:1,value:1,'aria-label':'Сколько запросов добавить'});sin.id='sl';
   const sout=el('div',{'class':'price'},'—'),snote=el('p',{'class':'note'}),sbtn=el('button',{type:'button','class':'btn wide'});

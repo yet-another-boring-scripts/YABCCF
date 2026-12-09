@@ -55,6 +55,7 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `REF_ON` | on | `0` turns the referral rewards off (see Telegram's rules below) |
 | `REF_TIERS` | `2=1,3=3,4=6` | early tiers for the inviter: tier=counted friends needed (tiers 2 to 4 only; past tier 4 a friend brings tokens only); `none` turns it off |
 | `SITE_PRICE_RUB` | 200 | roubles for 5 billion tokens, which is the unlimited tier for `PAID_DAYS`; any whole half-billion pack costs its share (40 ₽ per billion). The prices show on the site with or without cisPay; the order button needs cisPay |
+| `SITE_ULTRA_RUB` | 550 | roubles for "Ultra" on the site: the unlimited tier for `PAID_DAYS` + 5 more requests at once + the premium models (one order) |
 | `SITE_SLOT_LADDER` | `100,75,50,45,40,35,30` | roubles for the 1st, 2nd, ... extra request at once a person owns (the last price repeats, 30 slots at most); the page shows only the total of the chosen count |
 | `PREMIUM_MODELS` | none | ids `premium/<name>` (records of the pool, paid for by the owner): only a person with a paid subscription (bought, or the 💎 button) gets them, in the groups «Tier 5 Paid Premium» / «Tier 6 Elite Premium»; a tier given by hand is not a paid subscription. An id with «claude» in its name is served on `/messages`, others on the OpenAI formats |
 | `PREMIUM_DAILY_TOKENS` | 3000000 | tokens a day per person and premium model; `0` = no cap |

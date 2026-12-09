@@ -2475,3 +2475,22 @@ test('referrals: friends lift the inviter early to tier 2, 3 and 4 (1, 3 and 6 c
     assert.equal(tier(), 4); // the seventh and eighth bring tokens, not a fifth tier
     assert.equal((await w.account(7730)).groupName, TIERS[4].group);
 });
+
+test('bot: "Ultra" is one order of unlimited + 5 more slots at 550 roubles', async () => {
+    const w = world({ SITE_URL: 'https://site.example/pay', SITE_PRICE_RUB: '200' });
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    const key = w.keyOf(await w.say(7799, '/key'));
+    const { site } = w.bot;
+    const order = await site.order(key, 'ultra');
+    const made = w.state.cispayOrders.find((item) => item.orderId === order.order);
+    assert.equal(made.amountKop, 55_000);
+    w.state.cispayStatus[order.order] = { id: `cis-${order.order}`, status: 'PAID', amount: made.amountKop };
+    assert.equal(site.webhook(JSON.stringify({ id: 'x', order_id: order.order, status: 'PAID', amount: made.amountKop, currency: 'RUB', is_sandbox: false }), 'good'), true);
+    for (let i = 0; i < 100 && site.orderStatus(order.order) === 'pending'; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(site.orderStatus(order.order), 'paid');
+    assert.equal((await w.account(7799)).groupName, 'Tier 5 Paid');
+    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = 7799').n, 5);
+    assert.equal((await site.catalog()).pricing.ultraRub, 550);
+    assert.match(w.last(7799), /Ультра/);
+});

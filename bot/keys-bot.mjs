@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url';
 import { byokTier, createByok } from './byok.mjs';
 import { createAdmin } from './admin.mjs';
 import { createCispay, cispayFromEnv } from './cispay.mjs';
-import { BILLION, UNLIMITED_AT, SLOT_MAX, createPricing, parseProduct, pricingFromEnv, productOf } from './pricing.mjs';
+import { BILLION, UNLIMITED_AT, ULTRA_SLOTS, SLOT_MAX, createPricing, parseProduct, pricingFromEnv, productOf } from './pricing.mjs';
 import { createVerifier } from './verify.mjs';
 import { legacyToRich, richRefused, table } from './rich.mjs';
 import { openStore } from './store.mjs';
@@ -1191,7 +1191,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const pricing = createPricing(config.pricing);
     const billions = (tokens) => `${Number((tokens / BILLION).toFixed(1))}`.replace('.', ',');
     /** What the pricing block of the page needs: the ladder of slot prices stays here, the page gets totals from `quote`. */
-    const pricingOf = (owned) => ({ pay: Boolean(cispay), days: config.paidDays, perBillion: pricing.perBillion, packRub: pricing.packRub, unlimitedBillions: UNLIMITED_AT / BILLION, stepBillions: pricing.step / BILLION, slotMax: SLOT_MAX, owned, firstSlot: pricing.firstSlot });
+    const pricingOf = (owned) => ({ pay: Boolean(cispay), days: config.paidDays, perBillion: pricing.perBillion, packRub: pricing.packRub, ultraRub: pricing.ultraRub, ultraSlots: ULTRA_SLOTS, premiumDaily: config.premiumDaily, unlimitedBillions: UNLIMITED_AT / BILLION, stepBillions: pricing.step / BILLION, slotMax: SLOT_MAX, owned, firstSlot: pricing.firstSlot });
     /** One order of the website: what it is, what it costs, and the text of the invoice. */
     function orderOf(p, key, qty) {
         const [kind, amount] = key === 'unlimited' ? ['tokens', UNLIMITED_AT / 1e6] : [key, qty === undefined ? 1 : Number(qty)]; // an old page sends 'unlimited' and a bare 'slot' (one)
@@ -1200,6 +1200,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             if (!rub) throw Object.assign(new Error('Такого пакета токенов нет'), { status: 400 });
             return { rub, product: productOf('tokens', amount), title: amount * 1e6 >= UNLIMITED_AT ? `Безлимит (5 млрд токенов), ${config.paidDays} дн.` : `${billions(amount * 1e6)} млрд токенов` };
         }
+        if (kind === 'ultra') return { rub: pricing.ultraRub, product: productOf('ultra', ULTRA_SLOTS), title: `Ультра: безлимит, +${ULTRA_SLOTS} запросов одновременно и премиум-модели, ${config.paidDays} дн.` };
         if (kind === 'slot') {
             const rub = pricing.slots(slotsOf(p.tg_id), amount);
             if (!rub) throw Object.assign(new Error(`Всего можно ${SLOT_MAX} дополнительных запросов, у тебя уже ${slotsOf(p.tg_id)}`), { status: 400 });
@@ -1210,7 +1211,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     /** How a payment's product column reads in the panel. */
     const describeProduct = (text) => {
         const made = parseProduct(text);
-        return made ? (made.kind === 'slot' ? `+${made.qty} запросов одновременно` : made.qty * 1e6 >= UNLIMITED_AT ? 'Безлимит (5 млрд токенов)' : `${billions(made.qty * 1e6)} млрд токенов`) : PRODUCTS[text]?.title ?? text;
+        return made ? (made.kind === 'ultra' ? `Ультра (безлимит, +${made.qty} запросов, премиум)` : made.kind === 'slot' ? `+${made.qty} запросов одновременно` : made.qty * 1e6 >= UNLIMITED_AT ? 'Безлимит (5 млрд токенов)' : `${billions(made.qty * 1e6)} млрд токенов`) : PRODUCTS[text]?.title ?? text;
     };
     /** The referral program for one person, as the site shows it (null when it is off). */
     function refOf(p) {
@@ -1486,11 +1487,11 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         await ensureAccount(p);
         const made = parseProduct(payment.product) ?? { kind: payment.product === 'unlimited' ? 'tokens' : 'slot', qty: payment.product === 'unlimited' ? UNLIMITED_AT / 1e6 : 1 }; // the Stars products are the plain names
         const until = now() + config.paidDays * DAY;
-        const unlimited = made.kind === 'tokens' && made.qty * 1e6 >= UNLIMITED_AT;
-        let slots = made.kind === 'slot' ? made.qty : 0;
+        const unlimited = made.kind === 'ultra' || (made.kind === 'tokens' && made.qty * 1e6 >= UNLIMITED_AT);
+        let slots = made.kind === 'slot' || made.kind === 'ultra' ? made.qty : 0;
         if (unlimited) store.run('UPDATE people SET paid_until = ? WHERE tg_id = ?', Math.max(p.paid_until ?? 0, now()) + config.paidDays * DAY, p.tg_id);
-        else if (made.kind === 'tokens') queueTokens(p.tg_id, { add: made.qty * 1e6 });
-        else {
+        if (made.kind === 'tokens' && !unlimited) queueTokens(p.tg_id, { add: made.qty * 1e6 });
+        else if (made.kind !== 'tokens') {
             const room = Math.max(0, SLOT_MAX - slotsOf(p.tg_id)); // two unpaid orders paid together must not go over the limit
             for (let n = Math.min(slots, room); n > 0; n -= 1) store.run('INSERT INTO slots (tg_id, until) VALUES (?, ?)', p.tg_id, until);
             if (slots > room && ownerId()) await notify(ownerId(), `⚠️ Платёж №${id} (id ${p.tg_id}): куплено ${slots} запросов, но лимит ${SLOT_MAX}: выдано ${room}. Верни разницу или реши сам.`);
@@ -1498,7 +1499,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         }
         await settle(p.tg_id).catch((error) => log.error?.(`settle ${p.tg_id}: ${error.message}`));
         const t = L(p), en = isEn(p);
-        return notify(p.tg_id, unlimited ? t(`Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.`, `Payment received: tier <b>${label(5, en)}</b> until ${day(person(p.tg_id).paid_until)}.`)
+        return notify(p.tg_id, made.kind === 'ultra' ? t(`Оплата получена: <b>Ультра</b> до ${day(person(p.tg_id).paid_until)}: безлимит, +${slots} запросов одновременно, премиум-модели.`, `Payment received: <b>Ultra</b> until ${day(person(p.tg_id).paid_until)}: unlimited, +${slots} requests at once, premium models.`) : unlimited ? t(`Оплата получена: тир <b>${label(5)}</b> до ${day(person(p.tg_id).paid_until)}.`, `Payment received: tier <b>${label(5, en)}</b> until ${day(person(p.tg_id).paid_until)}.`)
             : made.kind === 'tokens' ? t(`Оплата получена: +${billions(made.qty * 1e6)} млрд токенов на баланс.`, `Payment received: +${billions(made.qty * 1e6)} billion tokens on the balance.`)
                 : t(`Оплата получена: +${slots} запросов одновременно до ${day(until)}.`, `Payment received: +${slots} requests at once until ${day(until)}.`), menu);
     }
