@@ -1223,7 +1223,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const rows = contest && !contest.done ? standings(contest, 1_000_000) : [];
         return { site: config.siteUrl ? `${config.siteUrl.replace(/\/+$/, '')}/?ref=${p.tg_id}` : null, telegram: bot && p.tg_id > 0 ? `https://t.me/${bot}?start=ref${p.tg_id}` : null,
             invited: mine.length, counted: count('paid') + count('capped'), pending: count('pending'), inviter: config.refInviter, friend: config.refInvited, max: config.refMax, hours: config.refHours, tiers: Object.entries(config.refTiers).map(([tier, need]) => ({ tier: Number(tier), friends: need })).sort((a, b) => a.friends - b.friends), tierMax: REF_TIER_MAX,
-            contest: contest && !contest.done ? { to: contest.to, prizes: contest.prizes.map((prize) => prizeText(prize)), top: rows.slice(0, 10).map((row) => ({ name: rawName(row), n: row.n })), place: rows.findIndex((row) => row.tg_id === p.tg_id) + 1 || null } : null };
+            contest: contest && !contest.done ? { to: contest.to, prizes: contest.prizes.map((prize) => prizeText(prize)), prizesEn: contest.prizes.map((prize) => prizeText(prize, true)), top: rows.slice(0, 10).map((row) => ({ name: rawName(row), n: row.n })), place: rows.findIndex((row) => row.tg_id === p.tg_id) + 1 || null } : null };
     }
     const site = {
         enabled: () => Boolean(cispay),
@@ -1237,7 +1237,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             const usage = await api('GET', `/users/${p.account_id}/usage`);
             const tier = tierOf(p);
             const base = TIERS[p.base_tier];
-            return { tier, tierName: TIERS[tier].name, unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0, github: p.github_login ?? null, githubLink: oauthOn() && p.tg_id > 0 && !p.github_login, ref: refOf(p),
+            return { tier, tierName: TIERS[tier].name, tierNameEn: EN_TIERS[tier], unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0, github: p.github_login ?? null, githubLink: oauthOn() && p.tg_id > 0 && !p.github_login, ref: refOf(p),
                 checkin: base?.checkin ? { tokens: base.checkin, available: p.last_checkin !== day(now()) } : null, weeklyNext: base?.weekly ? p.weekly_next : null,
                 connect: { url: config.publicApiUrl, model: publicName(config.modelId), models: [...new Set(modelsFor(tier).map(publicName))] },
                 pricing: pricingOf(slotsOf(p.tg_id)), premium: { open: isPaid(p) && config.premiumModels.length > 0, models: config.premiumModels } };
@@ -1324,7 +1324,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         catalog: () => ({ github: oauthOn(), url: config.publicApiUrl, model: publicName(config.modelId), days: config.paidDays, pricing: pricingOf(0), premium: config.premiumModels }),
         /** The total for a pack or for more slots for somebody who owns `owned`; the page asks while the person moves the sliders. */
         quote: ({ tokens = null, slots = null, owned = 0 }) => ({ rub: tokens !== null ? pricing.tokens(tokens) : slots !== null ? pricing.slots(owned, slots) : null }),
-        tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
+        tiers: () => Object.entries(TIERS).filter(([tier]) => Number(tier) < 6).map(([tier, spec]) => ({ tier: Number(tier), name: spec.name, nameEn: EN_TIERS[tier], concurrent: spec.concurrent, grant: spec.grant ?? null, checkin: spec.checkin ?? null, weekly: spec.weekly ?? null, unlimited: Boolean(spec.unlimited) })),
         /** A payment page for one product; returns its address. */
         order: (auth, productKey, qty) => exclusive(async () => {
             const p = await personByAuth(auth);
@@ -1364,7 +1364,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             return true;
         },
         /** The two documents of the bot as simple HTML for the site's pages. */
-        documents: () => ({ terms: termsText(false), privacy: privacyText(false) }),
+        documents: (en = false) => ({ terms: termsText(en), privacy: privacyText(en) }),
     };
 
     // ---- Telegram's bot rules: a privacy policy, payment support, deletion of a person's data --------------------------------------

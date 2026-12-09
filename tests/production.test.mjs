@@ -2117,6 +2117,39 @@ test('site: pages, API and the security headers over real HTTP', async () => {
     finally { server.close(); }
 });
 
+test('site: English by the browser language or by choice, with English errors and documents', async () => {
+    const w = world({ SITE_URL: 'https://site.example/pay' });
+    await w.bot.prepare();
+    const server = (await import('node:http')).createServer(siteListener(w.bot.site));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${server.address().port}`;
+    const page = (route, headers = {}) => fetch(`${url}${route}`, { headers }).then((res) => res.text());
+    try {
+        assert.match(await page('/', { 'accept-language': 'en-US,en;q=0.9' }), /<html lang="en">[\s\S]*One API for language models/);
+        assert.match(await page('/', { 'accept-language': 'ru-RU,ru;q=0.9,en;q=0.8' }), /<html lang="ru">[\s\S]*Один API/);
+        assert.match(await page('/'), /<html lang="ru">/); // fetch sends "*", curl nothing: Russian, as before
+        const chosen = await fetch(`${url}/?lang=en`, { headers: { 'accept-language': 'ru' } });
+        assert.match(chosen.headers.get('set-cookie'), /^lang=en;/);
+        assert.match(await chosen.text(), /<html lang="en">/);
+        assert.match(await page('/', { cookie: 'lang=en', 'accept-language': 'ru' }), /<html lang="en">/); // the cookie beats the browser
+        assert.match(await page('/terms.html?lang=en'), /Terms of use/);
+        assert.match(await page('/privacy.html', { cookie: 'lang=en' }), /What the bot stores/);
+        const english = (await page('/', { cookie: 'lang=en' })).replace(/<(style|script)[\s\S]*?<\/\1>/g, '').replace('title="Переключить на русский"', '');
+        assert.ok(!/[А-Яа-яЁё]/.test(english), 'no Russian text is left in the English page');
+        const post = (route, body, headers = {}) => fetch(`${url}${route}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
+        assert.match((await (await post('/api/account', { key: 'x' }, { 'accept-language': 'en' })).json()).error, /Key not found/);
+        assert.match((await (await post('/api/account', { key: 'x' })).json()).error, /Ключ не найден/);
+        assert.match(await page('/app.js'), /documentElement\.lang==='en'/);
+        const info = await (await fetch(`${url}/api/info`)).json();
+        assert.ok(info.tiers.every((tier) => tier.nameEn)); // the page shows the English tier names
+    }
+    finally { server.close(); }
+    const { english } = await import(pathToFileURL(path.join(here, '..', 'bot', 'site-text.mjs')).href);
+    assert.equal(english('Всего можно 30 дополнительных запросов, у тебя уже 5'), 'At most 30 extra parallel requests are possible, you already have 5');
+    assert.equal(english('GitHub octocat привязан: +5 000 000 токенов'), 'GitHub octocat is linked: +5 000 000 tokens');
+    assert.equal(english('Новая фраза, которой ещё нет в словаре'), 'Новая фраза, которой ещё нет в словаре'); // unknown text is left alone
+});
+
 /** The site on a real port, plus the whole GitHub trip: /auth/github -> GitHub -> callback (state must match the cookie) -> a ticket the page turns into a key or a notice. */
 async function oauthSite(w) {
     const server = (await import('node:http')).createServer(siteListener(w.bot.site));
