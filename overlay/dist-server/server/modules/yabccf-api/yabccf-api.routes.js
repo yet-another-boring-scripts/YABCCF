@@ -214,6 +214,8 @@ const meterOf = (stream, requestBytes) => {
 
 // A key that the upstream refuses (out of quota, revoked, rate limited) is left alone for a while and the next key of the model is tried.
 const HEADER_WAIT = 45_000; // a key or provider that has not answered at all by then is given up, unless it is the last one to try
+const PEEK_WAIT = Number(process.env.YABCCF_PEEK_WAIT_MS) || 30_000; // silence at the start of a stream that is held until its first content (the env is for tests)
+const THINK_WAIT = Number(process.env.YABCCF_THINK_WAIT_MS) || 240_000; // a stream that has started (even with an empty role chunk) may think this long before its first content: a reasoning model on a big context is silent for 1-2 minutes
 const STREAM_HEADER_WAIT = 15_000; // a stream's headers come before the first token, so a silent provider is dropped sooner (time to first token)
 const KEY_TRIES = 5; // one request tries at most this many keys, then the user gets the error
 const KEY_REFUSED = { 401: 300_000, 402: 300_000, 403: 300_000, 429: 30_000 };
@@ -285,13 +287,16 @@ async function peekStream(body, wait) {
     const decoder = new TextDecoder();
     const held = [];
     let text = '', failed = false, settled = false, stop;
-    const timeout = new Promise((resolve) => { stop = setTimeout(() => resolve({ timeout: true }), wait); });
+    let timeout;
+    const arm = (ms) => { clearTimeout(stop); timeout = new Promise((resolve) => { stop = setTimeout(() => resolve({ timeout: true }), ms); }); };
+    arm(wait);
     try {
         while (!failed && !settled) {
             const step = await Promise.race([pull(), timeout]).catch(() => ({ done: true }));
             if (step.timeout) { failed = true; break; }
             if (step.done) { failed = !settled; break; } // the stream ended before any content: a dropped one, not an empty answer
             held.push(step.value);
+            if (held.length === 1) arm(THINK_WAIT); // it answered: from now on it is thinking, not silent
             text += decoder.decode(step.value, { stream: true });
             const blocks = text.split(BLOCK_END);
             text = blocks.pop();
@@ -369,7 +374,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
             else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) { refused = true; turnedDown.push(record); } // the key is fine, but another provider of the model may take what this one rejects
         }
         if (upstream.ok && hidden && index < keys.length - 1 && (upstream.headers.get('content-type') || '').includes('text/event-stream')) {
-            const peeked = await peekStream(upstream.body ?? [], 30_000);
+            const peeked = await peekStream(upstream.body ?? [], PEEK_WAIT + prefill);
             if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); logError(req, 'stream-failed-before-content', { record: record.modelId }); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; lose(); }
             else upstream = { ok: true, status: upstream.status, headers: upstream.headers, body: peeked.source };
         }

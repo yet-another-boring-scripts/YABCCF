@@ -28,6 +28,7 @@ await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
 
 const db = await import(pathToFileURL(path.join(root, 'server', 'modules', 'database', 'index.js')).href);
 process.env.YABCCF_ERROR_LOG = path.join(root, 'gateway-errors.jsonl');
+process.env.YABCCF_PEEK_WAIT_MS = '300'; process.env.YABCCF_THINK_WAIT_MS = '2500';
 const { default: router } = await import(pathToFileURL(path.join(root, 'server', 'modules', 'yabccf-api', 'yabccf-api.routes.js')).href);
 const express = (await import(pathToFileURL(path.join(APP, 'node_modules', 'express', 'index.js')).href)).default;
 
@@ -462,4 +463,31 @@ test('byok: a private record is reached by admins only, goes live as "name:ABK#N
         assert.equal(byok.findRecord(record.recordId), null);
     }
     finally { production.setProductionMode(false); }
+});
+
+test('a stream that has started and then thinks for a while is waited for; one that is silent from the start is given up', async () => {
+    const role = { choices: [{ delta: { role: 'assistant', content: '' } }] }, hello = { choices: [{ delta: { content: 'Hello' } }] };
+    const make = (afterRole, first) => http.createServer((req, res) => { req.resume(); req.on('end', () => {
+        res.writeHead(200, { 'content-type': 'text/event-stream' }); res.flushHeaders();
+        const send = (event) => res.write(`data: ${typeof event === 'string' ? event : JSON.stringify(event)}\n\n`);
+        setTimeout(() => { if (first) send(role); setTimeout(() => { send(hello); send('[DONE]'); res.end(); }, afterRole); }, first ? 0 : afterRole);
+    }); });
+    const thinker = make(900, true), mute = make(900, false), spare = make(0, true);
+    await Promise.all([thinker, mute, spare].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    const rec = (id, model, server) => db.providerModelsDb.createCustomProviderModel('codex', { id, model, config: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'T-KEY' } });
+    const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
+    const group = production.saveGroup(null, { name: 'Thinkers', items: [{ provider: 'codex', modelId: '*' }], limits: { useBalance: false } });
+    const userKey = db.apiKeysDb.createApiKey(production.createUser({ username: 'think-user', passwordHash: 'x', role: 'user', groupId: group.id }).id, 'k').apiKey;
+    production.setProductionMode(true);
+    const made = [rec('think-model#1', 'think-model', thinker), rec('think-model#2', 'think-model', spare), rec('mute-model#1', 'mute-model', mute), rec('mute-model#2', 'mute-model', spare)];
+    const ask = async (model) => (await call('/v1/chat/completions', { apiKey: userKey, body: { model, stream: true, messages: [{ role: 'user', content: 'hi' }] } })).text();
+    try {
+        const slow = await ask('think-model');
+        assert.match(slow, /Hello/);
+        const logged = () => readFileSync(process.env.YABCCF_ERROR_LOG, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+        assert.ok(!logged().some((entry) => entry.kind === 'stream-failed-before-content' && entry.record === 'think-model#1')); // the first record was not dropped for its silence
+        for (let i = 0; i < 2; i++) assert.match(await ask('mute-model'), /Hello/); // the records take turns, so one of the two asks starts with the silent one
+        assert.ok(logged().some((entry) => entry.kind === 'stream-failed-before-content' && entry.record === 'mute-model#1')); // no byte at all in 300 ms: the next record answers
+    }
+    finally { production.setProductionMode(false); [thinker, mute, spare].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });
