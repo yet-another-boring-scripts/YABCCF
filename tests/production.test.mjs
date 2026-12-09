@@ -15,6 +15,7 @@ const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = await mkdtemp(path.join(os.tmpdir(), 'yabccf-prod-'));
 process.env.DATABASE_PATH = path.join(root, 'main.db');
+process.env.YABCCF_QUEUE_WAIT_MS = '0'; // these tests count the instant 429s; the queueing has its own test
 // A copy of the app's server with the whole overlay on top, using the app's node_modules.
 await cp(path.join(APP, 'dist-server', 'server'), path.join(root, 'server'), { recursive: true });
 await cp(path.join(here, '..', 'overlay', 'dist-server', 'server'), path.join(root, 'server'), { recursive: true });
@@ -641,6 +642,24 @@ test('a group runs a limited number of requests at once; extraConcurrent adds mo
     // a limit that is not mentioned keeps its value
     assert.equal((await admin('PATCH', `/groups/${group.id}`, { limits: { perMinute: 9 } })).json.group.limits.concurrent, 1);
     assert.equal((await admin('PATCH', `/groups/${group.id}`, { limits: { concurrent: null } })).json.group.limits.concurrent, null);
+});
+
+test('a request over the parallel limit waits for a free slot instead of failing', async () => {
+    const group = (await admin('POST', '/groups', { name: 'Queue', items: [{ provider: 'codex', modelId: 'gpt-a' }], limits: { concurrent: 1 } })).json.group;
+    const eve = (await admin('POST', '/users', { username: 'eve-queue', password: 'eve-password-1', role: 'api', groupId: group.id })).json.user;
+    const key = db.apiKeysDb.createApiKey(eve.id, 'v1').apiKey;
+    const slow = (ms) => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'gpt-a', messages: [{ role: 'user', content: `slow:${ms}` }] } });
+    process.env.YABCCF_QUEUE_WAIT_MS = '3000';
+    try {
+        const started = Date.now();
+        const both = await Promise.all([slow(400), slow(10)]);
+        assert.deepEqual(both.map((res) => res.status), [200, 200]);
+        assert.ok(Date.now() - started >= 380, 'the second one waited for the first'); // 400 ms + its own 10 ms
+        process.env.YABCCF_QUEUE_WAIT_MS = '150';
+        const tooLong = await Promise.all([slow(600), slow(10)]);
+        assert.deepEqual(tooLong.map((res) => res.status).sort(), [200, 429]); // the wait is over before the slot frees
+    }
+    finally { process.env.YABCCF_QUEUE_WAIT_MS = '0'; }
 });
 
 

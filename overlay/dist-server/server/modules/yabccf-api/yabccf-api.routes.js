@@ -265,6 +265,12 @@ const scrubJson = (json) => {
 };
 const dataOf = (block) => block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim());
 const parsed = (block) => dataOf(block).map((text) => { try { return JSON.parse(text); } catch { return null; } });
+// The providers' own "Upstream request failed" (a reseller's backend hiccup: it often fails in 0.2 s and answers on the next try) is asked again, up to RETRIES times per request.
+const RETRIES = 3;
+const TRANSIENT = /upstream[_ ](request[_ ])?(error|failed)/i;
+const SESSION_CAP = /session_turn_limit_exceeded/;
+const SESSION_CAP_TEXT = 'Провайдер ограничил длину этой сессии (около 100 ответов). Выполните /compact или начните новый чат и продолжайте.';
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PREAMBLE = new Set(['response.created', 'response.in_progress', 'message_start', 'ping']);
 const idle = (json) => PREAMBLE.has(json?.type) || (Array.isArray(json?.choices) && json.choices.every((choice) => !choice.finish_reason && !choice.delta?.content && !choice.delta?.tool_calls && !choice.delta?.reasoning_content && !choice.delta?.reasoning));
 const scrubBlock = (block) => /error|failed/.test(block) && parsed(block).some(failure)
@@ -291,7 +297,7 @@ async function peekStream(body, wait) {
     const pull = () => { if (!pending) pending = iterator.next().finally(() => { pending = null; }); return pending; };
     const decoder = new TextDecoder();
     const held = [];
-    let text = '', failed = false, settled = false, stop;
+    let text = '', failed = false, ended = false, settled = false, stop;
     let timeout;
     const arm = (ms) => { clearTimeout(stop); timeout = new Promise((resolve) => { stop = setTimeout(() => resolve({ timeout: true }), ms); }); };
     arm(wait);
@@ -299,7 +305,7 @@ async function peekStream(body, wait) {
         while (!failed && !settled) {
             const step = await Promise.race([pull(), timeout]).catch(() => ({ done: true }));
             if (step.timeout) { failed = true; break; }
-            if (step.done) { failed = !settled; break; } // the stream ended before any content: a dropped one, not an empty answer
+            if (step.done) { failed = ended = !settled; break; } // the stream ended before any content: a dropped one, not an empty answer
             held.push(step.value);
             if (held.length === 1) arm(THINK_WAIT); // it answered: from now on it is thinking, not silent
             text += decoder.decode(step.value, { stream: true });
@@ -314,7 +320,7 @@ async function peekStream(body, wait) {
     }
     finally { clearTimeout(stop); }
     async function* source() { yield* held; for (;;) { const step = await pull(); if (step.done) return; yield step.value; } }
-    return { failed, source: source(), cancel: () => iterator.return?.() };
+    return { failed, ended, source: source(), cancel: () => iterator.return?.() };
 }
 
 // Streams the upstream answer back as it arrives, status and content type included. Users' keys never see what the upstream
@@ -331,6 +337,9 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
     let servedKey, tried = startedAt; // its key, and when that attempt began
     let errorText = '';
     const turnedDown = []; // records that refused what another record then answered: out for a while, so the next requests skip them
+    const failedStreams = []; // {record, key} whose stream failed before any content: penalized only when the same one did not then answer
+    let retried = 0, nap = 0;
+    const again = (record, key) => { if (retried >= RETRIES) return false; retried += 1; nap = 250 * retried; keys.push({ record, key }); return true; }; // the same record+key goes to the end of the queue
     const prefill = Math.min(120_000, JSON.stringify(body).length * 0.06); // measured: ~400k tokens (1.6 MB) took 81 s to the first token, 200k took 11 s
     for (const [index, { record, key }] of keys.entries()) {
         served = record;
@@ -372,21 +381,32 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
                 continue;
             }
             const notAllowed = upstream.status === 403 && NOT_ALLOWED.test(errorText);
-            const action = notAllowed ? null : await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
-            if (notAllowed) { closedTo.set(`${record.recordId}|${familyOf(req)}`, Date.now() + 6 * 3600_000); refused = true; lose(); } // the key is fine: only this kind of client is not served here
+            const transient = !notAllowed && !KEY_REFUSED[upstream.status] && TRANSIENT.test(errorText) && again(record, key);
+            const action = notAllowed || transient ? null : await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
+            if (transient) refused = true; // the key is fine: the provider's own hiccup, the same key is asked again
+            else if (notAllowed) { closedTo.set(`${record.recordId}|${familyOf(req)}`, Date.now() + 6 * 3600_000); refused = true; lose(); } // the key is fine: only this kind of client is not served here
             else if (action === 'kill') { killKey(record, key); coolDown(key, 3600_000); refused = true; lose(); }
             else if (action?.cooldown > 0) { coolDown(key, action.cooldown); refused = true; lose(); }
             else if (KEY_REFUSED[upstream.status]) { coolDown(key, KEY_REFUSED[upstream.status]); refused = true; lose(); }
             else if (upstream.status >= 500) { coolDown(key, 30_000); refused = true; lose(); }
             else if (rejected(upstream.status) && keys.slice(index + 1).some((next) => next.record !== record)) { refused = true; turnedDown.push(record); } // the key is fine, but another provider of the model may take what this one rejects
         }
-        if (upstream.ok && hidden && index < keys.length - 1 && (upstream.headers.get('content-type') || '').includes('text/event-stream')) {
+        if (upstream.ok && hidden && (upstream.headers.get('content-type') || '').includes('text/event-stream')) {
             const peeked = await peekStream(upstream.body ?? [], PEEK_WAIT + prefill);
-            if (peeked.failed) { console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`); logError(req, 'stream-failed-before-content', { record: record.modelId }); peeked.cancel(); coolDown(key, 30_000); turnedDown.push(record); refused = true; lose(); }
+            if (peeked.failed) {
+                console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`);
+                logError(req, 'stream-failed-before-content', { record: record.modelId });
+                const last = index === keys.length - 1;
+                if (again(record, key) || !last) { peeked.cancel(); failedStreams.push({ record, key }); refused = true; lose(); } // the next candidate, and this one once more after it
+                else if (peeked.ended) { coolDown(key, 30_000); lose(); return apiError(res, 502, 'overloaded_error', PROVIDER_ERROR); } // dropped with nothing to show
+                else { coolDown(key, 30_000); lose(); upstream = { ok: true, status: upstream.status, headers: upstream.headers, body: peeked.source }; } // nothing left to try: the user gets what came (a scrubbed error event)
+            }
             else upstream = { ok: true, status: upstream.status, headers: upstream.headers, body: peeked.source };
         }
         if (!refused || index === keys.length - 1) break;
+        if (nap) { await sleep(nap); nap = 0; }
     }
+    for (const failed of failedStreams) if (!(served === failed.record && servedKey === failed.key)) { coolDown(failed.key, 30_000); turnedDown.push(failed.record); }
     if (upstream?.ok) { turnedDown.forEach(chill); stick(stickId, served, servedKey, Date.now() - tried); }
     if (!upstream.ok) logError(req, 'upstream', { record: served.modelId, status: upstream.status, message: errorText });
     if (hidden && !upstream.ok) {
@@ -395,7 +415,8 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
         if (upstream.status === 429) res.setHeader('retry-after', upstream.headers.get('retry-after') || '30');
         // The provider side failed: such an answer must be retryable, or agents like opencode stop instead of trying again. Only a request the provider calls invalid (400/413/422) is passed on as it is.
         if (upstream.status === 429) return apiError(res, 429, 'rate_limit_error', PROVIDER_ERROR);
-        if ([400, 413, 422].includes(upstream.status)) return apiError(res, upstream.status, 'api_error', PROVIDER_ERROR);
+        if (SESSION_CAP.test(errorText)) return apiError(res, 400, 'api_error', SESSION_CAP_TEXT);
+        if ([400, 413, 422].includes(upstream.status) && !TRANSIENT.test(errorText)) return apiError(res, upstream.status, 'api_error', PROVIDER_ERROR);
         return apiError(res, upstream.status < 500 ? 502 : upstream.status, 'overloaded_error', PROVIDER_ERROR);
     }
     res.status(upstream.status);
@@ -462,7 +483,9 @@ function withPrompt(protocol, body, text) {
     }
 }
 
-const handle = (protocol) => (req, res) => {
+// Over its parallel limit a request waits for a free slot (agents start sub-agents in bursts) instead of failing at once; after QUEUE_WAIT the 429 comes.
+const QUEUE_WAIT = () => Number(process.env.YABCCF_QUEUE_WAIT_MS ?? 45_000);
+const serve = (protocol) => async (req, res) => {
     const model = typeof req.body?.model === 'string' ? req.body.model : '';
     const records = findModels(protocol.provider, model, req.allowance);
     if (!records.length) {
@@ -470,6 +493,10 @@ const handle = (protocol) => (req, res) => {
     }
     // A model with its own daily quota in the group is paid from that quota, not from the balance.
     req.quota = req.allowance?.find((item) => item.provider === protocol.provider && records.some((record) => record.modelId === item.modelId || sibling(item, record)))?.dailyTokens ?? null;
+    let gone = false;
+    res.on('close', () => { gone = true; });
+    for (let waited = 0; req.limited && waited < QUEUE_WAIT() && (running.get(req.userId) ?? 0) >= allowedAtOnce(req.limited) && !gone; waited += 200) await sleep(200);
+    if (gone) return;
     const refusal = refusalFor(req);
     if (refusal) {
         if (refusal[0] !== null) res.setHeader('retry-after', String(refusal[0]));
@@ -501,6 +528,8 @@ const handle = (protocol) => (req, res) => {
     const queue = at > 0 ? [ordered[at], ...ordered.slice(0, at), ...ordered.slice(at + 1)] : ordered;
     return relay(req, res, build, body, queue, stickId, lead).finally(release);
 };
+
+const handle = (protocol) => { const run = serve(protocol); return (req, res, next) => run(req, res).catch(next); };
 
 router.get('/models', (req, res) => {
     const data = [
