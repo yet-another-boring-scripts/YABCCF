@@ -58,6 +58,7 @@ the balance). After that `/admin` owns them: change limits, models and names the
 | `SITE_ULTRA_RUB` | 550 | roubles for "Ultra" on the site: the unlimited tier for `PAID_DAYS` + 5 more requests at once + the premium models (one order) |
 | `SITE_SLOT_LADDER` | `100,75,50,45,40,35,30` | roubles for the 1st, 2nd, ... extra request at once a person owns (the last price repeats, 30 slots at most); the page shows only the total of the chosen count |
 | `PREMIUM_MODELS` | none | ids `premium/<name>` (records of the pool, paid for by the owner): only a person with a paid subscription (bought, or the 💎 button) gets them, in the groups «Tier 5 Paid Premium» / «Tier 6 Elite Premium»; a tier given by hand is not a paid subscription. An id with «claude» in its name is served on `/messages`, others on the OpenAI formats |
+| `FRONTIER_FROM` | 1 | first tier that gets the frontier models (`FRONTIER_MODELS` / the panel list); 1 = every model on every tier, the tier quotas still apply |
 | `PREMIUM_DAILY_TOKENS` | 3000000 | tokens a day per person and premium model; `0` = no cap |
 | `GITHUB_BONUS` | 5000000 | tokens for `/github` (a GitHub account 12+ months old, proven by a personal code in its bio; one GitHub account = one bonus); `0` turns it off |
 | `GITHUB_MONTHS` | 12 | minimum GitHub account age, for `/github` and for the website key (which needs a GitHub account with a personal code in its bio; one GitHub account = one key) |

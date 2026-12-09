@@ -115,7 +115,7 @@ export function configFromEnv(env = process.env) {
         // ids of records on the Anthropic protocol (/v1/messages, Claude Code): they are put in the tiers too, next to the OpenAI ones above
         claudeModels: (env.CLAUDE_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean),
         modelTiers: {}, providerTiers: {}, // panel only: name -> first tier that has the model, endpoint host -> first tier that uses the provider
-        frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: 4,
+        frontierModels: (env.FRONTIER_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), frontierFrom: Number(env.FRONTIER_FROM) >= 1 ? Math.floor(Number(env.FRONTIER_FROM)) : 1, // 1 = every model on every tier; the tier quotas still apply
         // Premium models ("premium/<name>" on the server; the owner pays the upstream): only a person with a paid subscription (bought, or handed over with the 💎 button) gets them, tier 5 given by hand is not enough.
         // premiumDaily = tokens a day per person per premium model (0 = no cap)
         premiumModels: (env.PREMIUM_MODELS || '').split(',').map((name) => name.trim()).filter(Boolean), premiumDaily: env.PREMIUM_DAILY_TOKENS === undefined || env.PREMIUM_DAILY_TOKENS === '' ? 3_000_000 : Number(env.PREMIUM_DAILY_TOKENS),

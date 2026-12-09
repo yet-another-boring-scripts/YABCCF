@@ -1536,7 +1536,10 @@ test('bot: extra models get each tier\'s quota, /me shows it, and /status scans 
     db.providerModelsDb.createCustomProviderModel('codex', { id: 'extra-a', model: 'extra-a', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-X' } });
     db.providerModelsDb.createCustomProviderModel('codex', { id: 'extra-f', model: 'extra-f', config: { baseUrl: `${upstreamUrl}/v1`, apiKey: 'UP-F' } });
     db.providerModelsDb.createCustomProviderModel('claude', { id: 'extra-a#2', model: 'extra-a#2', config: { baseUrl: upstreamUrl, apiKey: 'UP-C' } });
-    const w = world({ EXTRA_MODELS: 'extra-a,extra-f', FRONTIER_MODELS: 'extra-f', CLAUDE_MODELS: 'extra-a#2', STATUS_EVERY_MS: '600000' });
+    const bare = { TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/', MODEL_ID: 'sol-test#2' };
+    assert.equal(configFromEnv(bare).frontierFrom, 1); // by default every model is open on every tier
+    assert.equal(configFromEnv({ ...bare, FRONTIER_FROM: '4' }).frontierFrom, 4);
+    const w = world({ EXTRA_MODELS: 'extra-a,extra-f', FRONTIER_MODELS: 'extra-f', FRONTIER_FROM: '4', CLAUDE_MODELS: 'extra-a#2', STATUS_EVERY_MS: '600000' });
     await w.bot.prepare();
     const groups = (await admin('GET', '/groups')).json.groups;
     const quota = (name) => groups.find((group) => group.name === name).items.find((item) => item.modelId === 'extra-a')?.dailyTokens ?? null;
