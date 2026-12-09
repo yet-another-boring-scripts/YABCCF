@@ -56,6 +56,20 @@ pre{margin:0;padding:18px 20px;overflow-x:auto;font:13px/1.7 var(--mono);color:v
 .side button{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:none;color:var(--dim);font:inherit;font-size:14px;text-align:left;cursor:pointer}.side button:hover{background:var(--raise);color:var(--text)}.side button[aria-current=page]{background:var(--raise);color:var(--text);box-shadow:inset 2px 0 0 var(--accent)}
 .side svg{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 body.in [data-tab]:not(.on){display:none}body.in .main .sh{margin-top:36px}body.in .main .sh:first-child,body.in .main .acc-head{margin-top:0}body.in .qs{grid-template-columns:1fr}.quick{margin-top:20px}.quick .bar{margin-top:6px}
+.plans{display:block}.endpoint{display:flex;width:max-content;margin:0 auto}.works{margin-top:26px!important}
+.free{display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap;margin:0 0 16px;padding:20px 24px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}.free h3{margin:0 0 8px;font-size:16px;font-weight:650}.inl{display:flex;flex-wrap:wrap;gap:6px 18px;margin:0;padding:0;list-style:none;color:var(--dim);font-size:14px}.inl li::before{content:"";display:inline-block;width:6px;height:6px;margin-right:8px;border-radius:50%;background:var(--accent);vertical-align:middle}
+.cfg{display:grid;grid-template-columns:1fr 360px;border:1px solid var(--line);border-radius:14px;background:var(--panel);overflow:hidden}.cfg-l{padding:28px 30px;min-width:0}.cfg-h{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:26px}.cfg-h h3{margin:0;font-size:19px;letter-spacing:-.02em;font-weight:650}
+.seg.big button{height:42px;padding:0 20px;font-weight:600;position:relative}.seg.big .tag{margin-left:8px;padding:2px 7px;border-radius:999px;background:var(--accent);color:var(--bg);font:600 11px/1.4 var(--mono);font-style:normal;text-transform:uppercase;letter-spacing:.04em}
+.cfg-main .big{margin:0 0 4px;font-size:clamp(34px,5vw,52px);line-height:1.05;letter-spacing:-.04em;font-weight:650}.cfg-main p{margin:0 0 18px}.cfg-main .dim{color:var(--dim)}.cfg-main .note{margin-top:18px;color:var(--faint);font-size:13px}
+.cfg-main input[type=range]{width:100%;height:28px;margin:10px 0 0;accent-color:var(--accent);cursor:pointer;background:transparent}.scale{display:flex;justify-content:space-between;margin:0 0 18px;color:var(--faint);font:12px var(--mono)}
+.stepper{display:flex;align-items:center;gap:16px;margin-bottom:6px}.stepper .btn{width:40px;height:40px;font-size:20px;padding:0}.stepper .big{min-width:2.4em;text-align:center;margin:0}
+.ticks.big{font-size:16px;color:var(--text);margin:0 0 18px}.ticks.big li{padding:7px 0 7px 28px}.ticks.big li::before{top:12px}
+.cfg-sum{display:flex;flex-direction:column;padding:28px 26px;border-left:1px solid var(--line);background:var(--raise)}.cfg-sum h3{margin:0 0 14px;font:500 12px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}.cfg-sum .ticks{flex:0 0 auto;margin:0 0 20px;color:var(--text);font-size:15px}
+.total{display:flex;align-items:baseline;justify-content:space-between;gap:12px;padding:16px 0;border-top:1px solid var(--line2)}.total b{font-size:34px;letter-spacing:-.03em;font-weight:650}.cfg-sum .note{margin:0 0 16px;color:var(--dim);font-size:13px}.cfg-sum .btn{margin-top:auto}.fine{margin:12px 0 0;color:var(--faint);font-size:12px;text-align:center}
+.hero::after{content:"";position:absolute;left:50%;top:-120px;width:760px;height:420px;transform:translateX(-50%);z-index:-1;background:radial-gradient(closest-side,color-mix(in srgb,var(--accent) 22%,transparent),transparent);pointer-events:none}
+.works{display:flex;flex-wrap:wrap;justify-content:center;gap:8px 20px;margin:0 auto 34px;color:var(--faint);font-size:13px}.works span::before{content:"";display:inline-block;width:5px;height:5px;margin-right:8px;border-radius:50%;background:var(--accent);vertical-align:middle}
+@media(max-width:520px){.seg.big{display:flex;width:100%}.seg.big button{flex:1;padding:0 6px}.seg.big .tag{display:none}}
+@media(max-width:860px){.cfg{grid-template-columns:1fr}.cfg-sum{border-left:0;border-top:1px solid var(--line)}.cfg-l{padding:22px 18px}}
 .foot{margin-top:96px;border-top:1px solid var(--line);padding:44px 0 56px}.fgrid{display:grid;grid-template-columns:2fr 1fr 1fr 1fr;gap:32px}.fgrid p{margin:10px 0 0;max-width:26em;color:var(--dim);font-size:14px}.fgrid h4{margin:0 0 12px;font:500 12px/1 var(--mono);letter-spacing:.07em;text-transform:uppercase;color:var(--faint)}.fgrid ul{margin:0;padding:0;list-style:none}.fgrid li{margin:0 0 8px;font-size:14px}.fgrid li a{color:var(--dim);text-decoration:none}.fgrid li a:hover{color:var(--text)}
 .copyr{margin-top:36px;padding-top:20px;border-top:1px solid var(--line);color:var(--faint);font-size:13px}
 dialog{width:min(440px,calc(100vw - 32px));padding:0;border:1px solid var(--line2);border-radius:14px;background:var(--panel);color:var(--text)}dialog::backdrop{background:rgba(0,0,0,.62)}.dlg{padding:26px}.dlg h2{margin:0 0 4px;font-size:20px;letter-spacing:-.02em}.dlg label{display:block;margin:18px 0 8px;font-size:14px;font-weight:600}.dlg .or{display:flex;align-items:center;gap:12px;margin:20px 0;color:var(--faint);font-size:13px}.dlg .or::before,.dlg .or::after{content:"";flex:1;border-top:1px solid var(--line)}.dlg{position:relative}.dlg .s{margin:12px 0 0;font-size:13px}.dlg form .btn{margin-top:14px}.dlg .x{position:absolute;top:14px;right:14px}
@@ -140,29 +154,63 @@ async function show(keepFresh,quiet){
   }catch(e){if(!quiet)say(e.message,'bad');sessionStorage.removeItem('key');key=''}
 }
 function builder(host,pr,premium){
-  const room=pr.slotMax-pr.owned,step=Math.round(pr.stepBillions*1000),top=Math.round(pr.unlimitedBillions*1000);
-  const pay=(btn,order)=>{btn.onclick=()=>{if(!key)return openAuth();if(!pr.pay){say('Оплата в рублях скоро появится.','bad');return}busy(btn,async()=>{say('Создаю счёт…');const o=await call('api/order',Object.assign({key},order()));location.href=o.url})};btn.textContent=key?'Оплатить':'Войти и оплатить'};
-  const ubtn=el('button',{type:'button','class':'btn wide'}),extra=Math.min(pr.ultraSlots,pr.slotMax-pr.owned),list0=Array.isArray(premium)?premium:(premium&&premium.models)||[];
-  pay(ubtn,()=>({product:'ultra'}));ubtn.disabled=Boolean(key)&&extra<1;
-  host.append(el('div',{'class':'plan hot'},el('h3',{},'Ультра'),el('div',{'class':'price'},fmt(pr.ultraRub)+' ₽'),el('p',{'class':'note'},'На '+pr.days+' дн. Всё сразу, дешевле, чем по отдельности.'),el('ul',{'class':'ticks'},el('li',{},'Безлимит токенов'),el('li',{},'+'+pr.ultraSlots+' запросов одновременно'),el('li',{},'Премиум-модели'+(pr.premiumDaily?' (до '+fmt(Math.round(pr.premiumDaily/1e6))+' млн токенов в день на модель)':'')+(list0.length?': '+list0.join(', '):''))),extra<1?el('p',{'class':'note'},'Запросов уже максимум ('+pr.slotMax+'), Ультра не докупить.'):'',ubtn));
-  const tin=el('input',{type:'number',min:pr.stepBillions,max:pr.unlimitedBillions,step:pr.stepBillions,value:pr.unlimitedBillions,'aria-label':'Токенов, миллиардов'});
-  const tout=el('div',{'class':'price'}),tnote=el('p',{'class':'note'}),tbtn=el('button',{type:'button','class':'btn wide'}),chips=el('div',{'class':'chips'});
-  const millions=()=>Math.round(Number(String(tin.value).replace(',','.'))*1000);
-  const drawT=()=>{const m=millions(),ok=m>=step&&m<=top&&m%step===0;tout.textContent='';tout.append(ok?fmt(Math.round(pr.packRub*m/top))+' ₽':'—');tbtn.disabled=!ok&&Boolean(key);tnote.textContent=ok?(m>=top?'Безлимит на '+pr.days+' дн.: без лимита токенов, 5 запросов одновременно.':'Токены на баланс, без срока действия.'):'От '+pr.stepBillions+' до '+pr.unlimitedBillions+' млрд, шаг '+pr.stepBillions+' млрд.'};
-  for(const v of [1,2,3,pr.unlimitedBillions]){const c=el('button',{type:'button','class':'btn ghost sm'},v===pr.unlimitedBillions?v+' млрд · безлимит':v+' млрд');c.onclick=()=>{tin.value=v;drawT()};chips.append(c)}
-  tin.oninput=drawT;pay(tbtn,()=>({product:'tokens',qty:millions()}));drawT();
-  host.append(el('div',{'class':'plan'},el('h3',{},'Токены и безлимит'),el('p',{'class':'note'},'Сколько нужно, столько и берёшь. '+pr.unlimitedBillions+' млрд токенов — это безлимит.'),chips,el('label',{'class':'dim','for':'tk'},'Токенов, млрд'),tin,tout,tnote,tbtn));
-  tin.id='tk';
-  const sin=el('input',{type:'number',min:1,max:Math.max(room,1),step:1,value:1,'aria-label':'Сколько запросов добавить'});sin.id='sl';
-  const sout=el('div',{'class':'price'},'—'),snote=el('p',{'class':'note'}),sbtn=el('button',{type:'button','class':'btn wide'});
-  let seq=0,timer=0;
-  const drawS=()=>{clearTimeout(timer);const n=Number(sin.value),mine=++seq;if(!(Number.isInteger(n)&&n>=1&&n<=room)){sout.textContent='—';sbtn.disabled=Boolean(key);snote.textContent=room>0?'От 1 до '+room+'.':'Больше добавить нельзя: максимум '+pr.slotMax+'.';return}
-    snote.textContent='Запросов одновременно станет больше на '+n+', на '+pr.days+' дн. Уже добавлено: '+pr.owned+', максимум '+pr.slotMax+'.';
-    timer=setTimeout(async()=>{try{const r=await call('api/quote?slots='+n+'&owned='+pr.owned);if(mine!==seq)return;sout.textContent=r.rub?fmt(r.rub)+' ₽':'—';sbtn.disabled=!r.rub&&Boolean(key)}catch{if(mine===seq)sout.textContent='—'}},150)};
-  sin.oninput=drawS;pay(sbtn,()=>({product:'slot',qty:Number(sin.value)}));drawS();
-  host.append(el('div',{'class':'plan'},el('h3',{},'Запросы одновременно'),el('p',{'class':'note'},'Для суб-агентов и параллельных задач. Чем больше берёшь, тем дешевле каждый следующий.'+(pr.owned?'':' Первый — '+fmt(pr.firstSlot)+' ₽.')),el('label',{'class':'dim','for':'sl'},'Сколько добавить'),sin,sout,snote,sbtn));
+  const room=Math.max(0,pr.slotMax-pr.owned),step=Math.round(pr.stepBillions*1000),top=Math.round(pr.unlimitedBillions*1000);
   const list=Array.isArray(premium)?premium:(premium&&premium.models)||[];
-  if(list.length)host.append(el('div',{'class':'plan'},el('h3',{},'Премиум-модели'),el('p',{'class':'note'},'Отдельные модели с оплатой деньгами. Открыты, пока действует платная подписка (безлимит).'),el('ul',{'class':'ticks'},...list.map((m)=>el('li',{},m)))))}
+  const ultraSlots=Math.min(pr.ultraSlots,room);
+  const st={mode:'ultra',m:top,n:Math.min(1,room),rub:0,sep:0};
+  const pay=(btn,order)=>{btn.onclick=()=>{if(!key)return openAuth();if(!pr.pay){say('Оплата в рублях скоро появится.','bad');return}busy(btn,async()=>{say('Создаю счёт…');const o=await call('api/order',Object.assign({key},order()));location.href=o.url})}};
+  const pl=(n)=>n%10===1&&n%100!==11?'запрос':(n%10>=2&&n%10<=4&&(n%100<10||n%100>=20))?'запроса':'запросов';
+  const bil=(m)=>(m/1000).toString().replace('.',',');
+  const tabs=[['ultra','Ультра','выгодно'],['tokens','Токены',''],['slot','Запросы','']];
+  const seg=el('div',{'class':'seg big',role:'group','aria-label':'Что купить'});
+  const main=el('div',{'class':'cfg-main'}),sum=el('aside',{'class':'cfg-sum','aria-live':'polite'});
+  const buy=el('button',{type:'button','class':'btn lg wide'});
+  pay(buy,()=>st.mode==='ultra'?{product:'ultra'}:st.mode==='tokens'?{product:'tokens',qty:st.m}:{product:'slot',qty:st.n});
+  let seq=0,timer=0;
+  const quote=(n,done)=>{clearTimeout(timer);const mine=++seq;timer=setTimeout(async()=>{try{const r=await call('api/quote?slots='+n+'&owned='+pr.owned);if(mine===seq)done(r.rub||0)}catch{if(mine===seq)done(0)}},150)};
+  const tokenRub=(m)=>Math.round(pr.packRub*m/top);
+  function summary(lines,total,note,ok){
+    sum.textContent='';
+    sum.append(el('h3',{},'Ваш заказ'),el('ul',{'class':'ticks'},...lines.map((x)=>el('li',{},x))));
+    sum.append(el('div',{'class':'total'},el('span',{'class':'dim'},'К оплате'),el('b',{},ok&&total?fmt(total)+' ₽':'—')));
+    if(note)sum.append(el('p',{'class':'note'},note));
+    buy.textContent=key?(ok&&total?'Оплатить '+fmt(total)+' ₽':'Оплатить'):'Войти и оплатить';buy.disabled=Boolean(key)&&!(ok&&total);
+    sum.append(buy,el('p',{'class':'fine'},pr.pay?'Оплата в рублях, ключ работает сразу после платежа.':'Оплата в рублях скоро появится.'));
+  }
+  function drawTokens(){
+    const full=st.m>=top,rub=tokenRub(st.m);
+    const rng=el('input',{type:'range',min:step,max:top,step:step,value:st.m,'aria-label':'Токенов, миллиардов'});
+    rng.oninput=()=>{st.m=Number(rng.value);paint()};
+    const chips=el('div',{'class':'chips'},...[1,2,3,pr.unlimitedBillions].map((v)=>{const c=el('button',{type:'button','class':'btn ghost sm'},v===pr.unlimitedBillions?'Безлимит':v+' млрд');c.onclick=()=>{st.m=Math.round(v*1000);paint()};return c}));
+    main.append(el('div',{'class':'big'},full?'Безлимит':bil(st.m)+' млрд'),el('p',{'class':'dim'},full?'Без лимита токенов на '+pr.days+' дней и до 5 запросов одновременно.':'Токены на баланс, без срока действия.'),rng,el('div',{'class':'scale'},el('span',{},bil(step)+' млрд'),el('span',{},'безлимит')),chips,
+      el('p',{'class':'note'},'Цена растёт линейно: '+fmt(Math.round(pr.packRub/pr.unlimitedBillions))+' ₽ за млрд, а '+pr.unlimitedBillions+' млрд — это уже безлимит.'));
+    summary(full?['Безлимит токенов на '+pr.days+' дн.','До 5 запросов одновременно']:[bil(st.m)+' млрд токенов на баланс','Без срока действия'],rub,full?'Безлимит — самый выгодный вариант.':'',true);
+  }
+  function drawSlots(){
+    if(room<1){main.append(el('div',{'class':'big'},'Максимум'),el('p',{'class':'dim'},'Запросов одновременно уже '+pr.slotMax+': больше добавить нельзя.'));summary(['Запросов уже максимум'],0,'',false);return}
+    const rng=el('input',{type:'range',min:1,max:room,step:1,value:st.n,'aria-label':'Сколько запросов добавить'});
+    const out=el('div',{'class':'big'},'+'+st.n),avg=el('p',{'class':'dim'},'');
+    const set=(n)=>{st.n=Math.min(room,Math.max(1,n));rng.value=st.n;out.textContent='+'+st.n;ask()};
+    const minus=el('button',{type:'button','class':'btn ghost sm','aria-label':'Меньше'},'−'),plus=el('button',{type:'button','class':'btn ghost sm','aria-label':'Больше'},'+');
+    minus.onclick=()=>set(st.n-1);plus.onclick=()=>set(st.n+1);rng.oninput=()=>set(Number(rng.value));
+    const ask=()=>{summary(['+'+st.n+' '+pl(st.n)+' одновременно','На '+pr.days+' дн.'],0,'Считаю цену…',false);quote(st.n,(rub)=>{avg.textContent=rub?'В среднем '+fmt(Math.round(rub/st.n))+' ₽ за один запрос.':'';summary(['+'+st.n+' '+pl(st.n)+' одновременно','На '+pr.days+' дн.'],rub,'Чем больше берёшь, тем дешевле каждый следующий'+(pr.owned?'. Уже добавлено: '+pr.owned+' из '+pr.slotMax+'.':'. Первый — '+fmt(pr.firstSlot)+' ₽.'),true)})};
+    main.append(el('div',{'class':'stepper'},minus,out,plus),avg,rng,el('div',{'class':'scale'},el('span',{},'1'),el('span',{},String(room))),el('p',{'class':'note'},'Для суб-агентов и параллельных задач: столько запросов твой ключ может выполнять одновременно.'));
+    ask();
+  }
+  function drawUltra(){
+    const feats=['Безлимит токенов на '+pr.days+' дн.','+'+ultraSlots+' '+pl(ultraSlots)+' одновременно','Премиум-модели'+(pr.premiumDaily?' до '+fmt(Math.round(pr.premiumDaily/1e6))+' млн токенов в день на модель':'')];
+    main.append(el('div',{'class':'big'},fmt(pr.ultraRub)+' ₽'),el('p',{'class':'dim'},'Всё сразу на '+pr.days+' дней: дешевле, чем по отдельности.'),el('ul',{'class':'ticks big'},...feats.map((x)=>el('li',{},x))),
+      list.length?el('div',{'class':'chips'},...list.map((x)=>el('span',{'class':'chip'},x))):'');
+    const note=el('p',{'class':'note'},'');main.append(note);
+    const draw=()=>{summary(feats,pr.ultraRub,ultraSlots<1?'Запросов уже максимум ('+pr.slotMax+'): Ультра не докупить.':'',ultraSlots>=1)};
+    draw();
+    if(ultraSlots>=1)quote(ultraSlots,(rub)=>{const sep=tokenRub(top)+rub;if(sep>pr.ultraRub)note.textContent='Отдельно безлимит и '+ultraSlots+' '+pl(ultraSlots)+' стоили бы '+fmt(sep)+' ₽: экономия '+fmt(sep-pr.ultraRub)+' ₽.'});
+  }
+  function paint(){main.textContent='';for(const b of seg.children)b.setAttribute('aria-pressed',String(b.dataset.m===st.mode));({ultra:drawUltra,tokens:drawTokens,slot:drawSlots})[st.mode]()}
+  for(const [m,t,tag] of tabs){const b=el('button',{type:'button','data-m':m,'aria-pressed':'false'},t,tag?el('i',{'class':'tag'},tag):'');b.onclick=()=>{st.mode=m;paint()};seg.append(b)}
+  host.append(el('div',{'class':'cfg'},el('div',{'class':'cfg-l'},el('div',{'class':'cfg-h'},el('h3',{},'Собери свой тариф'),seg),main),sum));
+  paint();
+}
 function drawLinks(a){
   const box=$('links');box.textContent='';
   const row=(label,body)=>el('div',{'class':'copyrow'},el('div',{'class':'l'},label),body);
@@ -189,12 +237,12 @@ function drawLinks(a){
 }
 
 // ---- the model table ----------------------------------------------------------------------------------------------
-const sort={key:'model',dir:1};let q='',f='all';
+const sort={key:'model',dir:1};let q='',f='up';
 const kind=(r)=>r.ok?(r.alive>0&&r.alive===r.unsure?'mid':''):'off';
 const label={'':'работает',mid:'только кодинг-клиенты',off:'не отвечает'};
 const val=(r,k)=>k==='model'?r.model:k==='tier'?(r.tier||99):k==='ms'?(r.ok?r.ms:1e9):k==='tps'?(r.tps||-1):k==='up'?(r.uptime??-1):(r.ok?0:1);
 function drawModels(){
-  const list=rows.filter((r)=>(!q||r.model.toLowerCase().includes(q))&&(f==='all'||(f==='up'?r.ok:!r.ok)));
+  const list=rows.filter((r)=>(!q||r.model.toLowerCase().includes(q))&&(f==='all'||(f==='up'?(r.ok||!rows.some((x)=>x.ok)):!r.ok)));
   list.sort((a,b)=>{const x=val(a,sort.key),y=val(b,sort.key);return (x<y?-1:x>y?1:0)*sort.dir});
   const body=$('mbody');body.textContent='';
   if(!list.length)body.append(el('tr',{},el('td',{'class':'empty',colspan:'6'},rows.length?'Ничего не найдено':'Данных пока нет.')));
@@ -209,8 +257,8 @@ function drawModels(){
 }
 function drawFacts(st){
   const up=rows.filter((r)=>r.ok),ms=up.filter((r)=>r.ms>0).map((r)=>r.ms);
-  const avg=ms.length?Math.round(ms.reduce((a,b)=>a+b,0)/ms.length):0;
-  $('f-models').textContent=rows.length||'—';$('f-up').textContent=rows.length?up.length:'—';$('f-ms').textContent=avg?avg+' мс':'—';
+  const sm=[...ms].sort((a,b)=>a-b),avg=sm.length?sm[Math.floor(sm.length/2)]:0;
+  $('f-models').textContent=rows.length||'—';$('f-up').textContent=rows.length?up.length:'—';$('f-ms').textContent=avg?(avg<1000?avg+' мс':(avg/1000).toFixed(1).replace('.',',')+' с'):'—';
   $('f-ago').textContent=st&&st.at?'проверено '+Math.max(0,Math.round((Date.now()-st.at)/60000))+' мин назад':'';
   const pill=$('pill');pill.textContent='';
   if(rows.length)pill.append(el('span',{'class':'dot '+(up.length===rows.length?'':up.length?'mid':'off')}),'Работает '+up.length+' из '+rows.length+' моделей');
@@ -233,7 +281,7 @@ recheck.onclick=async()=>{
 };
 $('q').oninput=(e)=>{q=e.target.value.trim().toLowerCase();drawModels()};
 document.addEventListener('keydown',(e)=>{if(e.key==='/'&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)&&!$('auth').open){e.preventDefault();$('q').focus()}});
-for(const b of document.querySelectorAll('.seg button'))b.onclick=()=>{f=b.dataset.f;for(const x of document.querySelectorAll('.seg button'))x.setAttribute('aria-pressed',String(x===b));drawModels()};
+for(const b of document.querySelectorAll('#models .seg button'))b.onclick=()=>{f=b.dataset.f;for(const x of document.querySelectorAll('#models .seg button'))x.setAttribute('aria-pressed',String(x===b));drawModels()};
 for(const th of document.querySelectorAll('th[data-k]'))th.querySelector('button').onclick=()=>{const k=th.dataset.k;if(sort.key===k)sort.dir=-sort.dir;else{sort.key=k;sort.dir=1}drawModels()};
 
 // ---- the public part: plans, tiers, quick start ---------------------------------------------------------------------
@@ -242,8 +290,8 @@ function drawInfo(){
   const plans=$('plans');plans.textContent='';
   const start=['Вход через GitHub, без Telegram и карты'];
   if(first){if(first.grant)start.push(fmt(first.grant)+' токенов сразу');if(first.checkin)start.push(fmt(first.checkin)+' токенов в день за чекин');start.push('запросов одновременно: '+first.concurrent)}
-  const go=el('button',{type:'button','class':'btn ghost wide'},info.github?'Войти через GitHub':'Получить ключ');go.onclick=openGh;
-  plans.append(el('div',{'class':'plan'},el('h3',{},'Старт'),el('p',{'class':'note'},'Чтобы попробовать.'),el('div',{'class':'price'},'0 ₽'),el('ul',{'class':'ticks'},...start.map((s)=>el('li',{},s))),go));
+  const go=el('button',{type:'button','class':'btn'},info.github?'Войти через GitHub':'Получить ключ');go.onclick=openGh;
+  plans.append(el('div',{'class':'free'},el('div',{},el('h3',{},'Начать бесплатно'),el('ul',{'class':'inl'},...start.map((x)=>el('li',{},x)))),go));
   builder(plans,info.pricing,info.premium);
   const t=$('tl');t.textContent='';
   for(const x of tiers){const parts=[];if(x.grant)parts.push(fmt(x.grant)+' сразу');if(x.checkin)parts.push(fmt(x.checkin)+' в день за чекин');if(x.weekly)parts.push(fmt(x.weekly)+' в неделю');if(x.unlimited)parts.push('без лимита токенов');
@@ -329,10 +377,11 @@ export function pages(bot) {
     const home = `<div class="guest-only"><section class="hero"><div class="wrap hero-in">
 <a class="pill" id="pill" href="#models">Статус моделей</a>
 <h1>Один API для языковых моделей</h1>
-<p class="lead">Ключ, адрес и запрос. OpenAI-совместимый API для Codex CLI и любых клиентов. Без подписки, работает и без Telegram.</p>
+<p class="lead">Один ключ и один адрес к GPT, Claude, DeepSeek, Gemini и другим. Бесплатный старт без карты, автоповтор при сбоях апстрима, длинные сессии для вайбкодинга.</p>
 <div class="cta"><button class="btn lg" id="h-new" type="button">Получить ключ</button><button class="btn ghost lg" id="h-login" type="button">У меня есть ключ</button></div>
 <div class="endpoint" id="endpoint"><code>…</code></div>
-<div class="facts"><div class="fact"><b id="f-models">—</b><span>моделей в списке</span></div><div class="fact"><b id="f-up">—</b><span>работают сейчас</span></div><div class="fact"><b id="f-ms">—</b><span>средний ответ</span></div><div class="fact"><b id="f-tiers">—</b><span>уровней доступа</span></div></div>
+<div class="works" style="margin-top:22px"><span>Codex CLI</span><span>opencode</span><span>Claude Code</span><span>Cline</span><span>Cursor</span><span>любой OpenAI-клиент</span></div>
+<div class="facts"><div class="fact"><b id="f-models">—</b><span>моделей в списке</span></div><div class="fact"><b id="f-up">—</b><span>работают сейчас</span></div><div class="fact"><b id="f-ms">—</b><span>типичный ответ</span></div><div class="fact"><b id="f-tiers">—</b><span>уровней доступа</span></div></div>
 </div></section></div>
 <div class="wrap"><div class="app">
 <aside class="side user-only" id="side" aria-label="Кабинет"><p class="grp">Рабочая область</p><button type="button" data-go="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>Обзор</button><button type="button" data-go="models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v10l-8 4-8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>Модели</button><button type="button" data-go="key"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 3 3"/></svg>Подключение</button><p class="grp">Аккаунт</p><button type="button" data-go="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2"/></svg>Оплата</button><button type="button" data-go="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>Профиль</button><button type="button" data-go="invite"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M17 5a3.5 3.5 0 0 1 0 7M18 15c2.5.7 4 2.3 4 5"/></svg>Рефералы</button><p class="grp">Инструменты</p><button type="button" data-go="tiers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>Тиры</button></aside>
@@ -343,7 +392,7 @@ export function pages(bot) {
 <div class="user-only" data-tab="profile"><div class="sh"><div><h2>Сайт и Telegram</h2><p>Один аккаунт на сайте и в боте: общие баланс и чекин.</p></div></div><div class="panel" id="links"></div></div>
 <div class="user-only" data-tab="invite" id="refsec"></div>
 <div class="user-only" data-tab="pay"><div class="sh"><div><h2>Оплата</h2><p>Токены, безлимит и дополнительные запросы за рубли.</p></div></div><div class="plans" id="products"></div></div>
-<section id="models" data-tab="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span>. Аптайм — доля успешных проверок за всё время наблюдения.</p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><button class="btn ghost sm" id="recheck" type="button">Проверить сейчас</button><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="true">Все</button><button type="button" data-f="up" aria-pressed="false">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
+<section id="models" data-tab="models"><div class="sh"><div><h2>Модели</h2><p>Живой статус, <span id="f-ago">проверяем…</span>. Аптайм — доля успешных проверок за всё время наблюдения.</p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="Найти модель" aria-label="Найти модель" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><button class="btn ghost sm" id="recheck" type="button">Проверить сейчас</button><div class="seg" role="group" aria-label="Фильтр по статусу"><button type="button" data-f="all" aria-pressed="false">Все</button><button type="button" data-f="up" aria-pressed="true">Работают</button><button type="button" data-f="down" aria-pressed="false">Не отвечают</button></div></div></div>
 <div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">Модель</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">Тир</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">Ответ</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">Скорость</button></th><th data-k="up" class="n col-up" aria-sort="none"><button type="button">Аптайм</button></th><th data-k="ok" aria-sort="none"><button type="button">Статус</button></th></tr></thead><tbody id="mbody"><tr><td colspan="6"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
 <section id="pricing" class="guest-only"><div class="sh"><div><h2>Цены</h2><p>Бесплатный старт без карты, токены и безлимит по объёму, дополнительные запросы за рубли.</p></div></div><div class="plans" id="plans"><div class="plan"><div class="skel"></div><div class="skel s"></div></div></div>
 </section>
