@@ -28,7 +28,7 @@ await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
 
 const db = await import(pathToFileURL(path.join(root, 'server', 'modules', 'database', 'index.js')).href);
 process.env.YABCCF_ERROR_LOG = path.join(root, 'gateway-errors.jsonl');
-process.env.YABCCF_PEEK_WAIT_MS = '300'; process.env.YABCCF_THINK_WAIT_MS = '2500';
+process.env.YABCCF_PEEK_WAIT_MS = '300'; process.env.YABCCF_THINK_WAIT_MS = '2500'; process.env.YABCCF_RETRY_NAP_MS = '5';
 const { default: router } = await import(pathToFileURL(path.join(root, 'server', 'modules', 'yabccf-api', 'yabccf-api.routes.js')).href);
 const express = (await import(pathToFileURL(path.join(APP, 'node_modules', 'express', 'index.js')).href)).default;
 
@@ -517,38 +517,42 @@ test('a provider that fails now and then ("Upstream request failed") is asked ag
         server.calls += 1;
         if (server.calls <= failures) {
             if (how === 'stream') { res.writeHead(200, { 'content-type': 'text/event-stream' }); return res.end(`event: response.failed\ndata: ${JSON.stringify({ type: 'response.failed', response: { status: 'failed', error: { code: 'upstream_error', message: 'Upstream request failed' } } })}\n\n`); }
+            if (how === 'queue') { res.writeHead(429, { 'content-type': 'application/json' }); return res.end('{"error":{"code":"gateway_queue_full","message":"Too many pending requests, please retry later"}}'); }
             res.writeHead(400, { 'content-type': 'application/json' });
             return res.end('{"error":{"message":"Upstream request failed","type":"upstream_error"}}');
         }
         res.writeHead(200, { 'content-type': 'text/event-stream' });
         res.end(`data: ${JSON.stringify(hello)}\n\ndata: [DONE]\n\n`);
     }); }); server.calls = 0; return server; };
+    const queued = flaky(2, 'queue');
     const twice = flaky(2, 'stream'), asJson = flaky(2, 'json'), always = flaky(99, 'stream'), alwaysJson = flaky(99, 'json'), capped = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(400, { 'content-type': 'application/json' }); res.end('{"error":{"code":"session_turn_limit_exceeded","message":"105 turns"}}'); }); });
-    await Promise.all([twice, asJson, always, alwaysJson, capped].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
+    await Promise.all([queued, twice, asJson, always, alwaysJson, capped].map((server) => new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))));
     const rec = (id, model, server) => db.providerModelsDb.createCustomProviderModel('codex', { id, model, config: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, apiKey: 'F-KEY' } });
     const production = await import(pathToFileURL(path.join(root, 'server', 'modules', 'production', 'production.db.js')).href);
     const group = production.saveGroup(null, { name: 'Flaky', items: [{ provider: 'codex', modelId: '*' }], limits: { useBalance: false } });
     const userKey = db.apiKeysDb.createApiKey(production.createUser({ username: 'flaky-user', passwordHash: 'x', role: 'user', groupId: group.id }).id, 'k').apiKey;
     production.setProductionMode(true);
-    const made = [rec('flaky-stream#1', 'flaky-stream', twice), rec('flaky-json#1', 'flaky-json', asJson), rec('dead-stream#1', 'dead-stream', always), rec('dead-json#1', 'dead-json', alwaysJson), rec('capped-model#1', 'capped-model', capped)];
+    const made = [rec('queue-model#1', 'queue-model', queued), rec('flaky-stream#1', 'flaky-stream', twice), rec('flaky-json#1', 'flaky-json', asJson), rec('dead-stream#1', 'dead-stream', always), rec('dead-json#1', 'dead-json', alwaysJson), rec('capped-model#1', 'capped-model', capped)];
     const ask = (model, stream = true) => call('/v1/chat/completions', { apiKey: userKey, body: { model, stream, messages: [{ role: 'user', content: 'hi' }] } });
     try {
         assert.match(await (await ask('flaky-stream')).text(), /Hello/); // the only record failed twice: the third try answered
         assert.equal(twice.calls, 3);
+        assert.match(await (await ask('queue-model')).text(), /Hello/); // a provider whose queue is full (429) is waited for, its key is not cooled down
+        assert.equal(queued.calls, 3);
         const viaJson = await ask('flaky-json');
         assert.match(await viaJson.text(), /Hello/);
         assert.equal(asJson.calls, 3);
-        const dead = await ask('dead-stream'); // never answers: 1 + 3 tries, then the plain message (inside the stream), never the upstream's words
+        const dead = await ask('dead-stream'); // never answers: 1 + 6 tries, then the plain message (inside the stream), never the upstream's words
         const deadText = await dead.text();
-        assert.equal(always.calls, 4);
+        assert.equal(always.calls, 7);
         assert.match(deadText, /Ошибка на стороне провайдера/);
         assert.doesNotMatch(deadText, /Upstream request failed/);
         const deadJson = await ask('dead-json');
-        assert.equal(alwaysJson.calls, 4);
+        assert.equal(alwaysJson.calls, 7);
         assert.equal(deadJson.status, 502); // retryable for the client, not a 400 it would take as its own mistake
         const cap = await ask('capped-model');
         assert.equal(cap.status, 400);
         assert.match((await cap.json()).error.message, /\/compact/);
     }
-    finally { production.setProductionMode(false); [twice, asJson, always, alwaysJson, capped].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
+    finally { production.setProductionMode(false); [queued, twice, asJson, always, alwaysJson, capped].forEach((server) => server.close()); made.forEach((record) => db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '')); }
 });

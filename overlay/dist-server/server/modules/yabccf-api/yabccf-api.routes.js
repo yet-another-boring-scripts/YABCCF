@@ -265,9 +265,12 @@ const scrubJson = (json) => {
 };
 const dataOf = (block) => block.split(/\r?\n/).filter((line) => line.startsWith('data:')).map((line) => line.slice(5).trim());
 const parsed = (block) => dataOf(block).map((text) => { try { return JSON.parse(text); } catch { return null; } });
-// The providers' own "Upstream request failed" (a reseller's backend hiccup: it often fails in 0.2 s and answers on the next try) is asked again, up to RETRIES times per request.
-const RETRIES = 3;
+// The providers' own "Upstream request failed" (a reseller's backend hiccup: it often fails in 0.2 s and answers on the next try) is asked again, up to RETRIES times per request,
+// with a growing pause; a provider whose queue is full ("gateway_queue_full", an HTTP 429 that is not about our key) is given more time between the tries.
+const RETRIES = Number(process.env.YABCCF_RETRIES) || 6;
+const NAP = Number(process.env.YABCCF_RETRY_NAP_MS ?? 400);
 const TRANSIENT = /upstream[_ ](request[_ ])?(error|failed)/i;
+const QUEUE_FULL = /gateway_queue_full|too many pending requests/i;
 const SESSION_CAP = /session_turn_limit_exceeded/;
 const SESSION_CAP_TEXT = 'Провайдер ограничил длину этой сессии (около 100 ответов). Выполните /compact или начните новый чат и продолжайте.';
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -339,7 +342,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
     const turnedDown = []; // records that refused what another record then answered: out for a while, so the next requests skip them
     const failedStreams = []; // {record, key} whose stream failed before any content: penalized only when the same one did not then answer
     let retried = 0, nap = 0;
-    const again = (record, key) => { if (retried >= RETRIES) return false; retried += 1; nap = 250 * retried; keys.push({ record, key }); return true; }; // the same record+key goes to the end of the queue
+    const again = (record, key, slow = false) => { if (retried >= RETRIES) return false; retried += 1; nap = Math.min(slow ? 6 * NAP * 4 : 5 * NAP, NAP * retried * (slow ? 4 : 1)); keys.push({ record, key }); return true; }; // the same record+key goes to the end of the queue
     const prefill = Math.min(120_000, JSON.stringify(body).length * 0.06); // measured: ~400k tokens (1.6 MB) took 81 s to the first token, 200k took 11 s
     for (const [index, { record, key }] of keys.entries()) {
         served = record;
@@ -381,7 +384,8 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
                 continue;
             }
             const notAllowed = upstream.status === 403 && NOT_ALLOWED.test(errorText);
-            const transient = !notAllowed && !KEY_REFUSED[upstream.status] && TRANSIENT.test(errorText) && again(record, key);
+            const queueFull = upstream.status === 429 && QUEUE_FULL.test(errorText);
+            const transient = !notAllowed && (queueFull || (!KEY_REFUSED[upstream.status] && TRANSIENT.test(errorText))) && again(record, key, queueFull);
             const action = notAllowed || transient ? null : await onUpstreamError({ status: upstream.status, text: errorText, key, model: record.modelId });
             if (transient) refused = true; // the key is fine: the provider's own hiccup, the same key is asked again
             else if (notAllowed) { closedTo.set(`${record.recordId}|${familyOf(req)}`, Date.now() + 6 * 3600_000); refused = true; lose(); } // the key is fine: only this kind of client is not served here
