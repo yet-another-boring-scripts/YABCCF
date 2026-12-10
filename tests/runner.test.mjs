@@ -1,0 +1,232 @@
+// "Run Claude Code on my computer": the real Go runner connects to the server module, a (fake) claude is started
+// through the Agent SDK's spawn hook, its model calls come back through the tunnel, and the PC never reaches Anthropic.
+//   node --test tests/runner.test.mjs   (CLOUDCLI_APP=<path to @cloudcli-ai/cloudcli> if not the global install; needs Go)
+import assert from 'node:assert/strict';
+import { execFileSync, spawn } from 'node:child_process';
+import { copyFile, cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import test, { after, before } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const GO = [process.env.GO, path.join(os.homedir(), '.local', 'go', 'bin', 'go'), 'go'].filter(Boolean).find((g) => { try { execFileSync(g, ['version']); return true; } catch { return false; } });
+const root = await mkdtemp(path.join(os.tmpdir(), 'yabccf-runner-'));
+const serverHome = path.join(root, 'server-claude');   // the server's ~/.claude: login + mirrored transcripts
+const pcHome = path.join(root, 'pc');                  // the user's computer
+await mkdir(serverHome, { recursive: true });
+await writeFile(path.join(serverHome, '.credentials.json'), JSON.stringify({ claudeAiOauth: { accessToken: 'fake-oauth-access', refreshToken: 'r', expiresAt: Date.now() + 3_600_000 } }));
+process.env.DATABASE_PATH = path.join(root, 'main.db');
+process.env.YABCCF_RUNNER_CLAUDE_HOME = serverHome;
+process.env.YABCCF_RUNNER_DIR = path.join(root, 'server-runner');
+process.env.YABCCF_RUNNER_CLAUDE_VERSION = '9.9.9';
+
+await cp(path.join(APP, 'dist-server', 'server'), path.join(root, 'server'), { recursive: true });
+await cp(path.join(here, '..', 'overlay', 'dist-server', 'server'), path.join(root, 'server'), { recursive: true });
+await cp(path.join(APP, 'dist-server', 'shared'), path.join(root, 'shared'), { recursive: true });
+await copyFile(path.join(APP, 'package.json'), path.join(root, 'package.json'));
+await symlink(path.join(APP, 'node_modules'), path.join(root, 'node_modules'));
+const load = async (...parts) => import(pathToFileURL(path.join(root, 'server', ...parts)).href);
+const db = await load('modules', 'database', 'index.js');
+await db.initializeDatabase();
+const { runnerService, upgrade } = await load('modules', 'runner', 'runner.service.js');
+const { runnerApiRoutes, runnerPublicRoutes } = await load('modules', 'runner', 'runner.routes.js');
+const express = (await import(pathToFileURL(path.join(APP, 'node_modules', 'express', 'index.js')).href)).default;
+const { default: WebSocket } = await import(pathToFileURL(path.join(APP, 'node_modules', 'ws', 'wrapper.mjs')).href);
+
+const seen = [];   // what the fake Anthropic received
+const upstream = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (c) => { body += c; });
+    req.on('end', () => {
+        seen.push({ url: req.url, headers: req.headers, body });
+        res.writeHead(200, { 'content-type': 'text/event-stream' });
+        res.write('data: {"hello":');
+        setTimeout(() => res.end('"world"}\n\n'), 50);
+    });
+});
+await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+const upstreamPort = upstream.address().port;
+process.env.YABCCF_RUNNER_OAUTH_BASE = `http://127.0.0.1:${upstreamPort}`;
+
+const app = express();
+app.use(express.json());
+app.use('/api/runners', runnerApiRoutes);
+app.use('/runner', runnerPublicRoutes);
+const server = http.createServer(app);
+server.on('upgrade', (req, socket, head) => { if (!upgrade(req, socket, head)) socket.destroy(); });
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const base = `http://127.0.0.1:${server.address().port}`;
+const api = (method, url, body) => fetch(base + url, { method, headers: { 'content-type': 'application/json' }, body: body && JSON.stringify(body) }).then((r) => r.json());
+
+let bin;
+const runners = [];
+const startRunner = async (token, extra = []) => {
+    const p = spawn(bin, ['run', '--server', base, '--token', token, '--name', 'test-pc', ...extra], {
+        env: { ...process.env, HOME: pcHome, XDG_CONFIG_HOME: path.join(pcHome, '.config'), CLAUDE_CONFIG_DIR: path.join(pcHome, '.claude'), HTTPS_PROXY: '', https_proxy: '' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    p.log = '';
+    p.stdout.on('data', (d) => { p.log += d; });
+    p.stderr.on('data', (d) => { p.log += d; });
+    runners.push(p);
+    return p;
+};
+const until = async (fn, what, ms = 15000) => {
+    const end = Date.now() + ms;
+    for (;;) {
+        const v = await fn();
+        if (v) return v;
+        if (Date.now() > end) throw new Error(`timed out waiting for ${typeof what === 'function' ? what() : what}`);
+        await new Promise((r) => setTimeout(r, 50));
+    }
+};
+const online = (id) => until(() => runnerService.list().find((r) => r.id === id && r.online && r.info?.claude), () => `the runner to be online with claude ready\n${runners.at(-1)?.log}`);
+
+// One conversation turn with the fake claude, the way the Agent SDK drives a spawned process.
+async function turn(rec, { cwd, env = {}, args = ['--print'] }) {
+    const sdk = {};
+    runnerService.attach(sdk, cwd);
+    const proc = sdk.spawnClaudeCodeProcess({ command: '/server/only/claude', args, cwd, env: { SERVER_ONLY: 'x', CLAUDE_CODE_PROBE_PORT: String(upstreamPort), CLAUDE_CODE_FOO: 'bar', ...env } });
+    let buf = '';
+    const answer = new Promise((resolve) => proc.stdout.on('data', (d) => { buf += d; if (buf.includes('\n')) resolve(JSON.parse(buf.split('\n')[0])); }));
+    proc.stdin.write(`${JSON.stringify({ text: 'hi' })}\n`);
+    return { proc, result: await answer };
+}
+
+before(() => {
+    assert.ok(GO, 'Go is needed to build the runner');
+    bin = path.join(root, 'yabccf-runner');
+    execFileSync(GO, ['build', '-o', bin, '.'], { cwd: path.join(here, '..', 'runner'), stdio: 'inherit' });
+});
+after(() => { for (const p of runners) p.kill('SIGKILL'); server.closeAllConnections(); server.close(); upstream.closeAllConnections(); upstream.close(); });
+
+test('a project on the computer runs claude there, and every model call goes through the server', async () => {
+    const { id, token } = await api('POST', '/api/runners', { name: 'Test PC' });
+    assert.match(token, /^yrn_[0-9a-f]{48}$/);
+    await runnerService.bind(id, '/work/proj');
+    await runnerService.bind(id, '/work/proj'); // twice is once
+    assert.deepEqual(runnerService.list()[0].projects, ['/work/proj']);
+    assert.equal(runnerService.forCwd('/work/proj/src/deep')?.id, id);
+    assert.equal(runnerService.forCwd('/work/project2'), null, 'a sibling directory is not the project');
+
+    const sdk = { mcpServers: { x: {} } };
+    assert.equal(runnerService.attach(sdk, '/elsewhere'), null);
+    assert.deepEqual(Object.keys(sdk), ['mcpServers'], 'a server path is left alone');
+    assert.throws(() => runnerService.attach({}, '/work/proj'), /offline/);
+
+    const fake = path.join(here, 'fixtures', 'fake-claude.mjs');
+    await startRunner(token, ['--claude', fake]);
+    await online(id);
+
+    const cwd = path.join(root, 'pc-project');
+    await mkdir(cwd, { recursive: true });
+    await runnerService.bind(id, cwd);
+    const { proc, result } = await turn(id, { cwd, args: ['--print', '--model', 'x'] });
+
+    assert.equal(result.status, 200);
+    assert.equal(result.text, 'data: {"hello":"world"}\n\n', 'the streamed answer arrives whole');
+    assert.equal(result.cwd, fs.realpathSync(cwd));
+    assert.deepEqual(result.args, ['--print', '--model', 'x']);
+    assert.equal(result.foo, 'bar', 'claude settings of the server are passed');
+    assert.equal(result.leaked, null, 'server-only environment is not');
+    assert.match(result.baseUrl, /^http:\/\/127\.0\.0\.1:\d+\/p\//, 'claude talks to a loopback port');
+    assert.equal(result.token, 'yabccf-tunnel');
+
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].url, '/v1/messages?beta=true');
+    assert.equal(seen[0].headers.authorization, 'Bearer fake-oauth-access', "the server's login is added there, not on the computer");
+    assert.match(seen[0].headers['anthropic-beta'], /claude-code-20250219.*oauth-2025-04-20|oauth-2025-04-20.*claude-code-20250219/);
+    assert.equal(seen[0].headers['x-api-key'], undefined);
+    assert.deepEqual(JSON.parse(seen[0].body), { prompt: 'hi' });
+
+    assert.equal(result.toAnthropic, 403, 'a connection to Anthropic from the computer is refused');
+    assert.equal(result.toElsewhere, 200, 'other hosts are not');
+
+    // The transcript claude wrote on the computer shows up on the server for the web UI.
+    const rel = `${cwd.replace(/[^a-zA-Z0-9]/g, '-')}/s1.jsonl`;
+    const mirrored = path.join(serverHome, 'projects', rel);
+    const original = path.join(pcHome, '.claude', 'projects', rel);
+    await until(() => fs.existsSync(mirrored) && fs.readFileSync(mirrored, 'utf8') === fs.readFileSync(original, 'utf8'), 'the transcript to be mirrored');
+    fs.appendFileSync(original, `${JSON.stringify({ type: 'user', text: 'second' })}\n`);
+    await until(() => fs.readFileSync(mirrored, 'utf8') === fs.readFileSync(original, 'utf8'), 'an appended line to be mirrored');
+
+    // A custom provider's model keeps its own upstream and key.
+    seen.length = 0;
+    const second = await turn(id, { cwd, env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${upstreamPort}/custom`, ANTHROPIC_API_KEY: 'custom-key' } });
+    assert.equal(seen[0].url, '/custom/v1/messages?beta=true');
+    assert.equal(seen[0].headers['x-api-key'], 'custom-key');
+    assert.equal(seen[0].headers.authorization, undefined, 'neither the tunnel token nor the login goes to a custom provider');
+    assert.equal(second.result.apiKey, null, 'the key itself never reaches the computer');
+
+    const exited = new Promise((resolve) => proc.on('exit', (code, signal) => resolve({ code, signal })));
+    proc.kill('SIGTERM');
+    const gone = await Promise.race([exited, new Promise((r) => setTimeout(() => r({ signal: `still running; runner log:\n${runners[0].log}` }), 5000))]);
+    assert.equal(gone.signal, 'SIGTERM');
+    second.proc.kill('SIGKILL');
+});
+
+test('a wrong token is refused, and the computer drops off when the runner stops', async () => {
+    const status = await new Promise((resolve) => {
+        const ws = new WebSocket(`${base.replace('http', 'ws')}/runner/ws`, { headers: { authorization: 'Bearer nope' } });
+        ws.on('unexpected-response', (_req, res) => resolve(res.statusCode));
+        ws.on('open', () => resolve('open'));
+        ws.on('error', () => {});
+    });
+    assert.equal(status, 401);
+    const rec = runnerService.list()[0];
+    runners[0].kill('SIGKILL');
+    await until(() => !runnerService.list()[0].online, 'the computer to show as offline');
+    assert.throws(() => runnerService.attach({}, rec.projects[0]), /offline/);
+});
+
+test('without --claude the runner downloads the server\'s claude, and only from the server', async () => {
+    const { id, token } = await api('POST', '/api/runners', { name: 'Fresh PC' });
+    const pkg = path.join(root, 'npm', 'package');
+    await mkdir(pkg, { recursive: true });
+    fs.copyFileSync(path.join(here, 'fixtures', 'fake-claude.mjs'), path.join(pkg, 'claude'));
+    fs.chmodSync(path.join(pkg, 'claude'), 0o755);
+    execFileSync('tar', ['-czf', path.join(root, 'npm', 'claude-code-linux-x64-9.9.9.tgz'), '-C', path.join(root, 'npm'), 'package/claude']);
+    const registry = http.createServer((req, res) => {
+        const file = path.join(root, 'npm', path.basename(req.url));
+        if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+        fs.createReadStream(file).pipe(res);
+    });
+    await new Promise((r) => registry.listen(0, '127.0.0.1', r));
+    process.env.YABCCF_RUNNER_NPM_URL = `http://127.0.0.1:${registry.address().port}`;
+    try {
+        const noToken = await fetch(`${base}/runner/claude/linux-x64`);
+        assert.equal(noToken.status, 401);
+        assert.equal((await fetch(`${base}/runner/claude/plan9-x64`, { headers: { authorization: `Bearer ${token}` } })).status, 400);
+
+        const p = await startRunner(token);
+        const rec = await online(id);
+        assert.equal(rec.info.claude, '9.9.9');
+        assert.match(p.log, /downloading claude 9\.9\.9 from the server/);
+        const cwd = path.join(root, 'pc-project-2');
+        await mkdir(cwd, { recursive: true });
+        await runnerService.bind(id, cwd);
+        const { proc, result } = await turn(id, { cwd });
+        assert.equal(result.status, 200);
+        assert.equal(result.toAnthropic, 403);
+        proc.kill('SIGKILL');
+    } finally {
+        registry.close();
+    }
+});
+
+test('a computer whose directory is missing reports why, instead of hanging', async () => {
+    const rec = runnerService.list().find((r) => r.online);
+    const cwd = path.join(root, 'does-not-exist');
+    await runnerService.bind(rec.id, cwd);
+    const sdk = {};
+    runnerService.attach(sdk, cwd);
+    const proc = sdk.spawnClaudeCodeProcess({ command: 'x', args: [], cwd, env: {} });
+    const error = new Promise((resolve) => proc.on('error', resolve));
+    const exited = new Promise((resolve) => proc.on('exit', resolve));
+    assert.match((await error).message, /cannot start claude/);
+    await exited;
+});

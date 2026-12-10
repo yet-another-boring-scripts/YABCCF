@@ -14,6 +14,8 @@ import { closeSessionsWatcher, initializeSessionsWatcher, providerRuntimeService
 import { setRouterEventHook } from './modules/providers/services/model-router.service.js';
 import { setRuntimeEventHook } from './modules/providers/services/provider-runtime.service.js';
 import { pcBridgeService, setPcStatusHook } from './modules/providers/services/pc-bridge.service.js';
+import { runnerApiRoutes, runnerPublicRoutes } from './modules/runner/runner.routes.js';
+import { upgrade as runnerUpgrade } from './modules/runner/runner.service.js';
 import { autonomousAgentService, setAutonomousAgentNotifyHook } from './modules/providers/services/autonomous-agent.service.js';
 import { telegramService } from './modules/providers/services/telegram.service.js';
 import { hubOptionsService } from './modules/providers/services/hub-options.service.js';
@@ -116,6 +118,8 @@ createWebSocketServer(server, {
 const IS_INSTANCE = Boolean(process.env.YABCCF_GATEWAY_SECRET);
 const gateway = createGateway({ instances });
 interceptUpgrade(server, installInstanceGuard(app) || gateway.upgrade);
+// The runner of a user's own computer dials in here (its token is the credential, so it goes before the login checks).
+interceptUpgrade(server, runnerUpgrade);
 app.use(cors({ exposedHeaders: ['X-Refreshed-Token', 'X-Auth-Error'] }));
 function createBodyParsers(limit) {
     return [
@@ -184,6 +188,8 @@ app.use('/api/browser-use-mcp', parsePublicBody, browserUseMcpRoutes);
 app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUseRoutes);
 // Unified provider MCP routes (protected)
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
+app.use('/api/runners', authenticateToken, parseAuthenticatedBody, runnerApiRoutes);
+app.use('/runner', runnerPublicRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
