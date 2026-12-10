@@ -1,0 +1,14 @@
+name: Bug report
+description: Something does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: {label: What happened, description: What you did, what you expected, what you got}
+    validations: {required: true}
+  - type: input
+    id: version
+    attributes: {label: Version, description: Client / runner release or commit}
+  - type: textarea
+    id: logs
+    attributes: {label: Logs, description: Remove tokens, keys and hostnames first, render: text}
