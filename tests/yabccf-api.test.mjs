@@ -144,6 +144,15 @@ test('an OpenAI-compatible model answers /v1/chat/completions with its own Beare
     assert.equal(sent.headers.authorization, 'Bearer OPENAI-SECRET');
 });
 
+test('a base URL that already ends in a version (z.ai /api/paas/v4) gets no extra /v1', async () => {
+    seen.length = 0;
+    const record = db.providerModelsDb.createCustomProviderModel('codex', { id: 'glm-v4', model: 'glm-v4', config: { baseUrl: `${upstreamBase}/api/paas/v4`, apiKey: 'Z-KEY' } });
+    const res = await call('/v1/chat/completions', { apiKey: key, body: { model: 'glm-v4', messages: [] } });
+    assert.equal(res.status, 200);
+    assert.equal(seen[0].url, '/api/paas/v4/chat/completions');
+    db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId);
+});
+
 test('a "#N" model is listed and used without the suffix; the exact id still works', async () => {
     seen.length = 0;
     const byName = await call('/v1/chat/completions', { apiKey: key, body: { model: 'gpt-sol', messages: [] } });

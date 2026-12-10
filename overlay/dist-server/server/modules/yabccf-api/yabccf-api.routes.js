@@ -108,10 +108,10 @@ const findModels = (provider, name, allowance) => {
 const IDENTITY = /^(user-agent|originator|x-app|version|session[_-]id|openai-beta|x-client-request-id|x-claude-code-session-id|x-stainless-.+)$/i;
 const identityOf = (req) => Object.fromEntries(Object.entries(req.headers).filter(([name]) => IDENTITY.test(name)));
 
-// Accepts the base URL with or without its /v1 suffix.
+// Accepts the base URL with or without its version suffix (/v1, or /v4 like z.ai).
 const upstreamUrl = (baseUrl, endpoint) => {
     const root = baseUrl.replace(/\/+$/, '');
-    return `${/\/v1$/.test(root) ? root : `${root}/v1`}/${endpoint}`;
+    return `${/\/v\d+$/.test(root) ? root : `${root}/v1`}/${endpoint}`;
 };
 
 const ANTHROPIC = {

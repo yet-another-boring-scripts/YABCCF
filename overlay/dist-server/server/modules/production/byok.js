@@ -43,7 +43,7 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         ? { 'content-type': 'application/json', 'anthropic-version': '2023-06-01', ...(authType === 'auth_token' ? { authorization: `Bearer ${apiKey}` } : { 'x-api-key': apiKey }) }
         : { 'content-type': 'application/json', authorization: `Bearer ${apiKey}` };
     // redirect: a redirect could send the key (and the request) to another host
-    const send = (limit) => fetch(`${/\/v1$/.test(root) ? root : `${root}/v1`}/${claude ? 'messages' : 'chat/completions'}`, {
+    const send = (limit) => fetch(`${/\/v\d+$/.test(root) ? root : `${root}/v1`}/${claude ? 'messages' : 'chat/completions'}`, {
         method: 'POST', headers, redirect: 'manual', signal: AbortSignal.timeout(timeout),
         body: JSON.stringify({ model: upstreamId, [limit]: maxTokens, ...(system && claude ? { system } : {}), messages: [...(system && !claude ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }] }),
     });
@@ -53,7 +53,7 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         if (res.status === 400 && !claude && /max_completion_tokens/.test(raw)) { res = await send('max_completion_tokens'); raw = await res.text(); }
         // upstreams with /chat/completions switched off only answer on /responses (the gateway does the same)
         if (!claude && !res.ok && /chat[_\s/.-]*completions?[_\s-]*(disabled|not supported|unsupported)|\/v1\/responses|responses api/i.test(raw)) {
-            res = await fetch(`${/\/v1$/.test(root) ? root : `${root}/v1`}/responses`, {
+            res = await fetch(`${/\/v\d+$/.test(root) ? root : `${root}/v1`}/responses`, {
                 method: 'POST', headers, redirect: 'manual', signal: AbortSignal.timeout(timeout),
                 body: JSON.stringify(chatToResponses({ model: upstreamId, max_tokens: maxTokens, messages: [...(system ? [{ role: 'system', content: system }] : []), { role: 'user', content: prompt }] })),
             });
