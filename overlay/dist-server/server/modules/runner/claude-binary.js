@@ -37,6 +37,7 @@ export function serverClaudeVersion() {
 const inflight = new Map();
 /** Path of the gzipped binary for `platform`, downloading it first if needed. */
 export async function claudeBinary(platform) {
+    platform = platform.replace(/^windows-/, 'win32-'); // the runner names systems the Go way
     const name = PLATFORMS[platform];
     if (!name) throw Object.assign(new Error('unknown platform'), { status: 400 });
     const v = await serverClaudeVersion();
