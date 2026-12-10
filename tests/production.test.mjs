@@ -217,6 +217,65 @@ test('providers panel: records grouped by endpoint, masked keys, errors per key,
     finally { fake.closeAllConnections(); fake.close(); }
 });
 
+test('donated keys: only a provider of the pool, a working key joins all its records, what passes through it is counted', async () => {
+    const hits = { 'OWN-KEY-1234': 0, 'GOOD-KEY-5678': 0 };
+    let ownDown = false; // the first key of the record refuses, so the handed-in key has to answer
+    const fake = http.createServer((req, res) => {
+        const token = String(req.headers.authorization).replace('Bearer ', '');
+        req.resume(); req.on('end', () => {
+            if (!(token in hits) || (ownDown && token === 'OWN-KEY-1234')) { res.writeHead(401, { 'content-type': 'application/json' }); return res.end('{"error":"bad key"}'); }
+            hits[token] += 1;
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end('{"id":"x","object":"chat.completion","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":4,"completion_tokens":6,"total_tokens":10}}');
+        });
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    const baseUrl = `http://localhost:${fake.address().port}/v1`; // its own host name: the other tests' records are at 127.0.0.1
+    const make = (id, model, extra = {}) => db.providerModelsDb.createCustomProviderModel('codex', { id, model, config: { baseUrl, apiKey: 'OWN-KEY-1234', upstreamId: 'real', ...extra } });
+    const one = make('dn-model#1', 'dn-model'), two = make('dn-other#1', 'dn-other');
+    const parked = db.providerModelsDb.createCustomProviderModel('codex', { id: 'quarantine:dn-parked#1', model: 'dn-parked', config: { baseUrl: 'http://10.9.9.9/v1', apiKey: 'X-KEY-12345' } });
+    const host = 'localhost';
+    try {
+        const hosts = (await admin('GET', '/donate/hosts')).json.hosts;
+        assert.ok(hosts.includes(host));
+        assert.ok(!hosts.includes('10.9.9.9')); // quarantine is not a provider of the pool
+        assert.equal((await admin('POST', '/donate', { host: '10.9.9.9', apiKey: 'GOOD-KEY-5678' })).status, 400);
+        assert.equal((await admin('POST', '/donate', { host, apiKey: 'short' })).status, 400);
+        assert.equal((await admin('POST', '/donate', { host, apiKey: 'OWN-KEY-1234' })).status, 409); // already in the pool
+        const refused = await admin('POST', '/donate', { host, apiKey: 'WRONG-KEY-0000' });
+        assert.deepEqual([refused.json.ok, refused.json.status], [false, 401]);
+        assert.equal(db.providerModelsDb.getCustomProviderModel('codex', one.recordId).config.apiKey, 'OWN-KEY-1234');
+
+        hits['GOOD-KEY-5678'] = 0; // the key is tried before it joins
+        const taken = await admin('POST', '/donate', { host, apiKey: 'GOOD-KEY-5678' });
+        assert.deepEqual([taken.status, taken.json.ok, taken.json.records], [200, true, 2]);
+        for (const record of [one, two]) assert.equal(db.providerModelsDb.getCustomProviderModel('codex', record.recordId).config.apiKey, 'OWN-KEY-1234\nGOOD-KEY-5678');
+        assert.equal((await admin('POST', '/donate', { host, apiKey: 'GOOD-KEY-5678' })).status, 409);
+        assert.equal(db.providerModelsDb.getCustomProviderModel('codex', one.recordId).config.upstreamId, 'real');
+        const row = () => admin('GET', '/donate/usage').then((r) => r.json.keys.find((k) => k.hash === taken.json.hash));
+        assert.deepEqual([(await row()).tokens, (await row()).present], [0, true]);
+
+        // real requests: the keys take turns, and every answer of the handed-in key adds its tokens to the ledger
+        hits['GOOD-KEY-5678'] = 0; ownDown = true;
+        const ck = db.apiKeysDb.createApiKey(owner.id, 'dn').apiKey;
+        for (let i = 0; i < 4; i++) assert.equal((await call('POST', '/v1/chat/completions', { headers: { 'x-api-key': ck }, body: { model: 'dn-model', messages: [{ role: 'user', content: 'hi' }] } })).status, 200);
+        assert.ok(hits['GOOD-KEY-5678'] >= 1);
+        const used = await row();
+        assert.deepEqual([used.requests, used.tokens], [hits['GOOD-KEY-5678'], hits['GOOD-KEY-5678'] * 10]);
+        assert.ok(used.firstAt && used.lastAt);
+
+        ownDown = false;
+        assert.equal((await admin('POST', '/donate/probe', { hash: taken.json.hash })).json.ok, true);
+        assert.equal((await admin('POST', '/donate/probe', { hash: 'f'.repeat(64) })).status, 404);
+        for (const record of [one, two]) db.providerModelsDb.updateCustomProviderModel('codex', record.recordId, { id: record.modelId, model: record.model, config: { apiKey: 'OWN-KEY-1234' } });
+        assert.equal((await row()).present, false); // taken out of the pool
+    }
+    finally {
+        for (const record of [one, two, parked]) db.providerModelsDb.deleteCustomProviderModel('codex', record.recordId, '');
+        fake.closeAllConnections(); fake.close();
+    }
+});
+
 test('model groups: create, fill, assign, delete', async () => {
     assert.equal((await admin('POST', '/groups', { name: '' })).status, 400);
     assert.equal((await admin('POST', '/groups', { name: 'g', items: [{ provider: 'Bad Name', modelId: '*' }] })).status, 400);
@@ -750,7 +809,7 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         solReady = true;
     }
     const calls = [];
-    const state = { clock: Date.now(), failBalance, uid: 0, github: {}, oauth: {}, oauthSeen: [], byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
+    const state = { clock: Date.now(), failBalance, uid: 0, github: {}, oauth: {}, oauthSeen: [], donate: { hosts: ['a.example', 'b.example'], accept: true, usage: [], alive: true, calls: [] }, byokCalls: [], byokReply: (method) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 77 }, { status: 201 }) : Response.json({ ok: true })) };
     const config = {
         ...configFromEnv({
             TELEGRAM_BOT_TOKEN: 't', YABCCF_URL: base, YABCCF_ADMIN_USER: 'owner', YABCCF_ADMIN_PASS: 'owner-password', PUBLIC_API_URL: 'https://api.example.test/v1/',
@@ -777,6 +836,14 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
         if (String(url).includes('/api/admin/byok')) { // the server side of "bring your key" is tested in yabccf-api.test.mjs; here the bot talks to a stand-in
             state.byokCalls.push([init.method, String(url).split('/api/admin')[1], init.body ? JSON.parse(init.body) : null]);
             return state.byokReply(init.method, String(url));
+        }
+        if (String(url).includes('/api/admin/donate')) { // the server side of handed-in keys is tested above (donated keys); here the bot talks to a stand-in
+            const route = String(url).split('/api/admin')[1];
+            state.donate.calls.push([init.method, route, init.body ? JSON.parse(init.body) : null]);
+            if (route === '/donate/hosts') return Response.json({ hosts: state.donate.hosts });
+            if (route === '/donate/usage') return Response.json({ keys: state.donate.usage });
+            if (route === '/donate/probe') return Response.json({ ok: state.donate.alive, status: state.donate.alive ? 200 : 401 });
+            return Response.json(state.donate.accept ? { ok: true, records: 2 } : { ok: false, status: 401 });
         }
         if (String(url) === 'https://github.com/login/oauth/access_token') { // OAuth: a code (state.oauth[code] = a profile) becomes a token that names the same profile
             const body = JSON.parse(init.body);
@@ -2627,4 +2694,54 @@ test('bot: "Ultra" is one order of unlimited + 5 more slots at 550 roubles', asy
     assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = 7799').n, 5);
     assert.equal((await site.catalog()).pricing.ultraRub, 550);
     assert.match(w.last(7799), /Ультра/);
+});
+
+test('bot: "register an account for a bonus": the key is checked, then paid at the first request, per day it works and by the share that passes', async () => {
+    const w = world();
+    await w.bot.prepare();
+    const { createHash } = await import('node:crypto');
+    const id = 8801, secret = 'sk-donated-key-0001', hash = createHash('sha256').update(secret).digest('hex');
+    await w.say(id, '/key');
+    const list = await w.say(id, '/reg');
+    assert.match(list, /1\. <code>a\.example<\/code>[\s\S]*2\. <code>b\.example<\/code>/);
+    assert.match(list, /1 млн токенов[\s\S]*500.000 токенов[\s\S]*75%/);
+    w.bot.store.kv.set('donate:refs', JSON.stringify({ 'b.example': 'https://b.example/register?aff=7' })); // the owner's referral links: only those providers are shown
+    const linked = await w.say(id, '/reg');
+    assert.match(linked, /1\. <code>b\.example<\/code> · <a href="https:\/\/b\.example\/register\?aff=7">/);
+    assert.doesNotMatch(linked, /a\.example/);
+
+    assert.match(await w.say(id, '/reg 5 sk-whatever-0000'), /Нужно так/);
+    w.state.donate.accept = false;
+    assert.match(await w.say(id, `/reg 1 ${secret}`), /Провайдер не принял ключ/);
+    assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM donations').n, 0);
+    assert.ok(w.calls.some((c) => c.method === 'deleteMessage'), 'the message with the key is deleted');
+    w.state.donate.accept = true;
+    assert.match(await w.say(id, `/reg 1 ${secret}`), /Ключ принят/);
+    assert.match(await w.say(id, `/reg 1 ${secret}`), /уже сдан/);
+    assert.equal(w.state.donate.calls.filter(([method, route]) => method === 'POST' && route === '/donate').length, 2); // the repeat never reaches the server
+
+    const balance = async () => (await w.usage(id)).balance;
+    const start = await balance();
+    const used = (tokens) => { w.state.donate.usage = [{ hash, host: 'b.example', tokens, requests: 1, present: true }]; };
+    used(0);
+    await w.bot.tick();
+    assert.equal(await balance(), start); // nothing passed yet: nothing is paid
+    used(1000);
+    await w.bot.tick();
+    assert.equal(await balance(), start + 1_000_000 + 750); // the first request, and 75% of what passed
+    assert.match(w.last(id), /первый запрос/);
+    used(3000);
+    await w.bot.tick();
+    assert.equal(await balance(), start + 1_000_000 + 750 + 1500);
+    await w.bot.tick();
+    assert.equal(await balance(), start + 1_000_000 + 2250); // the same tokens are not paid twice
+
+    w.state.clock += 3600_000; // an hour of a working key
+    await w.bot.tick();
+    assert.equal(await balance(), start + 1_000_000 + 2250 + 20_833);
+    w.state.donate.alive = false; // the key stops answering: the hour is not paid
+    w.state.clock += 3600_000;
+    await w.bot.tick();
+    assert.equal(await balance(), start + 1_000_000 + 2250 + 20_833);
+    assert.match(await w.say(id, '/reg'), /⚠️/);
 });

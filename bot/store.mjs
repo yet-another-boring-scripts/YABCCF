@@ -41,6 +41,14 @@ CREATE TABLE IF NOT EXISTS byok (
     status TEXT NOT NULL DEFAULT 'active',   -- active, removed (by the person), rejected (by the owner)
     created INTEGER NOT NULL, checked INTEGER NOT NULL DEFAULT 0
 );
+-- "Register an account for a bonus": a key a person handed in (it lives on the server); the bot pays for it (keys-bot.mjs, donateTick)
+CREATE TABLE IF NOT EXISTS donations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, tg_id INTEGER NOT NULL, host TEXT NOT NULL, key_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
+    first_paid INTEGER NOT NULL DEFAULT 0,   -- the first request through the key has been paid
+    seen_tokens INTEGER NOT NULL DEFAULT 0,  -- tokens through the key already paid for
+    checked INTEGER NOT NULL,                -- the last hourly check (the days between two passing checks are paid)
+    alive INTEGER NOT NULL DEFAULT 1, earned INTEGER NOT NULL DEFAULT 0, frac REAL NOT NULL DEFAULT 0
+);
 -- one row per model per status scan (a few thousand a day), the base of the all-time uptime percentage
 CREATE TABLE IF NOT EXISTS uptime (at INTEGER NOT NULL, model TEXT NOT NULL, ok INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS uptime_at ON uptime (at);

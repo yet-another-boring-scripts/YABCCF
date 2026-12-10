@@ -8,6 +8,7 @@ import express from 'express';
 import { authenticateToken } from '../auth/auth.middleware.js';
 import { coolDown, isCooling, splitKeys } from '../providers/services/key-list.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
+import { addDonated, hashKey, listDonated } from './donated.js';
 import { PROVIDERS, QUARANTINE, PRIVATE_PREFIX, checkEndpoint, createPrivate, findRecord, poolId, probe, removeRecord, setLive, setQuarantine } from './byok.js';
 import {
     MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listFrozen, listGroups, listSpeeds, listKeys, listUsers,
@@ -228,6 +229,44 @@ export function createAdminRouter({ instances }) {
     router.patch('/records/:provider/:recordId', wrap((req, res) => {
         must(typeof req.body?.quarantine === 'boolean', 400, 'quarantine must be true or false', 'BAD_REQUEST');
         res.json({ modelId: setQuarantine(poolRecord(req), req.body.quarantine).modelId });
+    }));
+
+    // ---- Keys handed in by people: a key from an account made through the owner's referral link joins every record of its provider (endpoint host).
+    // Only providers that are in the pool now count (quarantine and private records do not); the key must answer a real request first.
+    const poolRecords = () => PROVIDERS.flatMap((provider) => providerModelsDb.listCustomProviderModels(provider))
+        .filter((record) => record.config?.baseUrl && record.config?.apiKey && !/^(byok-|quarantine:)/.test(record.modelId) && !/:ABK(#\d+)?$/i.test(record.modelId));
+    const hostOfRecord = (record) => { try { return new URL(record.config.baseUrl).hostname; } catch { return ''; } };
+    const asked = (record, key) => probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId });
+    router.get('/donate/hosts', wrap((req, res) => res.json({ hosts: [...new Set(poolRecords().map(hostOfRecord))].filter(Boolean).sort() })));
+    router.post('/donate', wrap(async (req, res) => {
+        const key = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+        must(/^\S{8,500}$/.test(key), 400, 'apiKey: 8-500 characters without spaces', 'BAD_REQUEST');
+        const records = poolRecords().filter((record) => hostOfRecord(record) === req.body?.host);
+        must(records.length > 0, 400, 'This provider is not accepted', 'BAD_HOST');
+        must(!PROVIDERS.some((provider) => providerModelsDb.listCustomProviderModels(provider).some((record) => splitKeys(record.config?.apiKey).includes(key))), 409, 'The key is already in the pool', 'KEY_KNOWN');
+        // two different models of the provider at most: one working answer is enough, and the bot waits while this runs
+        let result = { ok: false, status: 0 };
+        for (const record of [...new Map(records.map((r) => [r.config.upstreamId || r.modelId, r])).values()].slice(0, 2)) {
+            result = await asked(record, key);
+            if (result.ok) break;
+        }
+        if (!result.ok) return res.json({ ok: false, status: result.status, ...(result.error ? { error: result.error } : {}) });
+        for (const record of records) providerModelsDb.updateCustomProviderModel(record.provider, record.recordId, { id: record.modelId, model: record.model, config: { ...record.config, apiKey: `${record.config.apiKey}\n${key}` } });
+        addDonated(key, req.body.host);
+        res.json({ ok: true, records: records.length, hash: hashKey(key) });
+    }));
+    // What passed through each handed-in key, and whether the key is still in the pool.
+    router.get('/donate/usage', wrap((req, res) => {
+        const present = new Set(poolRecords().flatMap((record) => splitKeys(record.config.apiKey)).map(hashKey));
+        res.json({ keys: listDonated().map((row) => ({ ...row, present: present.has(row.hash) })) });
+    }));
+    // One real request with the key of this hash ("is it alive"); a key that left the pool answers 404.
+    router.post('/donate/probe', wrap(async (req, res) => {
+        for (const record of poolRecords()) {
+            const key = splitKeys(record.config.apiKey).find((candidate) => hashKey(candidate) === req.body?.hash);
+            if (key) return res.json(await asked(record, key));
+        }
+        res.status(404).json({ error: 'No such key', code: 'NOT_FOUND' });
     }));
 
     // ---- Providers: every record grouped by endpoint, its keys (masked), the state of each key and the errors the gateway logged for it.

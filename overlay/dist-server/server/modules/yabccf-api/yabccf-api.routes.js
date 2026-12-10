@@ -6,6 +6,7 @@ import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
 import { chatToResponses, responsesToChat, streamResponsesToChat } from './chat-responses.js';
+import { noteKeyUse } from '../production/donated.js';
 import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, noteIp, noteSpeed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
@@ -469,6 +470,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
         const out = meter.output(), seconds = (Date.now() - (firstAt ?? Date.now())) / 1000;
         if (out >= 20 && seconds >= 0.5) noteSpeed(publicId(served.modelId), { tps: Math.round((out / seconds) * 10) / 10, ttftMs: (firstAt ?? startedAt) - startedAt, tokens: out });
     }
+    if (meter) noteKeyUse(servedKey, meter.tokens()); // a key somebody handed in is paid by what passes through it
     if (meter && req.userId !== undefined) {
         const tokens = Math.round(meter.tokens() * (served.config.coefficient ?? 1)); // a record may count more (or less) than its real tokens against every limit; also when the client left early: the upstream still ran
         addUsage(req.userId, tokens);

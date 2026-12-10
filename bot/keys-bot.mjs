@@ -4,6 +4,7 @@
 // at once) and how the token balance is filled; the server spends the balance and stops a key at zero. The bot talks only to
 // the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
 import { createHash, randomBytes } from 'node:crypto';
+import { english } from './site-text.mjs';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { byokTier, createByok } from './byok.mjs';
@@ -126,6 +127,7 @@ export function configFromEnv(env = process.env) {
         promptOn: true,
         // Perks: a word that must stand in the person's name (and, for the promo, in the bio); the owner sets them in the environment
         perkNameMark: env.PERK_NAME_MARK || null, perkBioMark: env.PERK_BIO_MARK || null, promoTokens: 30_000_000,
+        donateFirst: int('DONATE_FIRST', 1_000_000), donateDaily: int('DONATE_DAILY', 500_000), donateShare: int('DONATE_SHARE_PERCENT', 75) / 100, // /reg: tokens when a handed-in key first serves a request, per day it works, and the share of what passes through it
         githubTokens: int('GITHUB_BONUS', 5_000_000), githubMonths: int('GITHUB_MONTHS', 12), githubToken: env.GITHUB_TOKEN || null, powBits: int('POW_BITS', 18), githubClientId: env.GITHUB_CLIENT_ID || null, githubClientSecret: env.GITHUB_CLIENT_SECRET || null, // one-time bonus for a GitHub account at least `githubMonths` old; 0 = off; the token only lifts GitHub's rate limit
         boostChats: (env.BOOST_CHATS || '').split(',').map((name) => name.trim()).filter(Boolean), // groups/channels where a boost counts; the bot must be an admin there
         boostTier5From: env.BOOST_TIER5_FROM === undefined || env.BOOST_TIER5_FROM === '' ? 3 : int('BOOST_TIER5_FROM', 3), // boosts: 1..from-1 = tier 4, from and more = tier 5
@@ -264,7 +266,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const COMMANDS = [
         ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
-        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
+        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['reg', 'Аккаунт за бонус', 'Register an account for a bonus'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
@@ -1050,6 +1052,84 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         return say(p.tg_id, t(`🐙 Аккаунт ${esc(user.login)} старше ${months} месяцев: +${f(config.githubTokens)} токенов. Баланс: /me`, `🐙 The account ${esc(user.login)} is older than ${months} months: +${f(config.githubTokens)} tokens. Balance: /me`), menu);
     }
 
+    // ---- "Register an account for a bonus" (/reg and the site): a person registers an account at a provider through the owner's referral link and hands the key in.
+    // The server checks the key (a provider of the pool, one real request) and adds it to the provider's records; the person is paid here: donateFirst when the key
+    // first serves a request, donateDaily for every day it works (idle too) and donateShare of the tokens that pass through it.
+    const DONATE_PER_DAY = 10;
+    const donateError = (message, status = 400) => Object.assign(new Error(message), { status });
+    const donateRefs = () => kvJson('donate:refs') ?? {}; // { "api.example.com": "https://api.example.com/register?aff=…" }
+    async function donateHosts() {
+        const { hosts } = await api('GET', '/donate/hosts');
+        const refs = donateRefs(), listed = hosts.filter((host) => refs[host]);
+        return (listed.length ? listed : hosts).map((host) => ({ host, ref: refs[host] ?? null }));
+    }
+    async function donateKey(p, host, apiKey) {
+        if (!p?.account_id) throw donateError('Ключ не найден', 401);
+        if (!config.donateFirst && !config.donateDaily && !config.donateShare) throw donateError('Бонус за ключи сейчас выключен');
+        const key = String(apiKey ?? '').trim();
+        if (!/^\S{8,500}$/.test(key)) throw donateError('Ключ выглядит неверно');
+        const hash = createHash('sha256').update(key).digest('hex');
+        if (store.one('SELECT 1 FROM donations WHERE key_hash = ?', hash)) throw donateError('Этот ключ уже сдан', 409);
+        if (store.one('SELECT COUNT(*) AS n FROM donations WHERE tg_id = ? AND created > ?', p.tg_id, now() - DAY).n >= DONATE_PER_DAY) throw donateError('Сегодня ключей уже хватит, приходи завтра', 429);
+        if (!(await donateHosts().catch(() => [])).some((entry) => entry.host === host)) throw donateError('Такого провайдера нет в списке');
+        const result = await api('POST', '/donate', { host, apiKey: key }).catch((error) => { throw donateError(error.status === 409 ? 'Этот ключ уже в пуле' : 'Сервер сейчас не отвечает, попробуй позже', error.status === 409 ? 409 : 400); });
+        if (!result.ok) throw donateError(result.status === 401 || result.status === 403 ? 'Провайдер не принял ключ' : 'Не удалось проверить ключ, попробуй позже');
+        store.run('INSERT INTO donations (tg_id, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?)', p.tg_id, host, hash, now(), now());
+        return { host, first: config.donateFirst, daily: config.donateDaily, share: config.donateShare };
+    }
+    const donations = (id) => store.all('SELECT * FROM donations WHERE tg_id = ? ORDER BY id', id);
+    async function regCommand(p, text, message) {
+        const t = L(p), f = (n) => fmt(n, isEn(p));
+        if (!config.donateFirst && !config.donateDaily && !config.donateShare) return say(p.tg_id, t('Бонус за ключи сейчас выключен.', 'The bonus for keys is off at the moment.'), menu);
+        if (!p.account_id) return say(p.tg_id, t('Сначала возьми ключ: /key.', 'Take a key first: /key.'), menu);
+        const [, number, secret] = text.trim().split(/\s+/);
+        const hosts = await donateHosts().catch(() => null);
+        if (!hosts) return say(p.tg_id, t('Сервер сейчас не отвечает, попробуй позже.', 'The server does not answer now, try later.'), menu);
+        const rules = t(`🧾 <b>Зарегистрируй аккаунт за бонус</b>\nЗарегистрируйся у провайдера по ссылке и пришли ключ, который он выдал. Если ключ работает, он попадает в наш общий пул, а тебе:\n• +${f(config.donateFirst)} токенов, когда по ключу пройдёт первый запрос любого пользователя;\n• +${f(config.donateDaily)} токенов за каждые сутки, пока ключ работает (даже без запросов);\n• ${Math.round(config.donateShare * 100)}% всех токенов, что пройдут через ключ.`,
+            `🧾 <b>Register an account for a bonus</b>\nRegister at a provider through the link and send the key it gives you. If the key works it joins our shared pool, and you get:\n• +${f(config.donateFirst)} tokens when the first request of any user passes through the key;\n• +${f(config.donateDaily)} tokens for every day the key works (idle too);\n• ${Math.round(config.donateShare * 100)}% of all tokens that pass through the key.`);
+        if (!number) {
+            const list = hosts.map((entry, i) => `${i + 1}. <code>${esc(entry.host)}</code>${entry.ref ? ` · <a href="${esc(entry.ref)}">${t('регистрация', 'register')}</a>` : ''}`).join('\n');
+            const mine = donations(p.tg_id).map((row) => `• <code>${esc(row.host)}</code> · ${row.alive ? '✅' : '⚠️'} · +${f(row.earned)}`).join('\n');
+            return say(p.tg_id, `${rules}\n\n${list}\n\n${t('Пришли ключ так: <code>/reg НОМЕР КЛЮЧ</code>, например <code>/reg 1 sk-…</code> (сообщение с ключом я удалю).', 'Send the key like this: <code>/reg NUMBER KEY</code>, for example <code>/reg 1 sk-…</code> (I delete the message with the key).')}${mine ? `\n\n${t('Твои ключи:', 'Your keys:')}\n${mine}` : ''}`, menu);
+        }
+        if (message) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+        const entry = hosts[Number(number) - 1];
+        if (!entry || !secret) return say(p.tg_id, t('Нужно так: <code>/reg НОМЕР КЛЮЧ</code>, номер из списка в /reg.', 'It is: <code>/reg NUMBER KEY</code>, the number is from the list in /reg.'), menu);
+        if (tooFast(p.tg_id, 'reg')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
+        await say(p.tg_id, t('Проверяю ключ…', 'Checking the key…'));
+        try { await donateKey(p, entry.host, secret); }
+        catch (error) { if (error.status >= 500) throw error; return say(p.tg_id, `❌ ${esc(isEn(p) ? english(error.message) : error.message)}`, menu); }
+        return say(p.tg_id, t(`✅ Ключ принят и работает в пуле. +${f(config.donateFirst)} токенов придут, когда по нему пройдёт первый запрос; дальше +${f(config.donateDaily)} в сутки и ${Math.round(config.donateShare * 100)}% проходящих токенов. Список: /reg`,
+            `✅ The key is accepted and works in the pool. +${f(config.donateFirst)} tokens come when the first request passes through it; then +${f(config.donateDaily)} a day and ${Math.round(config.donateShare * 100)}% of the tokens that pass. The list: /reg`), menu);
+    }
+    /** Every tick: what passed through each handed-in key is paid, and once an hour each key answers a real request ("works" = the day is paid). */
+    async function donateTick(each) {
+        if (!store.one('SELECT 1 FROM donations LIMIT 1')) return;
+        const used = new Map(((await api('GET', '/donate/usage')).keys ?? []).map((key) => [key.hash, key]));
+        await each(store.all('SELECT * FROM donations ORDER BY checked LIMIT 40'), async (row) => {
+            const usage = used.get(row.key_hash);
+            let owed = row.frac, first = 0;
+            if (usage) {
+                if (!row.first_paid && usage.tokens > 0) { owed += config.donateFirst; first = 1; }
+                owed += Math.max(0, usage.tokens - row.seen_tokens) * config.donateShare;
+            }
+            let alive = row.alive, checked = row.checked;
+            if (row.checked <= now() - 3600_000) {
+                const answer = usage?.present ? await api('POST', '/donate/probe', { hash: row.key_hash }).catch(() => null) : null;
+                if (answer === null && usage?.present) return; // the server did not answer: neither paid nor blamed, the next tick asks again
+                alive = answer?.ok ? 1 : 0;
+                if (alive) owed += (config.donateDaily * Math.min(now() - row.checked, 2 * 3600_000)) / DAY;
+                checked = now();
+            }
+            const pay = Math.floor(owed);
+            store.run('UPDATE donations SET first_paid = first_paid OR ?, seen_tokens = ?, frac = ?, earned = earned + ?, alive = ?, checked = ? WHERE id = ?', first, usage ? Math.max(usage.tokens, row.seen_tokens) : row.seen_tokens, owed - pay, pay, alive, checked, row.id);
+            if (pay <= 0) return;
+            queueTokens(row.tg_id, { add: pay });
+            await flush(row.tg_id).catch((error) => log.error?.(`donation flush ${row.tg_id}: ${error.message}`)); // the tick retries what failed
+            if (first) await notify(row.tg_id, L(row)(`🧾 По твоему ключу (${esc(row.host)}) прошёл первый запрос: +${fmt(config.donateFirst)} токенов. Дальше начисляю за каждые сутки и за проходящие токены: /reg`, `🧾 The first request passed through your key (${esc(row.host)}): +${fmt(config.donateFirst, true)} tokens. Then I pay for every day and for the tokens that pass: /reg`));
+        });
+    }
+
     // ---- one account for the site and the bot: sessions and the links between a web account (GitHub) and a Telegram person --------
     const sha = (text) => createHash('sha256').update(String(text)).digest('hex').slice(0, 32);
     const kvJson = (key) => { try { return JSON.parse(store.kv.get(key) ?? 'null'); } catch { return null; } };
@@ -1094,7 +1174,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             web.base_tier, web.paid_until ?? 0, web.last_checkin ?? '', web.github_id, web.github_login, p.tg_id);
         store.run("UPDATE people SET referrer = ?, ref_at = ?, ref_status = ?, ref_paid_at = ?, ref_checked = ? WHERE tg_id = ? AND referrer IS NULL AND ? <> ?", web.referrer, web.ref_at, web.ref_status, web.ref_paid_at, web.ref_checked, p.tg_id, web.referrer ?? p.tg_id, p.tg_id);
         store.run('UPDATE people SET referrer = ? WHERE referrer = ?', p.tg_id, webId);
-        for (const table of ['slots', 'payments', 'byok', 'applications']) store.run(`UPDATE ${table} SET tg_id = ? WHERE tg_id = ?`, p.tg_id, webId);
+        for (const table of ['slots', 'payments', 'byok', 'donations', 'applications']) store.run(`UPDATE ${table} SET tg_id = ? WHERE tg_id = ?`, p.tg_id, webId);
         if (web.github_id) store.kv.set(githubUsedKey(web.github_id), p.tg_id);
         store.run("UPDATE kv SET value = json_set(value, '$.id', ?) WHERE key LIKE 'sess:%' AND json_extract(value, '$.id') = ?", p.tg_id, webId);
         store.run('DELETE FROM people WHERE tg_id = ?', webId);
@@ -1240,8 +1320,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             return { tier, tierName: TIERS[tier].name, tierNameEn: EN_TIERS[tier], unlimited: Boolean(TIERS[tier].unlimited), balance: usage.balance, tokensToday: usage.tokens, requestsToday: usage.requests, paidUntil: p.paid_until > now() ? p.paid_until : null, slots: slotsOf(p.tg_id), days: config.paidDays, web: p.tg_id < 0, github: p.github_login ?? null, githubLink: oauthOn() && p.tg_id > 0 && !p.github_login, ref: refOf(p),
                 checkin: base?.checkin ? { tokens: base.checkin, available: p.last_checkin !== day(now()) } : null, weeklyNext: base?.weekly ? p.weekly_next : null,
                 connect: { url: config.publicApiUrl, model: publicName(config.modelId), models: [...new Set(modelsFor(tier).map(publicName))] },
-                pricing: pricingOf(slotsOf(p.tg_id)), premium: { open: isPaid(p) && config.premiumModels.length > 0, models: config.premiumModels } };
+                pricing: pricingOf(slotsOf(p.tg_id)), premium: { open: isPaid(p) && config.premiumModels.length > 0, models: config.premiumModels },
+                donate: config.donateFirst || config.donateDaily || config.donateShare ? { first: config.donateFirst, daily: config.donateDaily, share: Math.round(config.donateShare * 100), hosts: await donateHosts().catch(() => []),
+                    mine: donations(p.tg_id).map((row) => ({ host: row.host, alive: Boolean(row.alive), earned: row.earned })) } : null };
         },
+        /** A key from a provider registered through a referral link (see donateKey). */
+        donate: (auth, host, apiKey) => exclusive(async () => donateKey(await personByAuth(auth), host, apiKey)),
         checkin: (auth) => exclusive(async () => {
             const p = await personByAuth(auth);
             if (!p?.account_id) throw Object.assign(new Error('Ключ не найден'), { status: 401 });
@@ -1444,7 +1528,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const t = L(p); // read before the language setting goes
         for (const row of store.all("SELECT record_id FROM byok WHERE tg_id = ? AND status = 'active'", p.tg_id)) await api('DELETE', `/byok/${row.record_id}`).catch((error) => log.warn?.(`forget byok ${row.record_id}: ${error.message}`));
         if (p.account_id) await api('DELETE', `/users/${p.account_id}`).catch((error) => log.warn?.(`forget account ${p.account_id}: ${error.message}`));
-        for (const table of ['applications', 'sessions', 'slots', 'byok']) store.run(`DELETE FROM ${table} WHERE tg_id = ?`, p.tg_id);
+        for (const table of ['applications', 'sessions', 'slots', 'byok', 'donations']) store.run(`DELETE FROM ${table} WHERE tg_id = ?`, p.tg_id);
         for (const key of ['blocked', 'lang', 'via']) store.run('DELETE FROM kv WHERE key = ?', `${key}:${p.tg_id}`);
         store.run("DELETE FROM kv WHERE key LIKE 'sess:%' AND json_extract(value, '$.id') = ?", p.tg_id);
         store.run('DELETE FROM people WHERE tg_id = ?', p.tg_id);
@@ -1536,7 +1620,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/upgrade': (p) => tiersCommand(p), '/tiers': (p) => tiersCommand(p),
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
-        '/byok': (p) => byok.command(p), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/github': (p, text) => githubCommand(p, text), '/link': (p, text) => linkTelegram(p, text.split(/\s+/)[1]), '/status': (p) => statusCommand(p),
+        '/byok': (p) => byok.command(p), '/reg': (p, text, message) => regCommand(p, text, message), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/github': (p, text) => githubCommand(p, text), '/link': (p, text) => linkTelegram(p, text.split(/\s+/)[1]), '/status': (p) => statusCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -1582,7 +1666,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (kind === 'menu' && a === 'lang') return langScreen(p);
         if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, L(p)('✅ Подписка есть, можно пользоваться.', '✅ Subscribed, you can use the bot now.'), menu); }
         if (await mustSubscribe(p)) return;
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p) }[a]?.();
+        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p), reg: () => regCommand(p, '/reg') }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'byok') return byok.callback(p, a, b);
         if (kind === 'up' && a === '2') return tier2(p);
@@ -1618,7 +1702,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (command && commands[command]) {
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
             admin.clearAwait(p.tg_id);
-            await commands[command](p, text);
+            await commands[command](p, text, message);
             if (invited) await say(p.tg_id, L(p)(`🤝 Тебя пригласил друг. ${refTerms()}`, `🤝 A friend invited you. ${refTerms(true)}`));
             return;
         }
@@ -1708,6 +1792,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             if (result.tier < p.boost_tier && !result.unknown) await notify(p.tg_id, L(p)(`Бусты или «${esc(config.perkNameMark ?? '')}» в имени пропали: тир за буст снят, ты на тире <b>${label(tierOf(person(p.tg_id)))}</b>. Вернуть: /boost`, `The boosts or “${esc(config.perkNameMark ?? '')}” in your name are gone: the boost tier was removed, you are on tier <b>${label(tierOf(person(p.tg_id)), isEn(p))}</b>. Get it back: /boost`));
         });
         await byok.tick(each);
+        await donateTick(each);
         verifier.tick();
         // Anti-abuse: the server freezes a key used from more than 3 addresses a day; tell the person and the owner once per freeze.
         for (const row of (await api('GET', '/frozen')).frozen ?? []) {

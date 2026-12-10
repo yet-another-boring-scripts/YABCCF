@@ -134,7 +134,7 @@ async function signup(){
   showFresh(T('Твой ключ готов','Your key is ready'));
   await show(true);
 }
-const TABS=['overview','models','key','pay','profile','invite','tiers'];
+const TABS=['overview','models','key','pay','profile','invite','reg','tiers'];
 function go(name){if(!TABS.includes(name))name='overview';for(const x of document.querySelectorAll('[data-tab]'))x.classList.toggle('on',x.dataset.tab===name);for(const b of document.querySelectorAll('#side button'))b.setAttribute('aria-current',b.dataset.go===name?'page':'false');return name}
 const goBtn=(text,name)=>{const b=el('button',{type:'button','class':'btn ghost sm'},text);b.onclick=()=>{go(name);history.replaceState(null,'','#'+name);scrollTo(0,0)};return b};
 function logout(){call('api/logout',{}).catch(()=>{});sessionStorage.removeItem('key');key='';$('key').value='';$('fresh').textContent='';document.body.classList.remove('in');say('');scrollTo(0,0)}
@@ -236,6 +236,7 @@ function drawLinks(a){
       out.append(copyRow(T('Или отправь боту команду','Or send the bot the command'),'/link '+r.code))});
     box.append(row('Telegram',el('div',{},b,out)));
   }else box.append(row('Telegram',el('span',{},T('✓ привязан','✓ linked'))));
+  renderDonate(a);
   const sec=$('refsec');sec.textContent='';
   const r=a.ref;if(!r)return;
   sec.append(el('div',{'class':'sh'},el('div',{},el('h2',{},T('Пригласи друга','Invite a friend')),el('p',{},T('Когда друг получит ключ, сделает запрос к модели и пробудет '+r.hours+' ч: тебе +'+fmt(r.inviter)+' токенов, ему +'+fmt(r.friend)+' (до '+r.max+' друзей).','When a friend gets a key, makes a request to a model and stays for '+r.hours+' h: you get +'+fmt(r.inviter)+' tokens, they get +'+fmt(r.friend)+' (up to '+r.max+' friends).')+(r.tiers&&r.tiers.length?T(' Друзья ещё и поднимают тир досрочно: ',' Friends also raise your tier early: ')+r.tiers.map((x)=>x.friends+T(' → тир ',' → tier ')+x.tier).join(', ')+T('; выше тира '+r.tierMax+' только токены.','; above tier '+r.tierMax+' only tokens.'):'')))));
@@ -246,6 +247,24 @@ function drawLinks(a){
   const c=r.contest;
   if(c){p.append(el('h3',{},T('Рефконкурс до ','Referral contest until ')+date(c.to)),el('p',{'class':'dim'},T('Призы: ','Prizes: ')+(EN&&c.prizesEn||c.prizes).join(' · ')+(c.place?T('. Ты на '+c.place+' месте.','. You are in place '+c.place+'.'):'')));
     if(c.top.length){const ol=el('ol',{'class':'steps'});for(const t of c.top)ol.append(el('li',{},el('b',{},t.name),el('span',{},' — '+t.n)));p.append(ol)}}
+  sec.append(p);
+}
+function renderDonate(a){
+  const sec=$('regsec');sec.textContent='';const d=a.donate;
+  document.querySelector('#side [data-go=reg]').hidden=!d;if(!d)return;
+  sec.append(el('div',{'class':'sh'},el('div',{},el('h2',{},T('Зарегистрируй аккаунт за бонус','Register an account for a bonus')),el('p',{},T('Зарегистрируйся у провайдера по ссылке и сдай ключ, который он выдал. Рабочий ключ попадает в общий пул: +'+fmt(d.first)+' токенов, когда по нему пройдёт первый запрос; +'+fmt(d.daily)+' за каждые сутки, пока он работает; и '+d.share+'% всех токенов, что через него пройдут.','Register at a provider through the link and hand in the key it gives you. A working key joins the shared pool: +'+fmt(d.first)+' tokens when the first request passes through it; +'+fmt(d.daily)+' for every day it works; and '+d.share+'% of all tokens that pass through it.')))));
+  const p=el('div',{'class':'panel'});
+  if(!d.hosts.length)p.append(el('p',{'class':'dim'},T('Провайдеров пока нет.','No providers yet.')));
+  const pick=el('select',{'aria-label':T('Провайдер','Provider')});
+  for(const h of d.hosts){pick.append(el('option',{value:h.host},h.host));
+    p.append(el('div',{'class':'copyrow'},el('div',{'class':'l'},h.host),h.ref?el('a',{'class':'btn sm',href:h.ref,target:'_blank',rel:'noopener'},T('Регистрация','Register')):el('span',{'class':'dim'},T('без ссылки','no link'))))}
+  if(d.hosts.length){
+    const input=el('input',{type:'password',autocomplete:'off',spellcheck:'false',placeholder:T('Ключ с нового аккаунта','Key from the new account'),'aria-label':T('Ключ','Key')});
+    const send=el('button',{type:'button','class':'btn'},T('Сдать ключ','Hand in the key'));
+    send.onclick=()=>busy(send,async()=>{const r=await call('api/donate',{key,host:pick.value,apiKey:input.value});input.value='';say(T('Ключ принят и работает в пуле. Бонус придёт, когда по нему пройдёт первый запрос.','The key is accepted and works in the pool. The bonus comes when the first request passes through it.'));await show(true,true)});
+    p.append(el('div',{'class':'copyrow'},pick,input,send))}
+  if(d.mine.length){p.append(el('h3',{},T('Твои ключи','Your keys')));
+    const ol=el('ol',{'class':'steps'});for(const m of d.mine)ol.append(el('li',{},el('b',{},m.host),el('span',{},(m.alive?' · ✓ ':' · ⚠ ')+T('заработано ','earned ')+fmt(m.earned))));p.append(ol)}
   sec.append(p);
 }
 
@@ -403,13 +422,14 @@ export function pages(bot, lang = 'ru') {
 <div class="facts"><div class="fact"><b id="f-models">—</b><span>${t('моделей в списке', 'models listed')}</span></div><div class="fact"><b id="f-up">—</b><span>${t('работают сейчас', 'working now')}</span></div><div class="fact"><b id="f-ms">—</b><span>${t('типичный ответ', 'typical answer')}</span></div><div class="fact"><b id="f-tiers">—</b><span>${t('уровней доступа', 'access tiers')}</span></div></div>
 </div></section></div>
 <div class="wrap"><div class="app">
-<aside class="side user-only" id="side" aria-label="${t('Кабинет', 'Account')}"><p class="grp">${t('Рабочая область', 'Workspace')}</p><button type="button" data-go="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>${t('Обзор', 'Overview')}</button><button type="button" data-go="models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v10l-8 4-8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>${t('Модели', 'Models')}</button><button type="button" data-go="key"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 3 3"/></svg>${t('Подключение', 'Connect')}</button><p class="grp">${t('Аккаунт', 'Account')}</p><button type="button" data-go="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2"/></svg>${t('Оплата', 'Payment')}</button><button type="button" data-go="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>${t('Профиль', 'Profile')}</button><button type="button" data-go="invite"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M17 5a3.5 3.5 0 0 1 0 7M18 15c2.5.7 4 2.3 4 5"/></svg>${t('Рефералы', 'Referrals')}</button><p class="grp">${t('Инструменты', 'Tools')}</p><button type="button" data-go="tiers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>${t('Тиры', 'Tiers')}</button></aside>
+<aside class="side user-only" id="side" aria-label="${t('Кабинет', 'Account')}"><p class="grp">${t('Рабочая область', 'Workspace')}</p><button type="button" data-go="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg>${t('Обзор', 'Overview')}</button><button type="button" data-go="models"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 8 4v10l-8 4-8-4V7z"/><path d="m4 7 8 4 8-4M12 11v10"/></svg>${t('Модели', 'Models')}</button><button type="button" data-go="key"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="m11 12 8-8m-3 3 3 3"/></svg>${t('Подключение', 'Connect')}</button><p class="grp">${t('Аккаунт', 'Account')}</p><button type="button" data-go="pay"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 14h2"/></svg>${t('Оплата', 'Payment')}</button><button type="button" data-go="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 4-6 8-6s8 2 8 6"/></svg>${t('Профиль', 'Profile')}</button><button type="button" data-go="invite"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.5"/><path d="M2 20c0-3.5 3-5.5 7-5.5s7 2 7 5.5M17 5a3.5 3.5 0 0 1 0 7M18 15c2.5.7 4 2.3 4 5"/></svg>${t('Рефералы', 'Referrals')}</button><button type="button" data-go="reg"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>${t('Аккаунт за бонус', 'Account for a bonus')}</button><p class="grp">${t('Инструменты', 'Tools')}</p><button type="button" data-go="tiers"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/></svg>${t('Тиры', 'Tiers')}</button></aside>
 <div class="main">
 <div class="user-only"><div id="fresh"></div></div>
 <div class="user-only" data-tab="overview"><div class="acc-head"><h1>${t('Обзор', 'Overview')}</h1></div><section id="acc"></section><div class="panel quick" id="quick"></div></div>
 <div class="user-only" data-tab="key"><div class="sh"><div><h2>${t('Подключение', 'Connect')}</h2><p>${t('Адрес и модель для твоего клиента.', 'The address and the model for your client.')}</p></div></div><div class="panel" id="connect"></div></div>
 <div class="user-only" data-tab="profile"><div class="sh"><div><h2>${t('Сайт и Telegram', 'Site and Telegram')}</h2><p>${t('Один аккаунт на сайте и в боте: общие баланс и чекин.', 'One account on the site and in the bot: a shared balance and check-in.')}</p></div></div><div class="panel" id="links"></div></div>
 <div class="user-only" data-tab="invite" id="refsec"></div>
+<div class="user-only" data-tab="reg" id="regsec"></div>
 <div class="user-only" data-tab="pay"><div class="sh"><div><h2>${t('Оплата', 'Payment')}</h2><p>${t('Токены, безлимит и дополнительные запросы за рубли.', 'Tokens, unlimited and extra parallel requests, paid in roubles.')}</p></div></div><div class="plans" id="products"></div></div>
 <section id="models" data-tab="models"><div class="sh"><div><h2>${t('Модели', 'Models')}</h2><p>${t('Живой статус', 'Live status')}, <span id="f-ago">${t('проверяем…', 'checking…')}</span>. ${t('Аптайм — доля успешных проверок за всё время наблюдения.', 'Uptime is the share of successful checks over the whole observation time.')}</p></div><div class="tools"><div class="search">${SEARCH}<input id="q" placeholder="${t('Найти модель', 'Find a model')}" aria-label="${t('Найти модель', 'Find a model')}" autocomplete="off" spellcheck="false"><kbd>/</kbd></div><button class="btn ghost sm" id="recheck" type="button">${t('Проверить сейчас', 'Check now')}</button><div class="seg" role="group" aria-label="${t('Фильтр по статусу', 'Filter by status')}"><button type="button" data-f="all" aria-pressed="false">${t('Все', 'All')}</button><button type="button" data-f="up" aria-pressed="true">${t('Работают', 'Working')}</button><button type="button" data-f="down" aria-pressed="false">${t('Не отвечают', 'Not responding')}</button></div></div></div>
 <div class="tw"><table><thead><tr><th data-k="model" aria-sort="ascending"><button type="button">${t('Модель', 'Model')}</button></th><th data-k="tier" class="col-tier" aria-sort="none"><button type="button">${t('Тир', 'Tier')}</button></th><th data-k="ms" class="n" aria-sort="none"><button type="button">${t('Ответ', 'Answer')}</button></th><th data-k="tps" class="n col-tps" aria-sort="none"><button type="button">${t('Скорость', 'Speed')}</button></th><th data-k="up" class="n col-up" aria-sort="none"><button type="button">${t('Аптайм', 'Uptime')}</button></th><th data-k="ok" aria-sort="none"><button type="button">${t('Статус', 'Status')}</button></th></tr></thead><tbody id="mbody"><tr><td colspan="6"><div class="skel"></div><div class="skel s"></div><div class="skel"></div></td></tr></tbody></table></div></section>
@@ -506,7 +526,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
             if (req.method !== 'POST') return send(res, 405, 'text/plain', 'method not allowed');
             const raw = await readBody(req);
             if (path === '/hook') return bot.webhook(raw.toString('utf8'), req.headers['x-signature']) ? json(res, 200, { ok: true }) : json(res, 403, { error: 'bad signature' });
-            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket', '/api/logout', '/api/link-telegram', '/api/link-github', '/api/status/check'].includes(path)) return send(res, 404, 'text/plain', 'not found');
+            if (!['/api/account', '/api/order', '/api/checkin', '/api/rotate', '/api/signup', '/api/github-ticket', '/api/logout', '/api/link-telegram', '/api/link-github', '/api/donate', '/api/status/check'].includes(path)) return send(res, 404, 'text/plain', 'not found');
             // every visitor reaches us from the proxy's address, so these caps are shared by all visitors
             if (limited(ip, path === '/api/account' ? 120 : 30)) return json(res, 429, { error: tr('Слишком много попыток, подожди минуту') });
             let body;
@@ -526,6 +546,7 @@ export function siteListener(bot, { now = Date.now } = {}) {
             if (path === '/api/checkin') return json(res, 200, await bot.checkin(key));
             if (path === '/api/rotate') return json(res, 200, await bot.rotate(key));
             if (path === '/api/link-telegram') return json(res, 200, await bot.telegramLink(key));
+            if (path === '/api/donate') return json(res, 200, await bot.donate(key, String(body?.host ?? ''), body?.apiKey));
             if (path === '/api/link-github') return json(res, 200, await bot.githubLinkToken(key));
             if (path === '/api/account') {
                 const account = await bot.account(key);
