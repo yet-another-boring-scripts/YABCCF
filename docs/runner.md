@@ -48,7 +48,7 @@ everything except Anthropic.
 
 ## Limits (the first version)
 
-- **Files, Git and Terminal tabs** of the web interface still look at the server's disk, so they do not show a computer's project.
+- **Files tab**: browsing, opening and saving files of a computer's project works (the runner serves them: `fs`/`fsr` frames, only inside the project folder, up to 10 MB per file). Creating, renaming, deleting and uploading are not offered yet and answer "not available". The **Git and Terminal tabs** still look at the server's disk, so they do not show a computer's project.
   Chat, tools and history work.
 - Editing an earlier message (rewind) changes the server's copy of the transcript, not the computer's.
 - MCP servers configured on the *server* are not passed to the computer (they could not start there); the computer's own

@@ -14,7 +14,7 @@ import { closeSessionsWatcher, initializeSessionsWatcher, providerRuntimeService
 import { setRouterEventHook } from './modules/providers/services/model-router.service.js';
 import { setRuntimeEventHook } from './modules/providers/services/provider-runtime.service.js';
 import { pcBridgeService, setPcStatusHook } from './modules/providers/services/pc-bridge.service.js';
-import { runnerApiRoutes, runnerPublicRoutes } from './modules/runner/runner.routes.js';
+import { runnerApiRoutes, runnerFileRoutes, runnerPublicRoutes } from './modules/runner/runner.routes.js';
 import { upgrade as runnerUpgrade } from './modules/runner/runner.service.js';
 import { autonomousAgentService, setAutonomousAgentNotifyHook } from './modules/providers/services/autonomous-agent.service.js';
 import { telegramService } from './modules/providers/services/telegram.service.js';
@@ -161,7 +161,7 @@ if (!IS_INSTANCE) {
     app.use('/api', gateway.middleware);
 }
 // File Tree API Routes (protected)
-app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, fileTreeRoutes);
+app.use('/api/file-tree', authenticateToken, parseAuthenticatedBody, runnerFileRoutes, fileTreeRoutes);
 // Projects API Routes (protected)
 app.use('/api/projects', authenticateToken, parseAuthenticatedBody, projectModuleRoutes);
 // Chat attachment upload/serving (global ~/.cloudcli/assets store, protected)

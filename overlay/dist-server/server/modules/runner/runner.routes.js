@@ -43,3 +43,25 @@ runnerPublicRoutes.get('/claude/:platform', async (req, res) => {
         res.status(e.status || 502).json({ error: e.message });
     }
 });
+
+/** The file browser for projects that live on one of the user's computers. Mounted before the stock file-tree routes: any
+ *  other project falls through (next) to them, and a remote project is never answered from this server's disk. */
+export const runnerFileRoutes = express.Router();
+const MIME = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', pdf: 'application/pdf', ico: 'image/x-icon' };
+const remote = (op, send) => async (req, res, next) => {
+    const root = projectsDb.getProjectPathById(req.params.projectId);
+    const pending = runnerService.fs(root, { op, ...(op === 'tree' ? {} : { path: req.query.filePath ?? req.query.path ?? req.body?.filePath }), content: req.body?.content });
+    if (!pending) return next();
+    try { send(res, await pending); } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+};
+runnerFileRoutes.get('/projects/:projectId/files', remote('tree', (res, tree) => res.json(tree)));
+runnerFileRoutes.get('/projects/:projectId/file', remote('read', (res, f) => res.json({ content: Buffer.from(f.d, 'base64').toString('utf8'), path: f.path })));
+runnerFileRoutes.get('/projects/:projectId/files/content', remote('read', (res, f) => {
+    res.type(MIME[f.path.split('.').pop().toLowerCase()] || 'application/octet-stream').send(Buffer.from(f.d, 'base64'));
+}));
+runnerFileRoutes.put('/projects/:projectId/file', remote('write', (res, r) => res.json(r)));
+// Creating, renaming, deleting and uploading are not offered on a computer yet; say so instead of touching this server's disk.
+runnerFileRoutes.all(['/projects/:projectId/files/create', '/projects/:projectId/files/rename', '/projects/:projectId/files', '/projects/:projectId/files/upload'], (req, res, next) => {
+    if (!runnerService.isRemote(projectsDb.getProjectPathById(req.params.projectId))) return next();
+    res.status(501).json({ error: 'This action is not available for a project on your computer yet.' });
+});
