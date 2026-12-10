@@ -1677,15 +1677,17 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             }
         };
         await each(store.all('SELECT tg_id FROM people WHERE account_id IS NOT NULL AND (pending_add > 0 OR pending_set IS NOT NULL)'), (row) => flush(row.tg_id));
-        // Whoever left the required channels loses the key until they are back; 20 people a tick, the longest unchecked first.
-        if (config.channels.length) await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL AND tg_id > 0 ORDER BY COALESCE(sub_checked, 0) LIMIT 20'), async (p) => {
+        // Whoever left the required channels loses the key and 30% of the tokens until they are back: everybody is checked every 5 minutes (60 people a tick, ticks every 30 s).
+        if (config.channels.length) await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL AND tg_id > 0 AND COALESCE(sub_checked, 0) < ? ORDER BY COALESCE(sub_checked, 0) LIMIT 60', now() - 290_000), async (p) => {
             store.run('UPDATE people SET sub_checked = ? WHERE tg_id = ?', now(), p.tg_id);
             if (admin.isAdmin(p.tg_id)) return;
             const missing = await missingChannels(p.tg_id, true);
             if (missing.length && !p.unsub) {
                 store.run('UPDATE people SET unsub = 1 WHERE tg_id = ?', p.tg_id);
                 await api('PATCH', `/users/${p.account_id}`, { active: false });
-                await subscribePrompt(p.tg_id, missing, L(p)('Ключ отключён: ты не подписан на обязательные каналы. Подпишись, и он заработает снова:', 'The key is disabled: you are not subscribed to the required channels. Subscribe and it will work again:')).catch((error) => log.warn?.(`cannot message ${p.tg_id}: ${error.message}`));
+                const have = (await api('GET', `/users/${p.account_id}/usage`).catch(() => null))?.balance ?? 0;
+                if (have > 0) await api('POST', `/users/${p.account_id}/balance`, { set: Math.floor(have * 0.7) }).catch((error) => log.error?.(`unsub penalty ${p.tg_id}: ${error.message}`));
+                await subscribePrompt(p.tg_id, missing, L(p)('Ключ отключён и 30% токенов списано: ты не подписан на обязательные каналы. Подпишись, и ключ заработает снова:', 'The key is disabled and 30% of the tokens are taken: you are not subscribed to the required channels. Subscribe and the key will work again:')).catch((error) => log.warn?.(`cannot message ${p.tg_id}: ${error.message}`));
             }
             else if (!missing.length && p.unsub) {
                 store.run('UPDATE people SET unsub = 0 WHERE tg_id = ?', p.tg_id);

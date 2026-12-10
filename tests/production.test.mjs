@@ -1686,11 +1686,17 @@ test('bot: the required channels hold always: no bot without them, and the key i
     const key = w.keyOf(await w.say(9300, '/key'));
     const ask = () => call('POST', '/v1/chat/completions', { headers: { 'x-api-key': key }, body: { model: 'sol-test', messages: [{ role: 'user', content: 'hi' }] } });
     assert.equal((await ask()).status, 200);
+    await w.bot.tick(); // checked now, the next check is due in 5 minutes
     channelMembers.delete(9300);
-    w.state.clock += 11 * 60_000;
+    w.state.clock += 4 * 60_000;
+    await w.bot.tick();
+    assert.equal((await ask()).status, 200); // not due yet: everybody is checked every 5 minutes
+    w.state.clock += 2 * 60_000;
+    const before2 = (await w.usage(9300)).balance;
     await w.bot.tick();
     assert.equal((await ask()).status, 401); // left: the key stops
-    assert.match(w.last(9300), /Ключ отключён/);
+    assert.match(w.last(9300), /Ключ отключён и 30% токенов списано/);
+    assert.equal((await w.usage(9300)).balance, Math.floor(before2 * 0.7)); // and 30% of the tokens go
     channelMembers.add(9300);
     w.state.clock += 11 * 60_000;
     await w.bot.tick();
