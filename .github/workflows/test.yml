@@ -1,0 +1,44 @@
+name: test
+
+# Runs every test in tests/, the tests that ship in overlay/, and the runner's Go checks.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  node:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+      - name: Install CloudCLI 1.37.11 and the overlay
+        run: |
+          npm install -g @cloudcli-ai/cloudcli@1.37.11
+          YABCCF_NO_PLUGINS=1 ./install.sh
+      - run: npm run check:versions
+      - run: npm test
+      - run: npm run test:overlay
+
+  go:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+      - run: npm run test:go
