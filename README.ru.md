@@ -31,6 +31,14 @@ Windows (`.msi`, `-setup.exe`), Linux (`.deb`, `.rpm`, `AppImage`, pacman), macO
 в список. Тот же скрипт работает и без клиента: задай `YABCCF_MODE`, `YABCCF_ADMIN_USER`, `YABCCF_ADMIN_PASS` (от 8
 символов) и передай его в `sh -s` через `ssh`. Накат использует системный `ssh`, поэтому на Android его нет.
 
+## Claude Code на вашем компьютере
+
+**Раннер** позволяет веб-интерфейсу управлять настоящим `claude` на *вашем* компьютере: с прямым доступом к его файлам, git и
+инструментам, пока сервер хранит интерфейс и вход в Claude. Компьютер общается только с вашим сервером: все запросы к модели идут
+через него, поэтому это работает там, где Anthropic заблокирован. Скачайте `yabccf-runner` на
+[странице релизов](https://github.com/yet-another-boring-scripts/YABCCF/releases?q=runner), добавьте компьютер на `/computers`
+вашего сервера и добавьте папку проекта. Как это устроено, что где выполняется и ограничения: [docs/runner.md](docs/runner.md).
+
 ## Claude Code дешевле
 
 Форк запускает [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening

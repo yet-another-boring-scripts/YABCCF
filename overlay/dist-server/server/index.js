@@ -198,6 +198,12 @@ app.use('/api/voice', authenticateToken, parseAuthenticatedBody, voiceRoutes);
 app.use('/v1', yabccfApiRoutes);
 // /admin is the admin panel (it signs in by itself); /chat is the chat app, which lives at the root.
 const ADMIN_PAGE = fileURLToPath(new URL('./modules/production/admin.html', import.meta.url));
+const COMPUTERS_PAGE = fileURLToPath(new URL('./modules/runner/computers.html', import.meta.url));
+app.get(['/computers', '/computers/'], (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.sendFile(COMPUTERS_PAGE);
+});
 app.get(['/admin', '/admin/'], (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Frame-Options', 'DENY');

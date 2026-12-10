@@ -1,0 +1,54 @@
+name: runner
+
+# The runner program that lets a YABCCF server run Claude Code on the user's own computer (runner/, docs/runner.md).
+# A pull request builds and vets it; a tag `runner-vX.Y.Z` publishes the binaries as a release.
+on:
+  pull_request:
+    paths: ["runner/**", ".github/workflows/runner.yml"]
+  push:
+    branches: [main]
+    paths: ["runner/**", ".github/workflows/runner.yml"]
+    tags: ["runner-v*"]
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+      - name: gofmt, vet, build for every target
+        working-directory: runner
+        run: |
+          test -z "$(gofmt -l .)"
+          for t in linux/amd64 windows/amd64 darwin/arm64; do GOOS=${t%/*} GOARCH=${t#*/} go vet ./...; done
+          go build ./...
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/runner-v')
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: runner/go.mod
+      - name: Build
+        working-directory: runner
+        run: |
+          version="${GITHUB_REF_NAME#runner-v}"
+          mkdir -p ../dist
+          for t in windows/amd64 windows/arm64 linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${t%/*}; arch=${t#*/}; ext=""; [ "$os" = windows ] && ext=".exe"
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -ldflags "-s -w -X main.version=$version" -o "../dist/yabccf-runner-$os-$arch$ext" .
+          done
+          (cd ../dist && sha256sum yabccf-runner-* > SHA256SUMS)
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/* --title "YABCCF runner ${GITHUB_REF_NAME#runner-v}" --notes-file docs/runner-release-notes.md

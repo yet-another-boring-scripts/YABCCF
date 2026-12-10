@@ -154,6 +154,15 @@ test('a project on the computer runs claude there, and every model call goes thr
     fs.appendFileSync(original, `${JSON.stringify({ type: 'user', text: 'second' })}\n`);
     await until(() => fs.readFileSync(mirrored, 'utf8') === fs.readFileSync(original, 'utf8'), 'an appended line to be mirrored');
 
+    // The server indexes the mirrored file like one its own claude had written: the chat shows up in the bound project.
+    const { ClaudeSessionSynchronizer } = await load('modules', 'providers', 'list', 'claude', 'claude-session-synchronizer.provider.js');
+    const indexer = new ClaudeSessionSynchronizer();
+    indexer.claudeHome = serverHome;
+    await indexer.synchronizeFile(mirrored);
+    const row = db.sessionsDb.getSessionById('s1');
+    assert.equal(row.project_path, fs.realpathSync(cwd));
+    assert.equal(row.jsonl_path, mirrored);
+
     // A custom provider's model keeps its own upstream and key.
     seen.length = 0;
     const second = await turn(id, { cwd, env: { ANTHROPIC_BASE_URL: `http://127.0.0.1:${upstreamPort}/custom`, ANTHROPIC_API_KEY: 'custom-key' } });
@@ -229,4 +238,28 @@ test('a computer whose directory is missing reports why, instead of hanging', as
     const exited = new Promise((resolve) => proc.on('exit', resolve));
     assert.match((await error).message, /cannot start claude/);
     await exited;
+});
+
+test('adding a project folder of the computer registers it as a project, Windows path and all', async () => {
+    const { projectsDb } = await load('modules', 'database', 'repositories', 'projects.db.js');
+    const { id } = await api('POST', '/api/runners', { name: 'Windows PC' });
+    const res = await api('POST', `/api/runners/${id}/projects`, { path: 'C:\\Users\\me\\code\\app\\' });
+    assert.equal(res.project.custom_project_name, 'app');
+    assert.equal(res.project.project_path, 'C:\\Users\\me\\code\\app');
+    assert.equal(runnerService.forCwd('c:/users/me/code/app/src')?.id, id, 'drive letter case and slash style do not matter');
+    assert.ok(projectsDb.getProjectPath('C:\\Users\\me\\code\\app'));
+    assert.deepEqual((await api('DELETE', `/api/runners/${id}/projects`, { path: 'C:\\Users\\me\\code\\app' })).projects, []);
+    assert.equal((await fetch(`${base}/api/runners/nope/projects`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"path":"/x"}' })).status, 404);
+});
+
+// The installed app is not the patched source, so check that the overlay wires the module in.
+test('the server mounts the runner, its upgrade hook and the Computers page, and each Claude turn asks the runner first', async () => {
+    const dir = new URL('../overlay/dist-server/server/', import.meta.url);
+    const index = await readFile(new URL('index.js', dir), 'utf8');
+    assert.match(index, /app\.use\('\/api\/runners', authenticateToken, parseAuthenticatedBody, runnerApiRoutes\)/);
+    assert.match(index, /app\.use\('\/runner', runnerPublicRoutes\)/);
+    assert.match(index, /interceptUpgrade\(server, runnerUpgrade\)/);
+    assert.match(index, /modules\/runner\/computers\.html/);
+    const turn = await readFile(new URL('modules/providers/list/claude/claude-runtime.provider.js', dir), 'utf8');
+    assert.ok(turn.indexOf('sdkOptions.mcpServers = mcpServers') < turn.indexOf('runnerService.attach(sdkOptions, options.cwd)'), 'attach runs after the MCP servers are set, so it can drop them');
 });

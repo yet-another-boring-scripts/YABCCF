@@ -1,0 +1,9 @@
+Run Claude Code on your own computer from your YABCCF server.
+
+1. Download the file for your system (`yabccf-runner-windows-amd64.exe` for most Windows PCs).
+2. Run it. It asks for the server address and a token (YABCCF → `/computers` → Add a computer).
+3. `yabccf-runner install` starts it when you sign in; `yabccf-runner doctor` checks the setup.
+
+The computer talks to your server only. Claude itself is downloaded from your server, and every model call goes through it.
+Details and limits: [docs/runner.md](https://github.com/yet-another-boring-scripts/YABCCF/blob/main/docs/runner.md).
+The builds are not signed; Windows SmartScreen may ask you to confirm.

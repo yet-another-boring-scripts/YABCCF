@@ -32,6 +32,14 @@ server is added to the list. The same script works without the client: set `YABC
 `YABCCF_ADMIN_PASS` (8+ characters) and pipe it into `sh -s` over `ssh`. Install needs the system `ssh`, so it is not
 offered on Android.
 
+## Claude Code on your own computer
+
+The **runner** lets the web interface drive the real `claude` on *your* computer, with native access to its files, git and
+tools, while the server keeps the interface and your Claude login. The computer talks only to your server: every model call
+is tunnelled through it, so it works where Anthropic is blocked. Download `yabccf-runner` from the
+[releases](https://github.com/yet-another-boring-scripts/YABCCF/releases?q=runner), add the computer at `/computers` on your
+server, and add a project folder. How it works, what runs where and the limits are in [docs/runner.md](docs/runner.md).
+
 ## Cheaper Claude Code
 
 The fork runs [yabtsp](https://github.com/yet-another-boring-scripts/yabtsp) (Yet Another Boring Token Shortening

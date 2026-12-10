@@ -26,7 +26,7 @@ readline.createInterface({ input: process.stdin }).on('line', async (line) => {
     const text = await res.text();
     const dir = path.join(process.env.CLAUDE_CONFIG_DIR, 'projects', process.cwd().replace(/[^a-zA-Z0-9]/g, '-'));
     fs.mkdirSync(dir, { recursive: true });
-    fs.appendFileSync(path.join(dir, 's1.jsonl'), `${JSON.stringify({ type: 'assistant', cwd: process.cwd(), text })}\n`);
+    fs.appendFileSync(path.join(dir, 's1.jsonl'), `${JSON.stringify({ type: 'user', sessionId: 's1', cwd: process.cwd(), timestamp: new Date().toISOString(), message: { role: 'user', content: m.text } })}\n`);
     out({
         type: 'result', status: res.status, text, cwd: process.cwd(), args: process.argv.slice(2),
         baseUrl: process.env.ANTHROPIC_BASE_URL, token: process.env.ANTHROPIC_AUTH_TOKEN, apiKey: process.env.ANTHROPIC_API_KEY || null,
