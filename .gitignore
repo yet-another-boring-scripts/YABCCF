@@ -16,3 +16,4 @@ client/src-tauri/target/
 runner/dist/
 .idea/
 .vscode/
+src/bundle.pretty.js
