@@ -2011,6 +2011,42 @@ test('bot: the "/" menu lists every command; admins see two more', async () => {
     assert.ok(sets.some((c) => c.params.scope?.chat_id === 9600 && names(c).includes('admin') && names(c).includes('verify')));
 });
 
+test('bot: /menu opens sections in place, a button runs the command, the bottom button is pinned once', async () => {
+    const w = world({ REF_ON: '0' });
+    await w.say(9700, '/owner letmein');
+    await w.bot.prepare();
+    await w.say(9701, '/start');
+    const pins = () => w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 9701 && c.params.reply_markup?.keyboard);
+    assert.equal(pins().length, 1);
+    assert.equal(pins()[0].params.reply_markup.keyboard[0][0].text, '📋 Меню');
+
+    // the pinned button is a plain text: it opens the menu, and does not pin a second time
+    await w.say(9701, '📋 Меню');
+    assert.equal(pins().length, 1);
+    assert.deepEqual(w.buttons(9701).filter((b) => b.startsWith('nav:')), ['nav:keys', 'nav:tiers', 'nav:bonus', 'nav:info']);
+    assert.ok(!w.buttons(9701).includes('go:admin'));
+
+    // a section edits the message it was pressed on; the invite buttons are hidden while the program is off
+    w.calls.length = 0;
+    w.state.uid += 1;
+    await w.bot.handle({ update_id: w.state.uid, callback_query: { id: 'n1', from: { id: 9701, username: 'u9701', first_name: 'N' }, data: 'nav:bonus', message: { message_id: 77, chat: { id: 9701 } } } });
+    const edit = w.calls.find((c) => c.method === 'editMessageText');
+    assert.equal(edit.params.message_id, 77);
+    const data = edit.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(data.includes('go:byok') && data.includes('go:reg') && data.includes('nav:home'));
+    assert.ok(!data.includes('go:ref') && !data.includes('go:top'));
+
+    // a section button runs the command; a name outside the sections (an admin command) does not
+    assert.match(await w.press(9701, 'go:me'), /Ключа ещё нет/);
+    const before = w.calls.length;
+    await w.press(9701, 'go:verify');
+    assert.equal(w.calls.slice(before).filter((c) => c.method === 'sendMessage').length, 0);
+
+    // the owner gets the admin button
+    await w.say(9700, '/menu');
+    assert.ok(w.buttons(9700).includes('go:admin'));
+});
+
 test('bot: English for a person whose Telegram is not Russian; /lang switches both ways, also before the subscription gate', async () => {
     const w = world({ REQUIRED_CHANNELS: '@news' });
     await w.bot.prepare();
@@ -2134,7 +2170,7 @@ test('bot: rich messages go out with sendRichMessage, a refusal falls back to th
     const rich = (chat) => w.calls.filter((c) => c.method === 'sendRichMessage' && c.params.chat_id === chat);
     await w.say(9950, '/start');
     assert.equal(rich(9950).length, 1);
-    assert.equal(w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 9950).length, 0);
+    assert.equal(w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === 9950 && !c.params.reply_markup.keyboard).length, 0); // only the pinned menu button is plain
     assert.match(rich(9950)[0].params.rich_message.html, /^<p>.*<b>.*<\/b>/s);
     assert.ok(rich(9950)[0].params.reply_markup.inline_keyboard.length > 3);
     await w.say(9950, '/key');

@@ -264,7 +264,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
 
     // The list behind the "/" button next to the input field (and the menu button on the left): every command of the bot, in plain words.
     const COMMANDS = [
-        ['start', 'Что умеет бот', 'What the bot does'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
+        ['start', 'Что умеет бот', 'What the bot does'], ['menu', 'Меню со всеми разделами', 'Menu with every section'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
         ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['reg', 'Аккаунт за бонус', 'Register an account for a bonus'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
@@ -401,9 +401,44 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             [button(t('✅ Чекин', '✅ Check-in'), 'menu:checkin'), button(t('⬆️ Тиры', '⬆️ Tiers'), 'menu:tiers')],
             [button(t('💎 Безлимит', '💎 Unlimited'), 'menu:buy'), config.refOn ? button(t('🤝 Пригласить', '🤝 Invite'), 'menu:ref') : button(t('🔒 Приватность', '🔒 Privacy'), 'menu:privacy')], // the invite button exists only while the program is on
             [button(t('🔌 Свой ключ', '🔌 My own key'), 'menu:byok'), button(t('📡 Статус API', '📡 API status'), 'menu:status')],
-            [button('🌐 Язык / Language', 'menu:lang')],
+            [button('🌐 Язык / Language', 'menu:lang'), button(t('📋 Все разделы', '📋 All sections'), 'nav:home')],
         ];
     };
+
+    // The big menu: /menu (and the "📋 Меню" button under the input field) shows sections; a section replaces the same message, a button inside runs the command.
+    const NAV = [
+        ['keys', '🔑', 'Ключ и баланс', 'Key and balance', [['key', '🔑'], ['newkey', '🔄'], ['me', '📊'], ['checkin', '✅']]],
+        ['tiers', '⬆️', 'Тиры и оплата', 'Tiers and payment', [['tiers', '⬆️'], ['buy', '💎'], ['apply', '📝'], ['strict', '🛡']]],
+        ['bonus', '🎁', 'Бонусы и свои ключи', 'Bonuses and own keys', [['byok', '🔌'], ['reg', '🎟'], ['promo', '🔥'], ['boost', '🚀'], ['github', '🐙'], ['ref', '🤝'], ['top', '🏆']]],
+        ['info', 'ℹ️', 'Инфо', 'Info', [['status', '📡'], ['privacy', '🔒'], ['terms', '📄'], ['paysupport', '💬'], ['lang', '🌐'], ['forget', '🗑']]],
+    ];
+    const navScreen = (p, id) => {
+        const t = L(p);
+        const live = new Map(shown(COMMANDS, isEn(p)).map((c) => [c.command, c.description])); // the same filter as the "/" list: no invite button while the program is off
+        const section = NAV.find((item) => item[0] === id);
+        if (section) return { text: `${section[1]} <b>${t(section[2], section[3])}</b>`, rows: [...section[4].filter(([name]) => live.has(name)).map(([name, icon]) => [button(`${icon} ${live.get(name)}`, `go:${name}`)]), [button(t('◀️ Меню', '◀️ Menu'), 'nav:home')]] };
+        const cells = NAV.map(([sid, icon, ru, english]) => button(`${icon} ${t(ru, english)}`, `nav:${sid}`));
+        const rows = [];
+        for (let i = 0; i < cells.length; i += 2) rows.push(cells.slice(i, i + 2));
+        if (admin.isAdmin(p.tg_id)) rows.push([button(t('🛠 Панель админа', '🛠 Admin panel'), 'go:admin')]);
+        return { text: t('📋 <b>Меню</b>\nВыбери раздел. Команды тоже работают: кнопка «/» рядом с полем ввода.', '📋 <b>Menu</b>\nPick a section. Commands work too: the "/" button next to the input field.'), rows };
+    };
+    async function openNav(p, id, query) {
+        const { text, rows } = navScreen(p, id);
+        const params = { chat_id: p.tg_id, text, parse_mode: 'HTML', reply_markup: { inline_keyboard: rows } };
+        if (query?.message) {
+            try { return await tg('editMessageText', { ...params, message_id: query.message.message_id }); }
+            catch (error) { if (/not modified/.test(error.message)) return undefined; } // anything else (an old or deleted message): a fresh one below
+        }
+        return tg('sendMessage', params);
+    }
+    // One persistent button under the input field, sent once per person; its text arrives as a plain message (see onMessage).
+    async function pinMenuButton(p) {
+        if (store.kv.get(`kb:${p.tg_id}`)) return;
+        store.kv.set(`kb:${p.tg_id}`, '1');
+        const t = L(p);
+        await tg('sendMessage', { chat_id: p.tg_id, text: t('👇 Кнопка «Меню» теперь всегда под рукой.', '👇 The "Menu" button is always at hand now.'), reply_markup: { keyboard: [[{ text: t('📋 Меню', '📋 Menu') }]], resize_keyboard: true, is_persistent: true } }).catch((error) => log.warn?.(`menu button ${p.tg_id}: ${error.message}`));
+    }
     const tierLines = (en = false) => {
         const t = (ru, english) => (en ? english : ru);
         const f = (n) => fmt(n, en);
@@ -425,6 +460,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     };
 
     async function start(p) {
+        await pinMenuButton(p);
         const t = L(p), en = isEn(p);
         const reserveNote = bots.reserve && viaOf(p.tg_id) === 'reserve' ? [t(`🔁 <b>Этот бот резервный</b>, на случай сноса предыдущего бота.${mainDead() ? ' Основной сейчас не отвечает, поэтому работаю я.' : ''} Переходите в новый бот по кнопке ниже${names.main ? ` (@${esc(names.main)})` : ''}.`, `🔁 <b>This is the reserve bot</b>, in case the previous bot is taken down.${mainDead() ? ' The main bot does not answer now, so I am working in its place.' : ''} Please move to the new bot with the button below${names.main ? ` (@${esc(names.main)})` : ''}.`), ''] : [];
         await say(p.tg_id, [...reserveNote, t(`Бесплатные и платные API-ключи для модели <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`, `Free and paid API keys for the model <b>${esc(publicName(config.modelId))}</b> (OpenAI Responses API).`), '', tierLines(en), '', t('Начни с /key: ключ и пробные токены выдаются сразу.', 'Start with /key: the key and trial tokens are issued at once.'), '', t('Конфиденциальность и данные: /privacy · условия: /terms · оплата и возвраты: /paysupport · удалить мои данные: /forget · язык: /lang', 'Privacy and data: /privacy · terms: /terms · payments and refunds: /paysupport · delete my data: /forget · language: /lang'), ...(config.siteUrl ? ['', t(`🌐 Сайт: ${config.siteUrl}/ (оплата рублями, ключ = вход)`, `🌐 Website: ${config.siteUrl}/ (pay in roubles, the key is the login)`)] : []), ...(admin.isAdmin(p.tg_id) ? ['', t('/admin: панель админа', '/admin: the admin panel')] : [])].join('\n'), menu);
@@ -1617,6 +1653,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
         '/start': (p) => start(p), '/help': (p) => start(p),
+        '/menu': async (p) => { await pinMenuButton(p); return openNav(p, 'home'); },
         '/key': (p) => keyCommand(p, false), '/newkey': (p) => keyCommand(p, true),
         '/me': (p) => meCommand(p), '/usage': (p) => meCommand(p),
         '/checkin': (p) => checkinCommand(p),
@@ -1671,6 +1708,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (await mustSubscribe(p)) return;
         if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p), reg: () => regCommand(p, '/reg') }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
+        if (kind === 'nav') return openNav(p, a, query);
+        if (kind === 'go' && (a === 'admin' ? admin.isAdmin(p.tg_id) : NAV.some((item) => item[4].some(([name]) => name === a)))) {
+            store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // like a typed command: it leaves an open form
+            admin.clearAwait(p.tg_id);
+            return commands[`/${a}`]?.(p, `/${a}`);
+        }
         if (kind === 'byok') return byok.callback(p, a, b);
         if (kind === 'up' && a === '2') return tier2(p);
         if (kind === 'apply' && FORMS[a]) return startForm(p, Number(a));
@@ -1683,7 +1726,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const p = touch(message.from);
         if (store.kv.get(`blocked:${p.tg_id}`)) store.run('DELETE FROM kv WHERE key = ?', `blocked:${p.tg_id}`);
         const text = (message.text ?? '').trim();
-        const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : null;
+        const command = text.startsWith('/') ? text.split(/[\s@]/)[0].toLowerCase() : /^📋 (Меню|Menu)$/.test(text) ? '/menu' : null;
         const invited = !known && command === '/start' && registerReferral(p, text.split(/\s+/)[1]);
         const session = store.one('SELECT * FROM sessions WHERE tg_id = ?', p.tg_id);
         if (p.banned && !admin.isAdmin(p.tg_id)) return say(p.tg_id, L(p)('Доступ закрыт администратором.', 'Access was closed by the administrator.'));
