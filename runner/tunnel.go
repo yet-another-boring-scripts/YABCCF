@@ -20,7 +20,7 @@ import (
 // One loopback port serves two things for the claude we start:
 //   - /p/<process>/...  the model API. The request goes to the server, which forwards it; the answer streams back.
 //   - CONNECT           HTTPS_PROXY for everything else claude or its tools do. Anthropic's own hosts (and the
-//     telemetry services claude knows) are refused here, so even a setting we missed cannot reach them.
+//     telemetry services claude knows) are relayed through the server instead of dialled from here.
 var blockedSuffixes = []string{"anthropic.com", "claude.ai", "claude.com", "statsig.com", "statsigapi.net", "sentry.io", "datadoghq.com"}
 
 var blockedCount atomic.Int64
@@ -60,7 +60,7 @@ func firstEnv(keys ...string) string {
 func (r *Runner) handle(w http.ResponseWriter, q *http.Request, upstreamProxy string) {
 	switch {
 	case q.Method == http.MethodConnect:
-		connect(w, q, upstreamProxy)
+		r.connect(w, q, upstreamProxy)
 	case strings.HasPrefix(q.URL.Path, "/p/") && q.URL.Host == "":
 		r.api(w, q)
 	default:
@@ -148,15 +148,13 @@ func (r *Runner) api(w http.ResponseWriter, q *http.Request) {
 	}
 }
 
-func connect(w http.ResponseWriter, q *http.Request, upstreamProxy string) {
+func (r *Runner) connect(w http.ResponseWriter, q *http.Request, upstreamProxy string) {
 	host, _, err := net.SplitHostPort(q.Host)
 	if err != nil {
 		host = q.Host
 	}
 	if blocked(host) {
-		blockedCount.Add(1)
-		log.Printf("refused a connection to %s (this computer must not reach it)", q.Host)
-		http.Error(w, "blocked by yabccf-runner", http.StatusForbidden)
+		r.relay(w, q)
 		return
 	}
 	dst, err := dial(q.Host, upstreamProxy)
@@ -206,4 +204,67 @@ func dial(addr, proxy string) (net.Conn, error) {
 		return nil, fmt.Errorf("the proxy refused %s", addr)
 	}
 	return c, nil
+}
+
+// relay carries a CONNECT to one of Anthropic's hosts through the server, which opens the socket there. Nothing from this
+// computer ever leaves toward those hosts, not even through its own proxy.
+func (r *Runner) relay(w http.ResponseWriter, q *http.Request) {
+	rid := newID()
+	ch := make(chan Msg, 256)
+	r.mu.Lock()
+	r.reqs[rid] = ch
+	r.mu.Unlock()
+	defer func() {
+		r.mu.Lock()
+		delete(r.reqs, rid)
+		r.mu.Unlock()
+	}()
+	blockedCount.Add(1)
+	r.send(map[string]any{"t": "cn", "rid": rid, "host": q.Host})
+	select {
+	case m := <-ch:
+		if m.T != "res" || m.Status != 200 {
+			log.Printf("the server would not relay %s", q.Host)
+			http.Error(w, "relay refused", http.StatusBadGateway)
+			return
+		}
+	case <-time.After(30 * time.Second):
+		r.send(map[string]any{"t": "cx", "rid": rid})
+		http.Error(w, "relay timeout", http.StatusGatewayTimeout)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		r.send(map[string]any{"t": "cx", "rid": rid})
+		http.Error(w, "cannot hijack", http.StatusInternalServerError)
+		return
+	}
+	src, _, err := hj.Hijack()
+	if err != nil {
+		r.send(map[string]any{"t": "cx", "rid": rid})
+		return
+	}
+	defer src.Close()
+	_, _ = src.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
+	go func() {
+		buf := make([]byte, 32*1024)
+		for {
+			n, err := src.Read(buf)
+			if n > 0 {
+				r.send(map[string]any{"t": "cd", "rid": rid, "d": base64.StdEncoding.EncodeToString(buf[:n])})
+			}
+			if err != nil {
+				r.send(map[string]any{"t": "cx", "rid": rid})
+				return
+			}
+		}
+	}()
+	for m := range ch {
+		if m.T == "end" {
+			return
+		}
+		if b, err := base64.StdEncoding.DecodeString(m.D); err == nil {
+			_, _ = src.Write(b)
+		}
+	}
 }

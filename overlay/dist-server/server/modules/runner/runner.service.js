@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import os from 'node:os';
+import net from 'node:net';
 import path from 'node:path';
 import { PassThrough, Writable } from 'node:stream';
 import { WebSocketServer } from 'ws';
@@ -110,6 +111,22 @@ async function forward(conn, m) {
     }
 }
 
+/** Anthropic's own hosts are never dialled from the PC: its CONNECT for them is relayed here and this server opens the socket. */
+const RELAY_HOSTS = /(^|\.)(anthropic\.com|claude\.ai|claude\.com|statsig\.com|statsigapi\.net|sentry\.io|datadoghq\.com)$/i;
+function relay(conn, m) {
+    const rid = m.rid;
+    const [host, port] = String(m.host || '').split(':');
+    if (!RELAY_HOSTS.test(host || '') || port !== '443') return frame(conn, { t: 'res', rid, status: 403 });
+    const [th, tp] = (process.env.YABCCF_RUNNER_RELAY_TO || `${host}:443`).split(':'); // the override is for tests
+    const sock = net.connect({ host: th, port: Number(tp), timeout: 30_000 });
+    conn.reqs.set(rid, sock);
+    sock.once('connect', () => { sock.setTimeout(0); frame(conn, { t: 'res', rid, status: 200, headers: {} }); });
+    sock.on('data', (d) => frame(conn, { t: 'chunk', rid, d: b64(d) }));
+    sock.on('close', () => { if (conn.reqs.delete(rid)) frame(conn, { t: 'end', rid }); });
+    sock.on('timeout', () => sock.destroy());
+    sock.on('error', () => { if (!sock.connecting) return; frame(conn, { t: 'res', rid, status: 502 }); });
+}
+
 /** Append-only: a chunk is accepted only at the byte the server already holds, else the runner is told where to resume. */
 function mirror(conn, m) {
     if (!TRANSCRIPT.test(m.rel || '') || m.rel.split('/').includes('..')) return;
@@ -129,6 +146,9 @@ function onMessage(conn, raw) {
     try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'hello') { conn.info = { name: m.name, os: m.os, arch: m.arch, version: m.version, claude: m.claude || null, home: m.home, sep: m.sep }; bus.emit('online', conn.id); return; }
     if (m.t === 'req') return void forward(conn, m);
+    if (m.t === 'cn') return void relay(conn, m);
+    if (m.t === 'cd') return void conn.reqs.get(m.rid)?.write?.(Buffer.from(m.d || '', 'base64'));
+    if (m.t === 'cx') { conn.reqs.get(m.rid)?.end?.(); return; }
     if (m.t === 'abort') { conn.reqs.get(m.rid)?.destroy(); conn.reqs.delete(m.rid); return; }
     if (m.t === 'tr') return void mirror(conn, m);
     const proc = conn.procs.get(m.id);

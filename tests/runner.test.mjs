@@ -6,6 +6,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { copyFile, cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
@@ -49,6 +50,10 @@ const upstream = http.createServer((req, res) => {
     });
 });
 await new Promise((r) => upstream.listen(0, '127.0.0.1', r));
+const relayed = [];   // connections the server opened toward "Anthropic" for the computer
+const echo = net.createServer((c) => { relayed.push(1); c.on('data', (d) => c.write(`relayed:${d}`)); });
+await new Promise((r) => echo.listen(0, '127.0.0.1', r));
+process.env.YABCCF_RUNNER_RELAY_TO = `127.0.0.1:${echo.address().port}`;
 const upstreamPort = upstream.address().port;
 process.env.YABCCF_RUNNER_OAUTH_BASE = `http://127.0.0.1:${upstreamPort}`;
 
@@ -102,7 +107,7 @@ before(() => {
     bin = path.join(root, 'yabccf-runner');
     execFileSync(GO, ['build', '-o', bin, '.'], { cwd: path.join(here, '..', 'runner'), stdio: 'inherit' });
 });
-after(() => { for (const p of runners) p.kill('SIGKILL'); server.closeAllConnections(); server.close(); upstream.closeAllConnections(); upstream.close(); });
+after(() => { for (const p of runners) p.kill('SIGKILL'); server.closeAllConnections(); server.close(); upstream.closeAllConnections(); upstream.close(); echo.close(); });
 
 test('a project on the computer runs claude there, and every model call goes through the server', async () => {
     const { id, token } = await api('POST', '/api/runners', { name: 'Test PC' });
@@ -143,7 +148,8 @@ test('a project on the computer runs claude there, and every model call goes thr
     assert.equal(seen[0].headers['x-api-key'], undefined);
     assert.deepEqual(JSON.parse(seen[0].body), { prompt: 'hi' });
 
-    assert.equal(result.toAnthropic, 403, 'a connection to Anthropic from the computer is refused');
+    assert.equal(result.toAnthropic, '200 relayed:ping', 'a connection to Anthropic is carried by the server, never dialled from the computer');
+    assert.equal(relayed.length, 1, 'the server opened it');
     assert.equal(result.toElsewhere, 200, 'other hosts are not');
 
     // The transcript claude wrote on the computer shows up on the server for the web UI.
@@ -220,7 +226,7 @@ test('without --claude the runner downloads the server\'s claude, and only from 
         await runnerService.bind(id, cwd);
         const { proc, result } = await turn(id, { cwd });
         assert.equal(result.status, 200);
-        assert.equal(result.toAnthropic, 403);
+        assert.equal(result.toAnthropic, '200 relayed:ping');
         proc.kill('SIGKILL');
     } finally {
         registry.close();

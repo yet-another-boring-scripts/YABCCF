@@ -14,8 +14,10 @@ browser ── YABCCF server ══ one WebSocket (outbound from the PC) ══ 
 **The computer never contacts Anthropic.** `claude` there is pointed at a loopback port of the runner
 (`ANTHROPIC_BASE_URL`), the runner hands each model call to the server, and the server forwards it with the server's
 Claude login (or the key of the custom provider the chosen model uses). Telemetry, updates and error reporting are
-switched off, and the runner's own proxy (`HTTPS_PROXY` for `claude` and the tools it starts) refuses connections to
-`anthropic.com`, `claude.ai`, `claude.com` and the telemetry hosts, so a setting that was missed cannot leak either.
+switched off, and the runner's own proxy (`HTTPS_PROXY` for `claude` and the tools it starts) does not dial
+`anthropic.com`, `claude.ai`, `claude.com` or the telemetry hosts: a connection to them is relayed through the server
+(`cn`/`cd`/`cx` frames; the server opens the socket, port 443 and those hosts only), so nothing is ever sent from the
+computer toward Anthropic, not even through its own proxy.
 `claude` itself is downloaded from your server, not from Anthropic. This is for computers where Claude Code does not
 work because the network blocks Anthropic.
 
@@ -84,7 +86,7 @@ computers and project folders.
 ## Tests
 
 `node --test tests/runner.test.mjs` builds the Go runner and drives it with a fake `claude`: the tunnel, the login
-injection, a custom provider's key, the proxy guard (a connection to Anthropic is refused), transcript mirroring and
+injection, a custom provider's key, the proxy relay (a connection to Anthropic is opened by the server, not the computer), transcript mirroring and
 indexing, the download from the server, kill and offline handling. `node tools/runner-live.mjs` does one real turn with
 the real `claude` and the real API; with `RUNNER_STRACE=<file>` it records every `connect()` of the runner and `claude`
 (in the author's run: two, both to `127.0.0.1`).
