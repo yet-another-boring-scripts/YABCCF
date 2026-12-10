@@ -18,7 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { appConfigDb } from '../../../modules/database/index.js';
 import { AppError } from '../../../shared/utils.js';
-import { COMPACTION_MODELS } from './compaction.service.js';
+import { COMPACTION_MODELS, customCompactionTarget } from './compaction.service.js';
 
 const DISABLED_KEY = 'agent_plugins:disabled:v1';
 const OFF_KEY = 'agent_plugins:off:v1'; // '1' = every chat runs without plugins (the "no plugin" baseline of the savings table)
@@ -342,8 +342,8 @@ export const agentPluginsService = {
     compactionConfig,
     bucket,
     async setCompactionModel(model) {
-        if (!COMPACTION_MODELS.includes(model)) {
-            throw new AppError(`model must be one of: ${COMPACTION_MODELS.join(', ')}.`, { code: 'INVALID_COMPACTION_MODEL', statusCode: 400 });
+        if (!COMPACTION_MODELS.includes(model) && !(await customCompactionTarget(model))) {
+            throw new AppError(`model must be one of: ${COMPACTION_MODELS.join(', ')}, or a custom model of this server.`, { code: 'INVALID_COMPACTION_MODEL', statusCode: 400 });
         }
         const current = await call('pack', { cwd: os.homedir(), method: 'GET', path: '/api/state' }, TIMEOUT.status);
         const settings = current.json?.settings;

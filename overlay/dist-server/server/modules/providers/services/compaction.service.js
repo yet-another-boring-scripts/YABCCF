@@ -16,6 +16,29 @@ const MAP_SKIP = new Set(['node_modules', 'dist', 'build', 'target', '__pycache_
 const MAP_LINES = 120;
 const INSTRUCTIONS = `You compact a coding chat so the work can continue in a new session. Write the summary in the language the user writes in. Keep exact names. Cover: the user's goal; every request and task as a numbered list marked done or open; decisions and constraints the user stated; files created or changed, with paths; errors and how they were fixed; the state at the end and the next step. Do not invent anything and do not add advice.`;
 
+/**
+ * A summary model that is one of this server's custom records (say nemotron-3.5-nano): same endpoint and key, spoken in
+ * Anthropic's /v1/messages form, which the OpenAI-style gateways behind such records also serve. Null if there is no such record.
+ */
+export async function customCompactionTarget(id) {
+    if (!id || COMPACTION_MODELS.includes(id)) return null;
+    const { providerModelsService } = await import('./provider-models.service.js'); // late: the provider registry imports this file's callers
+    for (const provider of ['claude', 'codex']) {
+        const env = providerModelsService.getCustomModelRuntimeEnv(provider, id);
+        const base = env?.ANTHROPIC_BASE_URL || env?.OPENAI_BASE_URL;
+        if (!base) continue;
+        return {
+            model: providerModelsService.getUpstreamModelId(provider, id),
+            env: {
+                ANTHROPIC_BASE_URL: base.replace(/\/v1\/?$/, ''), // the SDK appends /v1/messages itself
+                ANTHROPIC_API_KEY: env.ANTHROPIC_API_KEY || env.ANTHROPIC_AUTH_TOKEN || env.OPENAI_API_KEY || null,
+                ANTHROPIC_AUTH_TOKEN: null,
+            },
+        };
+    }
+    return null;
+}
+
 export function resolveCompactionModel(configuredModel) {
     return configuredModel && COMPACTION_MODELS.includes(configuredModel) && configuredModel !== 'auto' ? configuredModel : LIGHTEST_MODEL;
 }
