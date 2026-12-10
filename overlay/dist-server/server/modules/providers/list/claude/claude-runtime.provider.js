@@ -11,6 +11,7 @@
  * - Options mapping between CLI and SDK formats
  * - WebSocket message streaming
  */
+import { runnerService } from '../../../runner/runner.service.js';
 import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -1188,6 +1189,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         if (mcpServers) {
             sdkOptions.mcpServers = mcpServers;
         }
+        // A project bound to one of the user's own computers runs the CLI there (modules/runner); the model calls come back through this server.
+        runnerService.attach(sdkOptions, options.cwd);
         // Makes the CLI echo each message it reads from stdin, at the moment it
         // reads it. For a steered message that echo is the only word on when — and
         // whether — Claude actually took it in; the run loop below drops every
