@@ -28,7 +28,7 @@ import { agentPluginsService } from '../../../../modules/providers/services/agen
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '../../../../shared/utils.js';
-import { contextTokensFromTranscript, projectMap, readTranscriptTail, resolveCompactionModel, summarizeTranscript, withCompactedContext } from '../../../../modules/providers/services/compaction.service.js';
+import { contextTokensFromTranscript, customCompactionTarget, projectMap, readTranscriptTail, resolveCompactionModel, summarizeTranscript, withCompactedContext } from '../../../../modules/providers/services/compaction.service.js';
 import { sessionsDb } from '../../../../modules/database/index.js';
 import { subagentParents } from '../../../../modules/providers/services/subagent-parents.service.js';
 // The notifications module is still JavaScript, and its defaults (`dedupeKey = null`)
@@ -972,13 +972,30 @@ async function compactChatIfOverCap({ sessionId, cwd, customModelEnv }) {
         const contextTokens = contextTokensFromTranscript(readTranscriptTail(transcriptPath));
         if (contextTokens < cap) return null;
         const jsonl = await fs.readFile(transcriptPath, 'utf8');
-        const env = buildClaudeSdkEnv(process.env, customModelEnv || null, model);
-        const summary = await summarizeTranscript({ jsonl, model, cwd, env });
+        // The chosen custom model first; if its endpoint fails (rate limit, down), the built-in one still writes the summary.
+        const custom = await customCompactionTarget(configuredModel);
+        const attempts = [
+            ...(custom ? [{ label: configuredModel, model: custom.model, env: buildClaudeSdkEnv(process.env, custom.env, custom.model) }] : []),
+            { label: model, model, env: buildClaudeSdkEnv(process.env, customModelEnv || null, model) },
+        ];
+        let summary = null;
+        let usedModel = model;
+        for (const [i, attempt] of attempts.entries()) {
+            try {
+                summary = await summarizeTranscript({ jsonl, model: attempt.model, cwd, env: attempt.env });
+                usedModel = attempt.label;
+                break;
+            }
+            catch (error) {
+                if (i === attempts.length - 1) throw error;
+                console.error(`[compaction] ${attempt.label} failed, trying ${attempts[i + 1].label}:`, error?.message || error);
+            }
+        }
         if (!sessionsDb.clearProviderSessionContext(sessionId)) return null;
         sessionHistoryCache.invalidate(sessionId);
         // Subagents are kept only until the chat that started them is compacted; a running one waits for the next compaction.
         await subagentParents.removeChildren(sessionId);
-        return { summary, model, map: projectMap(cwd) };
+        return { summary, model: usedModel, map: projectMap(cwd) };
     }
     catch (error) {
         console.error(`[compaction] session ${sessionId} keeps its context:`, error?.message || error);

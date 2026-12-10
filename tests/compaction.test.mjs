@@ -25,6 +25,16 @@ test('auto and unknown choices use the lightest Claude 5 model', () => {
     assert.equal(svc.resolveCompactionModel('claude-opus-5-5'), 'claude-opus-5-5');
 });
 
+test('a custom record of the server can write the summary: its endpoint and key, asked as /v1/messages', async () => {
+    await writeFile(path.join(dir, 'provider-models.service.js'), `export const providerModelsService = {
+        getCustomModelRuntimeEnv: (p, id) => (p === 'codex' && id === 'nemo' ? { OPENAI_BASE_URL: 'https://gw.example/v1', OPENAI_API_KEY: 'k1' } : null),
+        getUpstreamModelId: (p, id) => id + ':up',
+    };`);
+    assert.equal(await svc.customCompactionTarget('claude-haiku-5-5'), null, 'built-in models are not custom');
+    assert.equal(await svc.customCompactionTarget('no-such-model'), null);
+    assert.deepEqual(await svc.customCompactionTarget('nemo'), { model: 'nemo:up', env: { ANTHROPIC_BASE_URL: 'https://gw.example', ANTHROPIC_API_KEY: 'k1', ANTHROPIC_AUTH_TOKEN: null } });
+});
+
 test('context size is the usage of the last assistant request, skipping a cut first line', () => {
     const jsonl = [
         'ended in the middle of a json line"usage":{"input_tokens":1}',
