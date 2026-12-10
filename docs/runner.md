@@ -59,7 +59,7 @@ everything except Anthropic.
 
 Whoever controls the server (and the token) can run commands on the computer as you: that is the point of the feature.
 Use it with a server you run yourself. The token is stored hashed on the server; delete the computer on `/computers` to
-revoke it. The server talks to the runner over your own HTTPS; use `https://` addresses.
+revoke it. Use an `https://` address, or reach the server through an SSH tunnel (`--server http://127.0.0.1:3001` with a forwarded port is fine): the token and the traffic must not cross a network in clear text.
 
 ## Protocol
 
