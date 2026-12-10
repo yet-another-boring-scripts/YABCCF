@@ -28,7 +28,7 @@ jobs:
         run: |
           npm install
           npx tauri build
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: yabccf-${{ matrix.platform }}
           path: client/src-tauri/target/release/bundle/**/*
@@ -58,7 +58,7 @@ jobs:
           grep -c 'usesCleartextTraffic="true"' "$M"
           python3 tools/android-insets.py
           npx tauri android build --apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: yabccf-android
           path: client/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
