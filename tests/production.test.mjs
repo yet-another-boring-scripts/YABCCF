@@ -276,6 +276,29 @@ test('donated keys: only a provider of the pool, a working key joins all its rec
     }
 });
 
+test('donated keys: a handed-in key leaves the pool after 7 failures in a row, unless the other keys of its record fail too', async () => {
+    const { addDonated, keyFailed, keyWorked } = await load('modules', 'production', 'donated.js');
+    const keysOf = (r) => db.providerModelsDb.getCustomProviderModel('codex', r.recordId).config.apiKey;
+    const make = (id, apiKey) => db.providerModelsDb.createCustomProviderModel('codex', { id, model: id.replace(/#\d+$/, ''), config: { baseUrl: 'http://dr.invalid/v1', apiKey } });
+    const lone = make('dr-a#1', 'OWN-DR-AAAA\nDON-DR-AAAA'), outage = make('dr-b#1', 'OWN-DR-BBBB\nDON-DR-BBBB'), plain = make('dr-c#1', 'OWN-DR-CCCC\nOWN-DR-DDDD');
+    try {
+        addDonated('DON-DR-AAAA', 'dr.invalid'); addDonated('DON-DR-BBBB', 'dr.invalid');
+        for (let i = 0; i < 6; i++) assert.equal(keyFailed('DON-DR-AAAA', ['OWN-DR-AAAA']), false);
+        keyWorked('DON-DR-AAAA'); // one answer in between: the count starts again
+        for (let i = 0; i < 6; i++) assert.equal(keyFailed('DON-DR-AAAA', ['OWN-DR-AAAA']), false);
+        assert.equal(keyFailed('DON-DR-AAAA', ['OWN-DR-AAAA']), true);
+        assert.equal(keysOf(lone), 'OWN-DR-AAAA');
+
+        keyFailed('OWN-DR-BBBB', ['DON-DR-BBBB']); // the other key is down at the same time: the provider is down
+        for (let i = 0; i < 12; i++) assert.equal(keyFailed('DON-DR-BBBB', ['OWN-DR-BBBB']), false);
+        assert.equal(keysOf(outage), 'OWN-DR-BBBB\nDON-DR-BBBB');
+
+        for (let i = 0; i < 12; i++) assert.equal(keyFailed('OWN-DR-CCCC', ['OWN-DR-DDDD']), false); // not a handed-in key: never removed
+        assert.equal(keysOf(plain), 'OWN-DR-CCCC\nOWN-DR-DDDD');
+    }
+    finally { for (const r of [lone, outage, plain]) db.providerModelsDb.deleteCustomProviderModel('codex', r.recordId, ''); }
+});
+
 test('model groups: create, fill, assign, delete', async () => {
     assert.equal((await admin('POST', '/groups', { name: '' })).status, 400);
     assert.equal((await admin('POST', '/groups', { name: 'g', items: [{ provider: 'Bad Name', modelId: '*' }] })).status, 400);
@@ -2736,12 +2759,15 @@ test('bot: "register an account for a bonus": the key is checked, then paid at t
     await w.bot.tick();
     assert.equal(await balance(), start + 1_000_000 + 2250); // the same tokens are not paid twice
 
+    used(60_000_000); // the share grows with what the key has carried: 75% up to 50M, 100% after
+    await w.bot.tick();
+    assert.equal(await balance(), start + 1_000_000 + 2250 + 47_497_750);
     w.state.clock += 3600_000; // an hour of a working key
     await w.bot.tick();
-    assert.equal(await balance(), start + 1_000_000 + 2250 + 20_833);
+    assert.equal(await balance(), start + 1_000_000 + 2250 + 47_497_750 + 20_833);
     w.state.donate.alive = false; // the key stops answering: the hour is not paid
     w.state.clock += 3600_000;
     await w.bot.tick();
-    assert.equal(await balance(), start + 1_000_000 + 2250 + 20_833);
+    assert.equal(await balance(), start + 1_000_000 + 2250 + 47_497_750 + 20_833);
     assert.match(await w.say(id, '/reg'), /⚠️/);
 });

@@ -6,7 +6,7 @@ import { apiKeysDb, providerModelsDb } from '../database/index.js';
 import { coolDown, isCooling, keysToTry, splitKeys } from '../providers/services/key-list.js';
 import { killKey, onUpstreamError } from './gateway-plugins.js';
 import { chatToResponses, responsesToChat, streamResponsesToChat } from './chat-responses.js';
-import { noteKeyUse } from '../production/donated.js';
+import { keyFailed, keyWorked, noteKeyUse } from '../production/donated.js';
 import { addExtraUsage, addUsage, allowanceFor, balanceOf, extraUsageToday, isAdmin, isProductionMode, limitsFor, modelAllowed, noteIp, noteSpeed, poolUsageToday, spendBalance, usageToday } from '../production/production.db.js';
 
 // YABCCF's own API for other programs. A key from Settings → API keys (ck_...) opens it, and each request is sent to a
@@ -367,6 +367,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
             if (controller.signal.aborted) return;
             console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
             logError(req, 'upstream-unreachable', { record: record.modelId, key: keyTag(key), message: error.message });
+            keyFailed(key, splitKeys(record.config.apiKey).filter((other) => other !== key));
             chill(record);
             coolDown(key, 30_000);
             lose();
@@ -376,6 +377,8 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
         finally { clearTimeout(timer); }
         if (upstream.status >= 500) chill(record);
         else down.delete(record.recordId); // it answered: back in
+        if (upstream.ok) keyWorked(key);
+        else if (upstream.status === 401 || upstream.status === 402 || upstream.status === 403 || upstream.status >= 500) keyFailed(key, splitKeys(record.config.apiKey).filter((other) => other !== key));
         let refused = false;
         if (!upstream.ok) {
             errorText = await upstream.text().catch(() => '');

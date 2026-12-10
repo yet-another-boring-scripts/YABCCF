@@ -1077,6 +1077,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         store.run('INSERT INTO donations (tg_id, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?)', p.tg_id, host, hash, now(), now());
         return { host, first: config.donateFirst, daily: config.donateDaily, share: config.donateShare };
     }
+    // The more has passed through a key, the bigger the share for the next tokens: the base share, +25 points after 50M carried, +50 after 500M.
+    const shareOver = (from, to) => [0, 50_000_000, 500_000_000, Infinity].slice(0, 3).reduce((sum, edge, i, edges) => sum + Math.max(0, Math.min(to, edges[i + 1] ?? Infinity) - Math.max(from, edge)) * (config.donateShare + i * 0.25), 0);
     const donations = (id) => store.all('SELECT * FROM donations WHERE tg_id = ? ORDER BY id', id);
     async function regCommand(p, text, message) {
         const t = L(p), f = (n) => fmt(n, isEn(p));
@@ -1085,8 +1087,8 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const [, number, secret] = text.trim().split(/\s+/);
         const hosts = await donateHosts().catch(() => null);
         if (!hosts) return say(p.tg_id, t('Сервер сейчас не отвечает, попробуй позже.', 'The server does not answer now, try later.'), menu);
-        const rules = t(`🧾 <b>Зарегистрируй аккаунт за бонус</b>\nЗарегистрируйся у провайдера по ссылке и пришли ключ, который он выдал. Если ключ работает, он попадает в наш общий пул, а тебе:\n• +${f(config.donateFirst)} токенов, когда по ключу пройдёт первый запрос любого пользователя;\n• +${f(config.donateDaily)} токенов за каждые сутки, пока ключ работает (даже без запросов);\n• ${Math.round(config.donateShare * 100)}% всех токенов, что пройдут через ключ.`,
-            `🧾 <b>Register an account for a bonus</b>\nRegister at a provider through the link and send the key it gives you. If the key works it joins our shared pool, and you get:\n• +${f(config.donateFirst)} tokens when the first request of any user passes through the key;\n• +${f(config.donateDaily)} tokens for every day the key works (idle too);\n• ${Math.round(config.donateShare * 100)}% of all tokens that pass through the key.`);
+        const rules = t(`🧾 <b>Зарегистрируй аккаунт за бонус</b>\nЗарегистрируйся у провайдера по ссылке и пришли ключ, который он выдал. Если ключ работает, он попадает в наш общий пул, а тебе:\n• +${f(config.donateFirst)} токенов, когда по ключу пройдёт первый запрос любого пользователя;\n• +${f(config.donateDaily)} токенов за каждые сутки, пока ключ работает (даже без запросов);\n• ${Math.round(config.donateShare * 100)}% всех токенов, что пройдут через ключ; чем больше через него прошло, тем выше доля: после 50 млн +25 пунктов, после 500 млн +50.`,
+            `🧾 <b>Register an account for a bonus</b>\nRegister at a provider through the link and send the key it gives you. If the key works it joins our shared pool, and you get:\n• +${f(config.donateFirst)} tokens when the first request of any user passes through the key;\n• +${f(config.donateDaily)} tokens for every day the key works (idle too);\n• ${Math.round(config.donateShare * 100)}% of all tokens that pass through the key; the more has passed, the higher the share: +25 points after 50M, +50 after 500M.`);
         if (!number) {
             const list = hosts.map((entry, i) => `${i + 1}. <code>${esc(entry.host)}</code>${entry.ref ? ` · <a href="${esc(entry.ref)}">${t('регистрация', 'register')}</a>` : ''}`).join('\n');
             const mine = donations(p.tg_id).map((row) => `• <code>${esc(row.host)}</code> · ${row.alive ? '✅' : '⚠️'} · +${f(row.earned)}`).join('\n');
@@ -1111,7 +1113,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             let owed = row.frac, first = 0;
             if (usage) {
                 if (!row.first_paid && usage.tokens > 0) { owed += config.donateFirst; first = 1; }
-                owed += Math.max(0, usage.tokens - row.seen_tokens) * config.donateShare;
+                owed += shareOver(row.seen_tokens, usage.tokens);
             }
             let alive = row.alive, checked = row.checked;
             if (row.checked <= now() - 3600_000) {
@@ -1123,6 +1125,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             }
             const pay = Math.floor(owed);
             store.run('UPDATE donations SET first_paid = first_paid OR ?, seen_tokens = ?, frac = ?, earned = earned + ?, alive = ?, checked = ? WHERE id = ?', first, usage ? Math.max(usage.tokens, row.seen_tokens) : row.seen_tokens, owed - pay, pay, alive, checked, row.id);
+            if (row.alive && !alive && usage && !usage.present) await notify(row.tg_id, L(row)(`Твой ключ (${esc(row.host)}) отлетел: он выдал много ошибок подряд, и я убрал его из пула. Бонус за него больше не копится. Сдать новый: /reg`, `Your key (${esc(row.host)}) was dropped: it failed too many times in a row and I took it out of the pool. No more bonus accrues for it. Hand in a new one: /reg`));
             if (pay <= 0) return;
             queueTokens(row.tg_id, { add: pay });
             await flush(row.tg_id).catch((error) => log.error?.(`donation flush ${row.tg_id}: ${error.message}`)); // the tick retries what failed
