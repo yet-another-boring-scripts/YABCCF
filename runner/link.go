@@ -36,6 +36,10 @@ type Msg struct {
 	Err     string            `json:"err"`
 	Rel     string            `json:"rel"`
 	Size    int64             `json:"size"`
+	Op      string            `json:"op"`
+	Root    string            `json:"root"`
+	Path    string            `json:"path"`
+	Content string            `json:"content"`
 }
 
 var errUnauthorized = errors.New("the server refused the token")
@@ -213,6 +217,8 @@ func (r *Runner) session(ctx context.Context) error {
 			if ch != nil {
 				ch <- m
 			}
+		case "fs":
+			r.fs(m)
 		case "tr-at":
 			r.sync.at(m)
 		}

@@ -34,7 +34,7 @@ const load = async (...parts) => import(pathToFileURL(path.join(root, 'server', 
 const db = await load('modules', 'database', 'index.js');
 await db.initializeDatabase();
 const { runnerService, upgrade } = await load('modules', 'runner', 'runner.service.js');
-const { runnerApiRoutes, runnerPublicRoutes } = await load('modules', 'runner', 'runner.routes.js');
+const { runnerApiRoutes, runnerFileRoutes, runnerPublicRoutes } = await load('modules', 'runner', 'runner.routes.js');
 const express = (await import(pathToFileURL(path.join(APP, 'node_modules', 'express', 'index.js')).href)).default;
 const { default: WebSocket } = await import(pathToFileURL(path.join(APP, 'node_modules', 'ws', 'wrapper.mjs')).href);
 
@@ -61,6 +61,7 @@ const app = express();
 app.use(express.json());
 app.use('/api/runners', runnerApiRoutes);
 app.use('/runner', runnerPublicRoutes);
+app.use('/api/file-tree', runnerFileRoutes);
 const server = http.createServer(app);
 server.on('upgrade', (req, socket, head) => { if (!upgrade(req, socket, head)) socket.destroy(); });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -269,4 +270,38 @@ test('the server mounts the runner, its upgrade hook and the Computers page, and
     assert.match(index, /modules\/runner\/computers\.html/);
     const turn = await readFile(new URL('modules/providers/list/claude/claude-runtime.provider.js', dir), 'utf8');
     assert.ok(turn.indexOf('sdkOptions.mcpServers = mcpServers') < turn.indexOf('runnerService.attach(sdkOptions, options.cwd)'), 'attach runs after the MCP servers are set, so it can drop them');
+});
+
+test('the file browser lists, reads and saves the files of a project that lives on the computer, and nothing outside it', async () => {
+    const { id, token } = await api('POST', '/api/runners', { name: 'Files PC' });
+    await startRunner(token, ['--claude', path.join(here, 'fixtures', 'fake-claude.mjs')]);
+    await online(id);
+    const dir = path.join(root, 'pc-files');
+    await mkdir(path.join(dir, 'src'), { recursive: true });
+    await mkdir(path.join(dir, 'node_modules', 'x'), { recursive: true });
+    await writeFile(path.join(dir, 'hello.txt'), 'héllo');
+    await writeFile(path.join(dir, 'src', 'a.js'), 'let a');
+    await writeFile(path.join(root, 'secret.txt'), 'outside');
+    const { project } = await api('POST', `/api/runners/${id}/projects`, { path: dir });
+    const pid = project.projectId ?? project.project_id;
+    const f = (u, init) => fetch(`${base}/api/file-tree/projects/${pid}${u}`, init);
+
+    const tree = await (await f('/files')).json();
+    assert.deepEqual(tree.map((n) => [n.name, n.type]), [['src', 'directory'], ['hello.txt', 'file']], 'folders first, node_modules left out');
+    assert.equal(tree[0].children[0].name, 'a.js');
+    assert.deepEqual(await (await f(`/file?filePath=${encodeURIComponent('hello.txt')}`)).json(), { content: 'héllo', path: path.join(dir, 'hello.txt') });
+    assert.equal(await (await f(`/files/content?path=${encodeURIComponent(path.join(dir, 'src', 'a.js'))}`)).text(), 'let a');
+
+    const put = await f('/file', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filePath: 'hello.txt', content: 'changed' }) });
+    assert.equal((await put.json()).success, true);
+    assert.equal(fs.readFileSync(path.join(dir, 'hello.txt'), 'utf8'), 'changed', 'written on the computer');
+
+    const out = await f(`/file?filePath=${encodeURIComponent('../secret.txt')}`);
+    assert.equal(out.status, 403, 'a path outside the project is refused');
+    const outW = await f('/file', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ filePath: path.join(root, 'secret.txt'), content: 'x' }) });
+    assert.equal(outW.status, 403);
+    assert.equal(fs.readFileSync(path.join(root, 'secret.txt'), 'utf8'), 'outside');
+
+    assert.equal((await f('/files', { method: 'DELETE' })).status, 501, 'not offered, and not done on the server disk either');
+    assert.equal((await fetch(`${base}/api/file-tree/projects/no-such/files`)).status, 404, 'other projects fall through to the stock routes');
 });

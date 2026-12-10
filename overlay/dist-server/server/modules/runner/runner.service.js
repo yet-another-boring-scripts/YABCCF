@@ -127,6 +127,22 @@ function relay(conn, m) {
     sock.on('error', () => { if (!sock.connecting) return; frame(conn, { t: 'res', rid, status: 502 }); });
 }
 
+/** One file-browser operation on the computer ("fs" frame, answered by "fsr"). */
+function fsCall(conn, params) {
+    return new Promise((resolve, reject) => {
+        const rid = crypto.randomUUID();
+        const finish = (m) => {
+            clearTimeout(timer);
+            conn.fs.delete(rid);
+            if (m.error) reject(Object.assign(new Error(m.error), { status: m.status || 500 }));
+            else resolve(m.data);
+        };
+        const timer = setTimeout(() => finish({ status: 504, error: 'the computer did not answer' }), 30_000);
+        conn.fs.set(rid, finish);
+        frame(conn, { t: 'fs', rid, ...params });
+    });
+}
+
 /** Append-only: a chunk is accepted only at the byte the server already holds, else the runner is told where to resume. */
 function mirror(conn, m) {
     if (!TRANSCRIPT.test(m.rel || '') || m.rel.split('/').includes('..')) return;
@@ -146,6 +162,7 @@ function onMessage(conn, raw) {
     try { m = JSON.parse(raw); } catch { return; }
     if (m.t === 'hello') { conn.info = { name: m.name, os: m.os, arch: m.arch, version: m.version, claude: m.claude || null, home: m.home, sep: m.sep }; bus.emit('online', conn.id); return; }
     if (m.t === 'req') return void forward(conn, m);
+    if (m.t === 'fsr') { conn.fs.get(m.rid)?.(m); return; }
     if (m.t === 'cn') return void relay(conn, m);
     if (m.t === 'cd') return void conn.reqs.get(m.rid)?.write?.(Buffer.from(m.d || '', 'base64'));
     if (m.t === 'cx') { conn.reqs.get(m.rid)?.end?.(); return; }
@@ -221,7 +238,7 @@ export function upgrade(req, socket, head) {
     wss.handleUpgrade(req, socket, head, (ws) => {
         const old = conns.get(rec.id);
         if (old) old.ws.close(4000, 'replaced');
-        const conn = { id: rec.id, ws, info: null, procs: new Map(), reqs: new Map(), since: Date.now() };
+        const conn = { id: rec.id, ws, info: null, procs: new Map(), reqs: new Map(), fs: new Map(), since: Date.now() };
         conns.set(rec.id, conn);
         let alive = true;
         ws.on('pong', () => { alive = true; });
@@ -232,6 +249,7 @@ export function upgrade(req, socket, head) {
             if (conns.get(rec.id) === conn) conns.delete(rec.id);
             for (const p of [...conn.procs.values()]) p.finish(null, 'SIGHUP', 'the computer disconnected');
             for (const r of conn.reqs.values()) r.destroy();
+            for (const done of [...conn.fs.values()]) done({ status: 503, error: 'the computer disconnected' });
             const all = load(); const me = all.find((r) => r.id === rec.id);
             if (me) { me.lastSeen = Date.now(); save(all); }
             bus.emit('offline', rec.id);
@@ -287,5 +305,14 @@ export const runnerService = {
         return rec;
     },
     verify(token) { const h = sha(token); return load().some((r) => r.tokenHash === h); },
+    isRemote(root) { return !!(root && this.forCwd(root)); },
+    /** null when `root` is not on one of the user's computers; else the answer of that computer for op tree|read|write. */
+    fs(root, params) {
+        const rec = root ? this.forCwd(root) : null;
+        if (!rec) return null;
+        const conn = conns.get(rec.id);
+        if (!conn) return Promise.reject(Object.assign(new Error(`Computer "${rec.name}" is offline.`), { status: 503 }));
+        return fsCall(conn, { root, ...params });
+    },
     _conns: conns,
 };
