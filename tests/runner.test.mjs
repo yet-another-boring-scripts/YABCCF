@@ -216,6 +216,7 @@ test('without --claude the runner downloads the server\'s claude, and only from 
         const noToken = await fetch(`${base}/runner/claude/linux-x64`);
         assert.equal(noToken.status, 401);
         assert.equal((await fetch(`${base}/runner/claude/plan9-x64`, { headers: { authorization: `Bearer ${token}` } })).status, 400);
+        assert.notEqual((await fetch(`${base}/runner/claude/windows-x64`, { headers: { authorization: `Bearer ${token}` } })).status, 400, 'Go names Windows "windows", npm names it "win32"');
 
         const p = await startRunner(token);
         const rec = await online(id);
