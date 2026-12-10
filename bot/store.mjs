@@ -64,6 +64,9 @@ CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEG
     for (const [name, type] of [['referrer', 'INTEGER'], ['ref_at', 'INTEGER'], ['ref_status', 'TEXT'], ['ref_checked', 'INTEGER'], ['ref_paid_at', 'INTEGER']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
     // perks: boost_tier = the tier a chat boost gives now (0 = none), boost_count = boosts counted, boost_checked = when it was looked at, promo_day = the last day the daily promo was taken
     for (const [name, type] of [['boost_tier', 'INTEGER NOT NULL DEFAULT 0'], ['boost_count', 'INTEGER NOT NULL DEFAULT 0'], ['boost_checked', 'INTEGER'], ['promo_day', 'TEXT'], ['key_hash', 'TEXT'], ['github_id', 'INTEGER'], ['github_login', 'TEXT'], ['pending_floor', 'INTEGER NOT NULL DEFAULT 0']]) if (!have.includes(name)) db.exec(`ALTER TABLE people ADD COLUMN ${name} ${type}`);
+    // a model that is not in our list (/byok -> "not in the list"): custom = 1, source = where the person got it; it is public only after the owner allowed it
+    const haveByok = db.prepare('PRAGMA table_info(byok)').all().map((column) => column.name);
+    for (const [name, type] of [['custom', 'INTEGER NOT NULL DEFAULT 0'], ['source', 'TEXT']]) if (!haveByok.includes(name)) db.exec(`ALTER TABLE byok ADD COLUMN ${name} ${type}`);
     const one = (sql) => { const statement = db.prepare(sql); return (...args) => statement.get(...args); };
     const all = (sql) => { const statement = db.prepare(sql); return (...args) => statement.all(...args); };
     const run = (sql) => { const statement = db.prepare(sql); return (...args) => statement.run(...args); };

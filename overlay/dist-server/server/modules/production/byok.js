@@ -80,11 +80,11 @@ export const ABK = ':ABK';
 const poolNumber = (provider, name) => 1 + Math.max(0, ...providerModelsDb.listCustomProviderModels(provider)
     .map((record) => (record.modelId.startsWith(`${name}#`) ? Number(record.modelId.slice(name.length + 1)) : 0)).filter(Number.isInteger));
 
-/** live = serves "name:ABK" (id "name:ABK#N"); not live = private again ("byok-xxxxxxxx"). */
-export function setLive(record, live) {
+/** live = serves "name:ABK" (id "name:ABK#N"; pub: a model the owner allowed that is not in our list serves its plain name, "name#N"); not live = private again ("byok-xxxxxxxx"). */
+export function setLive(record, live, pub = false) {
     const isPrivate = record.modelId.startsWith(PRIVATE_PREFIX);
     if (live === isPrivate) {
-        const id = live ? `${record.model}${ABK}#${poolNumber(record.provider, `${record.model}${ABK}`)}` : `${PRIVATE_PREFIX}${randomBytes(4).toString('hex')}`;
+        const id = live ? (pub ? `${record.model}#${poolNumber(record.provider, record.model)}` : `${record.model}${ABK}#${poolNumber(record.provider, `${record.model}${ABK}`)}`) : `${PRIVATE_PREFIX}${randomBytes(4).toString('hex')}`;
         return providerModelsDb.updateCustomProviderModel(record.provider, record.recordId, { id, model: record.model });
     }
     return record;

@@ -1782,7 +1782,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
                 await notify(p.tg_id, L(p)('Подписка на месте, ключ снова работает.', 'The subscription is back, the key works again.'));
             }
         });
-        await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR boost_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
+        await each(store.all('SELECT tg_id FROM people WHERE (base_tier = 4 OR boost_tier = 4 OR tg_id IN (SELECT tg_id FROM byok WHERE status = \'active\' AND alive = 1 AND verified = 0 AND custom = 0)) AND account_id IS NOT NULL AND weekly_next <= ?', now()), async (row) => {
             store.run('UPDATE people SET weekly_next = ? WHERE tg_id = ?', now() + WEEK, row.tg_id);
             queueTokens(row.tg_id, { floor: TIERS[4].weekly });
             await flush(row.tg_id);

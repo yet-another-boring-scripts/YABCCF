@@ -201,7 +201,7 @@ export function createAdminRouter({ instances }) {
     }));
     router.patch('/byok/:recordId', wrap((req, res) => {
         must(typeof req.body?.live === 'boolean', 400, 'live must be true or false', 'BAD_REQUEST');
-        res.json({ modelId: setLive(byokRecord(req), req.body.live).modelId });
+        res.json({ modelId: setLive(byokRecord(req), req.body.live, req.body.public === true).modelId });
     }));
     router.delete('/byok/:recordId', wrap((req, res) => {
         removeRecord(byokRecord(req));

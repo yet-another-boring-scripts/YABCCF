@@ -1882,7 +1882,7 @@ test('bot: bring your key: temporary tier 4, tier 5 after the automatic check, o
     assert.match(await w.press(501, 'byok:add'), /Шаг 1/);
     assert.match(await w.say(501, 'http://plain.example.com/v1'), /https/); // the address must be https
     assert.match(await w.say(501, 'https://api.partner.example/v1'), /Шаг 2/);
-    assert.deepEqual(w.buttons(501), ['byok:m:0']); // one public name with a "#N" record: sol-test
+    assert.deepEqual(w.buttons(501), ['byok:m:0', 'byok:other']); // one public name with a "#N" record: sol-test
     assert.match(await w.press(501, 'byok:m:0'), /Шаг 3/);
     assert.match(await w.press(501, 'byok:same'), /Шаг 4/);
     await w.say(501, 'sk-partner-secret-key');
@@ -2770,4 +2770,34 @@ test('bot: "register an account for a bonus": the key is checked, then paid at t
     await w.bot.tick();
     assert.equal(await balance(), start + 1_000_000 + 2250 + 47_497_750 + 20_833);
     assert.match(await w.say(id, '/reg'), /⚠️/);
+});
+
+test('bot: a model not in the list needs the place it came from; nothing is granted until the owner allows it, then the provider is whitelisted', async () => {
+    const w = world();
+    await w.bot.prepare();
+    await w.say(900, '/owner letmein');
+    await w.say(601, '/key');
+    w.state.byokReply = (method, url) => (method === 'POST' ? Response.json({ ok: true, status: 200, text: 'ok', recordId: 88 }, { status: 201 }) : Response.json({ ok: true, modelId: 'brand-new#1' }));
+    await w.press(601, 'byok:add');
+    await w.say(601, 'https://api.newhost.example/v1');
+    assert.match(await w.press(601, 'byok:other'), /Откуда ты взял[\s\S]*Без этого модель не принимается/);
+    assert.match(await w.say(601, 'no link, just trust me'), /Нужна ссылка/); // the source is required
+    assert.match(await w.say(601, 'https://newhost.example/register'), /Как эта модель называется/);
+    assert.match(await w.say(601, 'sol-test'), /Имя:/); // a name that is already in our list is picked with its button
+    await w.say(601, 'brand-new');
+    await w.say(601, 'sk-brand-new-key-1');
+    const created = w.state.byokCalls.find(([method, url]) => method === 'POST' && url === '/byok');
+    assert.deepEqual([created[2].name, created[2].upstreamId, created[2].baseUrl], ['brand-new', 'brand-new', 'https://api.newhost.example/v1']);
+    const row = () => w.bot.store.one('SELECT * FROM byok WHERE tg_id = 601');
+    assert.deepEqual([row().custom, row().source, row().verified], [1, 'https://newhost.example/register', 0]);
+    assert.match(w.last(900), /Модель не из списка[\s\S]*brand-new[\s\S]*newhost\.example\/register/);
+    assert.deepEqual(w.buttons(900), [`byok:ok:${row().id}`, `byok:no:${row().id}`, `byok:ask:${row().id}`]);
+    assert.notEqual((await w.account(601)).groupName, 'Tier 4 Verified'); // no temporary tier for a model nobody has allowed
+
+    await w.raw({ callback_query: { id: 'cbx', from: { id: 900, username: 'u900', first_name: 'N900' }, data: `byok:ok:${row().id}` } });
+    assert.equal(row().verified, 1);
+    const patch = w.state.byokCalls.find(([method]) => method === 'PATCH');
+    assert.deepEqual([patch[1], patch[2]], ['/byok/88', { live: true, public: true }]); // plain name, not ":ABK"
+    assert.deepEqual(JSON.parse(w.bot.store.kv.get('donate:refs')), { 'api.newhost.example': 'https://newhost.example/register' }); // where others register for the bonus
+    assert.match(w.last(601), /разрешена/);
 });

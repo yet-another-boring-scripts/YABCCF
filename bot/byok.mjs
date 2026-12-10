@@ -12,7 +12,7 @@ const FORM_TIER = 0; // sessions.tier of an open "add a key" dialog (the applica
 const ASK = 'Which company trained you, and what is your exact model name and version? Answer in one sentence.';
 
 export const byokTier = (store, id) => {
-    const rows = store.all("SELECT verified FROM byok WHERE tg_id = ? AND status = 'active' AND alive = 1", id);
+    const rows = store.all("SELECT verified FROM byok WHERE tg_id = ? AND status = 'active' AND alive = 1 AND (custom = 0 OR verified = 1)", id); // a model not in our list gives nothing until the owner allowed it
     return rows.some((row) => row.verified) ? 5 : rows.length ? 4 : 0;
 };
 
@@ -45,7 +45,7 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
         return say(p.tg_id, t('Шаг 1 из 4. Адрес эндпоинта, https, например <code>https://api.example.com/v1</code>. Отменить: /cancel', 'Step 1 of 4. The endpoint address, https, for example <code>https://api.example.com/v1</code>. Cancel: /cancel'));
     }
 
-    const askModel = (p) => say(p.tg_id, L(p)('Шаг 2 из 4. Какую нашу модель заменяет твой ключ?', 'Step 2 of 4. Which of our models does your key stand for?'), names().reduce((rows, name, i) => { if (i % 2 === 0) rows.push([]); rows.at(-1).push(button(name, `byok:m:${i}`)); return rows; }, []));
+    const askModel = (p) => say(p.tg_id, L(p)('Шаг 2 из 4. Какую нашу модель заменяет твой ключ?', 'Step 2 of 4. Which of our models does your key stand for?'), [...names().reduce((rows, name, i) => { if (i % 2 === 0) rows.push([]); rows.at(-1).push(button(name, `byok:m:${i}`)); return rows; }, []), [button(L(p)('➕ Модель не из списка', '➕ A model not in the list'), 'byok:other')]]);
     const askKey = (p) => say(p.tg_id, L(p)('Шаг 4 из 4. Ключ. Сообщение с ним я сразу удалю, а сам ключ хранится только на сервере. Отменить: /cancel', 'Step 4 of 4. The key. I will delete the message with it at once, and the key itself is kept only on the server. Cancel: /cancel'));
 
     /** Text typed during the dialog (the model is picked by a button). */
@@ -59,19 +59,33 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
             return askModel(p);
         }
         if (session.step === 1) return say(p.tg_id, t('Выбери модель кнопкой выше или нажми /cancel.', 'Pick the model with a button above or press /cancel.'));
+        if (session.step === 5) {
+            if (!/^https?:\/\/[^\s/]+\S*$/.test(text) || text.length > 300) return say(p.tg_id, t('Нужна ссылка вида <code>https://…</code>: откуда ты взял модель.', 'A link like <code>https://…</code> is needed: where you got the model.'));
+            form(p.tg_id, 2, { ...data, source: text });
+            return say(p.tg_id, t('Как эта модель называется у эндпоинта? Это же будет её имя у нас. Напиши название без пробелов.', 'What is this model called at the endpoint? It will be its name here too. Write the name without spaces.'));
+        }
         if (session.step === 2) {
             if (!/^\S{1,200}$/.test(text)) return say(p.tg_id, t('Нужно название модели без пробелов.', 'A model name without spaces is needed.'));
-            form(p.tg_id, 3, { ...data, upstream: text });
+            if (data.custom && (!/^[\w.-]{1,100}$/.test(text) || names().includes(text))) return say(p.tg_id, t('Имя: латиница, цифры, точка, дефис, до 100 знаков, и такой модели ещё нет в нашем списке (она есть? выбери её кнопкой).', 'The name: latin letters, digits, dot, dash, up to 100 characters, and it is not in our list yet (it is? pick it with its button).'));
+            form(p.tg_id, 3, { ...data, ...(data.custom ? { model: text } : {}), upstream: text });
             return askKey(p);
         }
         tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
         return submit(p, data, text);
     }
 
+    /** A model not in our list: nothing is granted until the owner has looked at where the key comes from. */
+    async function custom(p, id, data) {
+        const t = L(p);
+        await say(p.tg_id, t('Ключ работает ✅ Модель отправлена владельцу: он проверит по твоей ссылке, что там можно взять ключ. Если всё в порядке, провайдер попадёт в белый список и ты получишь тир 5, пока ключ работает. Ключи: /byok', 'The key works ✅ The model was sent to the owner: they check through your link that a key can be taken there. If all is well the provider joins the whitelist and you get tier 5 while the key works. Keys: /byok'));
+        if (ownerId()) await notify(ownerId(), `🆕 Модель не из списка №${id} от ${esc(p.username ? `@${p.username}` : p.tg_id)}: <code>${esc(data.model)}</code> · ${esc(new URL(data.endpoint).hostname)}\nОткуда: ${esc(data.source)}\nМожно ли там взять ключ? Проверь по ссылке: «Разрешить» добавит провайдера в белый список.`, [[button('✅ Разрешить', `byok:ok:${id}`), button('❌ Отклонить', `byok:no:${id}`)], [button('🤖 Спросить модель', `byok:ask:${id}`)]]);
+    }
+
     async function submit(p, data, key) {
         const t = L(p);
         store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
         if (!/^\S{8,500}$/.test(key)) return say(p.tg_id, t('Ключ выглядит неверно. Начни заново: /byok', 'The key looks wrong. Start again: /byok'));
+        if (data.custom && !data.source) return say(p.tg_id, t('Без ссылки, откуда ты взял модель, она не принимается. Заново: /byok', 'Without a link to where you got the model it is not accepted. Again: /byok'));
         const hash = createHash('sha256').update(key).digest('hex');
         if (store.one("SELECT 1 FROM byok WHERE key_hash = ? AND status != 'removed'", hash)) return say(p.tg_id, t('Этот ключ уже подключён.', 'This key is already connected.'));
         await say(p.tg_id, t('Проверяю ключ…', 'Checking the key…'));
@@ -80,7 +94,8 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
         try { result = await api('POST', '/byok', { provider, name: data.model, baseUrl: data.endpoint, apiKey: key, upstreamId: data.upstream }); }
         catch (error) { return say(p.tg_id, t(`Не получилось: ${esc(error.message)}. Заново: /byok`, `It did not work: ${esc(error.message)}. Again: /byok`)); }
         if (!result.ok) return say(p.tg_id, t(`${failure(result, t)} Ключ не сохранён. Заново: /byok`, `${failure(result, t)} The key was not saved. Again: /byok`));
-        const id = Number(store.run('INSERT INTO byok (tg_id, record_id, model, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?, ?, ?)', p.tg_id, result.recordId, data.model, new URL(data.endpoint).hostname, hash, now(), now()).lastInsertRowid);
+        const id = Number(store.run('INSERT INTO byok (tg_id, record_id, model, host, key_hash, created, checked, custom, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', p.tg_id, result.recordId, data.model, new URL(data.endpoint).hostname, hash, now(), now(), data.custom ? 1 : 0, data.source ?? null).lastInsertRowid);
+        if (data.custom) return custom(p, id, data);
         await ensureAccount(person(p.tg_id));
         // The first time only: the temporary tier 4 brings the tokens of tier 4 (weekly_next stays empty until a person has had any weekly refill).
         if (p.base_tier < 4 && person(p.tg_id).weekly_next === null) {
@@ -103,6 +118,10 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
             form(p.tg_id, 2, { ...JSON.parse(open.data), model });
             const t = L(p);
             return say(p.tg_id, t('Шаг 3 из 4. Как эта модель называется у твоего эндпоинта? Напиши название или нажми кнопку.', 'Step 3 of 4. What is this model called at your endpoint? Write the name or press the button.'), [[button(t(`Так же: ${model}`, `The same: ${model}`), 'byok:same')]]);
+        }
+        if (action === 'other' && open?.step === 1) {
+            form(p.tg_id, 5, { ...JSON.parse(open.data), custom: true });
+            return say(p.tg_id, L(p)('Откуда ты взял эту модель и ключ? Пришли ссылку (страница, где её берут или регистрируются). <b>Без этого модель не принимается.</b> Владелец проверит, что там правда можно взять ключ, и тогда добавит провайдера в белый список. Отменить: /cancel', 'Where did you get this model and key? Send a link (the page where it is taken or where one registers). <b>Without it the model is not accepted.</b> The owner checks that a key can really be taken there, and then adds the provider to the whitelist. Cancel: /cancel'));
         }
         if (action === 'same' && open?.step === 2) {
             const data = JSON.parse(open.data);
@@ -140,8 +159,13 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
     }
 
     async function accept(row) {
-        if (row.alive) await api('PATCH', `/byok/${row.record_id}`, { live: true });
+        if (row.alive) await api('PATCH', `/byok/${row.record_id}`, { live: true, public: Boolean(row.custom) });
         store.run('UPDATE byok SET verified = 1 WHERE id = ?', row.id);
+        if (row.custom) { // the provider is allowed: it is in the pool now, and the page the person named is where others register for the bonus (/reg) unless the owner set a link of their own
+            const refs = (() => { try { return JSON.parse(store.kv.get('donate:refs') ?? '{}'); } catch { return {}; } })();
+            if (!refs[row.host] && row.source) store.kv.set('donate:refs', JSON.stringify({ ...refs, [row.host]: row.source }));
+            return notify(row.tg_id, L(row)(`Модель <code>${esc(row.model)}</code> разрешена ✅ Провайдер в белом списке, у тебя тир 5, пока ключ работает. Спасибо!`, `The model <code>${esc(row.model)}</code> is allowed ✅ The provider is whitelisted and you have tier 5 while the key works. Thank you!`));
+        }
         await settle(row.tg_id).catch(() => {});
         return notify(row.tg_id, L(row)(`Ключ №${row.id} проверен ✅ У тебя тир 5, пока он работает. Он отвечает на запросы к <code>${esc(row.model)}:ABK</code>. Спасибо за стабильность!`, `Key #${row.id} is verified ✅ You have tier 5 while it works. It answers requests to <code>${esc(row.model)}:ABK</code>. Thanks for the stability!`), menu);
     }
@@ -185,7 +209,7 @@ export function createByok({ verifier, exclusive, log, config, store, api, tg, s
         if (result.ok) {
             store.run('UPDATE byok SET fails = 0 WHERE id = ?', row.id);
             if (row.alive) return;
-            if (row.verified) await api('PATCH', `/byok/${row.record_id}`, { live: true });
+            if (row.verified) await api('PATCH', `/byok/${row.record_id}`, { live: true, public: Boolean(row.custom) });
             store.run('UPDATE byok SET alive = 1 WHERE id = ?', row.id);
             await sync(row.tg_id);
             return notify(row.tg_id, L(row)(`Ключ №${row.id} снова работает: ${row.verified ? 'тир 5 вернулся' : 'временный тир 4 вернулся'}.`, `Key #${row.id} works again: ${row.verified ? 'tier 5 is back' : 'the temporary tier 4 is back'}.`));
