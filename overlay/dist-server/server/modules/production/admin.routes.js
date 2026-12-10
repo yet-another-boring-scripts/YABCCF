@@ -2,17 +2,35 @@
 // Every route except GET /status and PUT /mode needs Production Server mode to be on.
 import { createRequire } from 'node:module';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import express from 'express';
 import { authenticateToken } from '../auth/auth.middleware.js';
-import { splitKeys } from '../providers/services/key-list.js';
+import { coolDown, isCooling, splitKeys } from '../providers/services/key-list.js';
 import { apiKeysDb, providerModelsDb } from '../database/index.js';
-import { PROVIDERS, checkEndpoint, createPrivate, findRecord, probe, removeRecord, setLive, setQuarantine } from './byok.js';
+import { PROVIDERS, QUARANTINE, PRIVATE_PREFIX, checkEndpoint, createPrivate, findRecord, poolId, probe, removeRecord, setLive, setQuarantine } from './byok.js';
 import {
     MIN_PASSWORD, ProductionError, balanceOf, changeBalance, createUser, deleteGroup, deleteUser, getGroup, getUser, isAdmin, isProductionMode, limitsFor, listFrozen, listGroups, listSpeeds, listKeys, listUsers,
     extraUsageToday, poolUsageToday, requestsTotal, saveGroup, setPasswordHash, setProductionMode, unfreeze, updateUser, usageToday, usersInGroup,
 } from './production.db.js';
 
 const bcrypt = createRequire(import.meta.url)('bcrypt');
+const ERROR_LOG = process.env.YABCCF_ERROR_LOG || path.join(os.homedir(), '.cloudcli', 'gateway-errors.jsonl');
+/** The gateway's error log of the last `hours` hours (the tail of the file: the newest lines are last). */
+function recentErrors(hours = 24, maxBytes = 6_000_000) {
+    let text = '';
+    try {
+        const fd = fs.openSync(ERROR_LOG, 'r');
+        const size = fs.fstatSync(fd).size, length = Math.min(size, maxBytes), buffer = Buffer.alloc(length);
+        fs.readSync(fd, buffer, 0, length, size - length);
+        fs.closeSync(fd);
+        text = buffer.toString('utf8');
+    }
+    catch { return []; }
+    const since = Date.now() - hours * 3600_000;
+    return text.split('\n').slice(1).map((line) => { try { return JSON.parse(line); } catch { return null; } }).filter((entry) => entry && entry.kind !== 'response' && Date.parse(entry.t) >= since);
+}
+const maskKey = (key) => (key.length > 14 ? `${key.slice(0, 6)}…${key.slice(-4)}` : `…${key.slice(-3)}`);
 const id = (value) => (/^\d+$/.test(String(value)) ? Number(value) : NaN);
 
 export function createAdminRouter({ instances }) {
@@ -210,6 +228,101 @@ export function createAdminRouter({ instances }) {
     router.patch('/records/:provider/:recordId', wrap((req, res) => {
         must(typeof req.body?.quarantine === 'boolean', 400, 'quarantine must be true or false', 'BAD_REQUEST');
         res.json({ modelId: setQuarantine(poolRecord(req), req.body.quarantine).modelId });
+    }));
+
+    // ---- Providers: every record grouped by endpoint, its keys (masked), the state of each key and the errors the gateway logged for it.
+    const hostOf = (record) => { try { return new URL(record.config?.baseUrl).hostname; } catch { return ''; } };
+    const lastOf = (list) => { const e = list[list.length - 1]; return e ? { t: e.t, status: e.status ?? null, kind: e.kind, message: e.message ?? null } : null; };
+    router.get('/providers', wrap((req, res) => {
+        const hours = Math.min(168, Math.max(1, Number(req.query.hours) || 24));
+        const errors = recentErrors(hours);
+        const hosts = new Map();
+        for (const provider of PROVIDERS) {
+            for (const record of providerModelsDb.listCustomProviderModels(provider)) {
+                const host = hostOf(record) || '(no endpoint)';
+                const mine = errors.filter((entry) => entry.record === record.modelId);
+                const keys = splitKeys(record.config?.apiKey).map((key, index) => {
+                    const tag = key.slice(-6), own = mine.filter((entry) => entry.key === tag);
+                    return { index, masked: maskKey(key), cooling: isCooling(key), errors: own.length, last: lastOf(own) };
+                });
+                const entry = hosts.get(host) ?? { host, baseUrl: record.config?.baseUrl ?? null, records: [], errors: 0, ids: new Set() };
+                entry.ids.add(record.modelId);
+                entry.records.push({ provider, recordId: record.recordId, modelId: record.modelId, name: record.model, upstreamId: record.config?.upstreamId ?? null,
+                    quarantined: record.modelId.startsWith(QUARANTINE), private: record.modelId.startsWith(PRIVATE_PREFIX), keys, errors: mine.length, last: lastOf(mine) });
+                hosts.set(host, entry);
+            }
+        }
+        const providers = [...hosts.values()].map(({ ids, ...entry }) => {
+            const all = errors.filter((e) => ids.has(e.record));
+            const byStatus = {};
+            for (const e of all) byStatus[e.status ?? e.kind] = (byStatus[e.status ?? e.kind] ?? 0) + 1;
+            return { ...entry, errors: all.length, byStatus, last: lastOf(all), keyCount: new Set(entry.records.flatMap((r) => r.keys.map((k) => k.masked))).size };
+        }).sort((a, b) => b.errors - a.errors);
+        res.json({ hours, providers });
+    }));
+    const keyOf = (req, index) => {
+        const record = poolRecord(req);
+        const key = splitKeys(record.config?.apiKey)[Number(index)];
+        must(key, 404, 'No such key', 'NOT_FOUND');
+        return { record, key };
+    };
+    router.get('/providers/records/:provider/:recordId/key/:index', wrap((req, res) => res.json({ key: keyOf(req, req.params.index).key }))); // the whole key, on request only
+    router.post('/providers/records/:provider/:recordId/key/:index/test', wrap(async (req, res) => {
+        const { record, key } = keyOf(req, req.params.index);
+        must(record.config?.baseUrl, 400, 'The record has no endpoint', 'BAD_REQUEST');
+        res.json(await probe({ provider: record.provider, ...record.config, apiKey: key, upstreamId: record.config.upstreamId || record.modelId }, 'Reply with the single word: ok', { detail: true, timeout: 60_000 }));
+    }));
+    router.post('/providers/records/:provider/:recordId/key/:index/resume', wrap((req, res) => {
+        coolDown(keyOf(req, req.params.index).key, 0); // a key that was put aside for a while goes back to work now
+        res.json({ ok: true });
+    }));
+    router.delete('/providers/records/:provider/:recordId/key/:index', wrap((req, res) => {
+        const { record, key } = keyOf(req, req.params.index);
+        const rest = splitKeys(record.config.apiKey).filter((other) => other !== key);
+        must(rest.length > 0, 400, 'The last key stays: delete the record instead', 'BAD_REQUEST');
+        providerModelsDb.updateCustomProviderModel(record.provider, record.recordId, { id: record.modelId, model: record.model, config: { ...record.config, apiKey: rest.join('\n') } });
+        res.json({ ok: true });
+    }));
+    router.post('/providers/records/:provider/:recordId/keys', wrap((req, res) => {
+        const record = poolRecord(req);
+        const added = splitKeys(req.body?.apiKeys);
+        must(added.length > 0 && added.every((key) => /^\S{8,500}$/.test(key)), 400, 'apiKeys: keys of 8-500 characters', 'BAD_REQUEST');
+        providerModelsDb.updateCustomProviderModel(record.provider, record.recordId, { id: record.modelId, model: record.model, config: { ...record.config, apiKey: [...new Set([...splitKeys(record.config?.apiKey), ...added])].join('\n') } });
+        res.json({ ok: true });
+    }));
+    router.delete('/providers/records/:provider/:recordId', wrap((req, res) => {
+        removeRecord(poolRecord(req));
+        res.json({ ok: true });
+    }));
+    // A whole provider at once: the endpoint, its keys and the models it serves; each model becomes a record "name#N" under every listed API (codex = Responses/Chat, claude = Messages).
+    router.post('/providers', wrap(async (req, res) => {
+        const { baseUrl, apiKeys, models } = req.body ?? {};
+        const keys = splitKeys(apiKeys);
+        must(keys.length > 0 && keys.every((key) => /^\S{8,500}$/.test(key)), 400, 'apiKeys: keys of 8-500 characters', 'BAD_REQUEST');
+        must(Array.isArray(models) && models.length > 0 && models.length <= 60, 400, 'models: 1-60 entries', 'BAD_REQUEST');
+        const url = await checkEndpoint(baseUrl);
+        const created = [];
+        for (const model of models) {
+            must(typeof model?.name === 'string' && /^[\w.-]{1,100}$/.test(model.name), 400, 'models[].name: the public model name', 'BAD_REQUEST');
+            must(model.upstreamId === undefined || (typeof model.upstreamId === 'string' && model.upstreamId.length > 0 && model.upstreamId.length <= 200), 400, 'models[].upstreamId: the name at the endpoint', 'BAD_REQUEST');
+            const apis = (Array.isArray(model.providers) && model.providers.length ? model.providers : ['codex']);
+            must(apis.every((api) => PROVIDERS.includes(api)), 400, 'models[].providers: codex and/or claude', 'BAD_REQUEST');
+            for (const api of apis) {
+                const modelId = poolId(api, model.name);
+                const record = providerModelsDb.createCustomProviderModel(api, { id: modelId, model: model.name, config: { baseUrl: url.href, apiKey: keys.join('\n'), upstreamId: model.upstreamId || model.name, ...(api === 'claude' ? { authType: 'api_key' } : {}) } });
+                created.push({ provider: api, modelId, recordId: record.recordId });
+            }
+        }
+        res.status(201).json({ created });
+    }));
+    router.get('/errors', wrap((req, res) => {
+        const hours = Math.min(168, Math.max(1, Number(req.query.hours) || 24));
+        const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 100));
+        const record = typeof req.query.record === 'string' ? req.query.record : null;
+        const host = typeof req.query.host === 'string' ? req.query.host : null;
+        const ids = host ? new Set(PROVIDERS.flatMap((provider) => providerModelsDb.listCustomProviderModels(provider).filter((r) => hostOf(r) === host).map((r) => r.modelId))) : null;
+        const list = recentErrors(hours).filter((e) => (!record || e.record === record) && (!ids || ids.has(e.record))).slice(-limit).reverse();
+        res.json({ errors: list.map(({ ip, user, ...e }) => ({ ...e, user })) });
     }));
 
     // What can be put in a group: the providers, and the custom models that /v1 can serve.

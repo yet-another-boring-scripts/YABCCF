@@ -160,6 +160,7 @@ export const providerModelsDb = {
                     baseUrl: input.config.baseUrl !== undefined ? input.config.baseUrl : prevConfig.baseUrl,
                     apiKey: input.config.apiKey !== undefined ? input.config.apiKey : prevConfig.apiKey,
                     authType: input.config.authType !== undefined ? input.config.authType : prevConfig.authType,
+                    upstreamId: input.config.upstreamId !== undefined ? input.config.upstreamId : prevConfig.upstreamId,
                     coefficient: prevConfig.coefficient,
                 };
                 db.prepare(`

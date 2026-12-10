@@ -15,6 +15,7 @@ const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = await mkdtemp(path.join(os.tmpdir(), 'yabccf-prod-'));
 process.env.DATABASE_PATH = path.join(root, 'main.db');
+process.env.YABCCF_ERROR_LOG = path.join(root, 'gateway-errors.jsonl'); // not the real log of this machine
 process.env.YABCCF_QUEUE_WAIT_MS = '0'; // these tests count the instant 429s; the queueing has its own test
 // A copy of the app's server with the whole overlay on top, using the app's node_modules.
 await cp(path.join(APP, 'dist-server', 'server'), path.join(root, 'server'), { recursive: true });
@@ -32,6 +33,7 @@ const { authRoutes } = await load('modules', 'auth', 'index.js');
 const { createAdminRouter } = await load('modules', 'production', 'admin.routes.js');
 const { createGateway, interceptUpgrade, installInstanceGuard, loginGuard } = await load('modules', 'production', 'gateway.js');
 const { createInstances } = await load('modules', 'production', 'instances.service.js');
+const { coolDown, isCooling } = await load('modules', 'providers', 'services', 'key-list.js');
 const { default: v1 } = await load('modules', 'yabccf-api', 'yabccf-api.routes.js');
 const express = (await import(pathToFileURL(path.join(APP, 'node_modules', 'express', 'index.js')).href)).default;
 const { default: WebSocket, WebSocketServer } = await import(pathToFileURL(path.join(APP, 'node_modules', 'ws', 'wrapper.mjs')).href);
@@ -142,6 +144,77 @@ test('only an admin may use the admin API; the last admin cannot be removed', as
     assert.equal((await admin('PATCH', `/users/${owner.id}`, { role: 'user' })).status, 200); // another admin exists now
     assert.equal((await call('PATCH', `/api/admin/users/${owner.id}`, { headers: bearer(second), body: { role: 'admin' } })).status, 200);
     assert.equal((await call('DELETE', `/api/admin/users/${second.id}`, { headers: bearer(second) })).status, 409); // not yourself
+});
+
+test('providers panel: records grouped by endpoint, masked keys, errors per key, test / rest / add / delete', async () => {
+    const fake = http.createServer((req, res) => { // GOOD-KEY works; any other key is refused with a text that echoes it
+        const good = req.headers.authorization === 'Bearer GOOD-KEY';
+        req.resume(); res.writeHead(good ? 200 : 401, { 'content-type': 'application/json' });
+        res.end(good ? '{"choices":[{"message":{"content":"ok"}}]}' : `{"error":"invalid ${req.headers.authorization}"}`);
+    });
+    await new Promise((resolve) => fake.listen(0, '127.0.0.1', resolve));
+    try {
+        assert.equal((await admin('POST', '/providers', { baseUrl: 'http://example.com/v1', apiKeys: 'KEY-AAAAAAAA', models: [{ name: 'pv-model' }] })).status, 400); // https only
+        assert.equal((await admin('POST', '/providers', { baseUrl: 'https://127.0.0.1/v1', apiKeys: 'KEY-AAAAAAAA', models: [{ name: 'pv-model' }] })).status, 400); // not a private network
+        assert.equal((await admin('POST', '/providers', { baseUrl: 'https://93.184.216.34/v1', apiKeys: 'short', models: [{ name: 'pv-model' }] })).status, 400);
+        const made = await admin('POST', '/providers', { baseUrl: 'https://93.184.216.34/v1', apiKeys: 'KEY-AAAAAAAA\nKEY-BBBBBBBB', models: [{ name: 'pv-model', upstreamId: 'Real Name', providers: ['codex', 'claude'] }] });
+        assert.equal(made.status, 201);
+        assert.deepEqual(made.json.created.map((r) => [r.provider, r.modelId]), [['codex', 'pv-model#1'], ['claude', 'pv-model#1']]);
+        const codex = made.json.created[0].recordId;
+        const at = `/providers/records/codex/${codex}`;
+
+        const now = Date.now(), line = (ago, o) => JSON.stringify({ t: new Date(now - ago).toISOString(), kind: 'upstream', record: 'pv-model#1', ...o });
+        fs.writeFileSync(process.env.YABCCF_ERROR_LOG, ['{"cut', line(60_000, { key: 'AAAAAA', status: 429, message: 'slow down' }), line(30_000, { key: 'AAAAAA', status: 503, message: 'busy' }),
+            line(3 * 86_400_000, { key: 'BBBBBB', status: 500, message: 'old' }), line(1000, { key: 'BBBBBB', status: 200, kind: 'response' }), ''].join('\n'));
+        const listed = await admin('GET', '/providers');
+        assert.equal(listed.status, 200);
+        assert.ok(!listed.text.includes('KEY-AAAAAAAA') && !listed.text.includes('KEY-BBBBBBBB')); // keys are masked in the list
+        const host = listed.json.providers.find((p) => p.host === '93.184.216.34');
+        assert.equal(host.records.length, 2);
+        assert.equal(host.errors, 2);
+        assert.deepEqual(host.byStatus, { 429: 1, 503: 1 });
+        const rec = host.records.find((r) => r.provider === 'codex');
+        assert.equal(rec.upstreamId, 'Real Name');
+        assert.deepEqual(rec.keys.map((k) => k.errors), [2, 0]);
+        assert.equal(rec.keys[0].last.status, 503);
+        assert.deepEqual((await admin('GET', '/errors?record=' + encodeURIComponent('pv-model#1'))).json.errors.map((e) => e.status), [503, 429]); // newest first, the old one is out of the window
+        assert.equal((await admin('GET', '/errors?host=93.184.216.34&hours=168')).json.errors.length, 3);
+        assert.equal((await admin('GET', `${at}/key/1`)).json.key, 'KEY-BBBBBBBB');
+        assert.equal((await admin('GET', `${at}/key/9`)).status, 404);
+
+        assert.equal((await admin('POST', `${at}/keys`, { apiKeys: 'KEY-CCCCCCCC KEY-AAAAAAAA' })).status, 200); // a repeat is not added twice
+        const after = db.providerModelsDb.getCustomProviderModel('codex', codex).config;
+        assert.equal(after.apiKey, 'KEY-AAAAAAAA\nKEY-BBBBBBBB\nKEY-CCCCCCCC');
+        assert.equal(after.upstreamId, 'Real Name'); // changing the keys keeps the name at the provider
+        assert.equal((await admin('DELETE', `${at}/key/0`)).status, 200);
+        assert.equal(db.providerModelsDb.getCustomProviderModel('codex', codex).config.apiKey, 'KEY-BBBBBBBB\nKEY-CCCCCCCC');
+        assert.equal((await admin('DELETE', `${at}/key/0`)).status, 200);
+        assert.equal((await admin('DELETE', `${at}/key/0`)).status, 400); // the last key stays
+
+        // the test of a chosen key; a refusal comes back with its text but never with the key
+        const live = db.providerModelsDb.createCustomProviderModel('codex', { id: 'pv-live#1', model: 'pv-live', config: { baseUrl: `http://127.0.0.1:${fake.address().port}/v1`, apiKey: 'GOOD-KEY\nBAD-KEY-1234', upstreamId: 'real' } });
+        const probe = (index) => admin('POST', `/providers/records/codex/${live.recordId}/key/${index}/test`);
+        const good = (await probe(0)).json;
+        assert.deepEqual([good.ok, good.text], [true, 'ok']);
+        const bad = (await probe(1)).json;
+        assert.equal(bad.ok, false); assert.equal(bad.status, 401);
+        assert.match(bad.message, /invalid Bearer \*\*\*/);
+        assert.ok(!bad.message.includes('BAD-KEY-1234'));
+
+        // a key that rests can be put back to work
+        coolDown('GOOD-KEY', 3_600_000);
+        const rests = () => admin('GET', '/providers').then((r) => r.json.providers.flatMap((p) => p.records).find((r2) => r2.modelId === 'pv-live#1').keys.map((k) => k.cooling));
+        assert.deepEqual(await rests(), [true, false]);
+        assert.equal((await admin('POST', `/providers/records/codex/${live.recordId}/key/0/resume`)).status, 200);
+        assert.deepEqual(await rests(), [false, false]);
+        assert.equal(isCooling('GOOD-KEY'), false);
+
+        assert.equal((await call('GET', '/api/admin/providers', { headers: bearer(db.userDb.createUser('plain-pv', 'x')) })).status, 403);
+        assert.equal((await admin('DELETE', `/providers/records/codex/${live.recordId}`)).status, 200);
+        assert.equal(db.providerModelsDb.getCustomProviderModel('codex', live.recordId), null);
+        for (const r of made.json.created) assert.equal((await admin('DELETE', `/providers/records/${r.provider}/${r.recordId}`)).status, 200);
+    }
+    finally { fake.closeAllConnections(); fake.close(); }
 });
 
 test('model groups: create, fill, assign, delete', async () => {

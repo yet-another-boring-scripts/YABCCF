@@ -36,7 +36,7 @@ export async function checkEndpoint(raw) {
 }
 
 /** One tiny real request with the person's key. Never returns the upstream's error text (it may echo the key). */
-export async function probe({ provider, baseUrl, apiKey, authType, upstreamId }, prompt = 'Reply with the single word: ok', { system, maxTokens = 64, keep = 500, timeout = 25_000 } = {}) {
+export async function probe({ provider, baseUrl, apiKey, authType, upstreamId }, prompt = 'Reply with the single word: ok', { system, maxTokens = 64, keep = 500, timeout = 25_000, detail = false } = {}) {
     const claude = provider === 'claude';
     const root = baseUrl.replace(/\/+$/, '');
     const headers = claude
@@ -66,7 +66,7 @@ export async function probe({ provider, baseUrl, apiKey, authType, upstreamId },
         const ok = res.ok && Array.isArray(reply);
         const text = ok ? (claude ? reply.map((block) => block.text ?? '').join('') : reply[0]?.message?.content ?? '') : '';
         // a provider that serves coding clients only: it is up, but this request cannot tell more
-        return { ok, status: res.status, text: String(text).slice(0, keep), ...(res.status === 403 && /client_not_allowed/.test(raw) ? { codingOnly: true } : {}) };
+        return { ok, status: res.status, text: String(text).slice(0, keep), ...(detail && !ok ? { message: raw.split(apiKey).join('***').slice(0, 400) } : {}), ...(res.status === 403 && /client_not_allowed/.test(raw) ? { codingOnly: true } : {}) };
     }
     catch (error) {
         return { ok: false, status: 0, error: error.name === 'TimeoutError' ? 'timeout' : 'network' };
@@ -89,6 +89,9 @@ export function setLive(record, live) {
     }
     return record;
 }
+
+/** The id of the next public record of a model: "name#N". */
+export const poolId = (provider, name) => `${name}#${poolNumber(provider, name)}`;
 
 export const createPrivate = (provider, name, config) => providerModelsDb.createCustomProviderModel(provider, { id: `${PRIVATE_PREFIX}${randomBytes(4).toString('hex')}`, model: name, config });
 export const removeRecord = (record) => providerModelsDb.deleteCustomProviderModel(record.provider, record.recordId, '');

@@ -42,6 +42,28 @@
   <div id="app" class="hidden">
     <header><h1>YABCCF admin</h1><div class="row"><span class="dim" id="who"></span><button id="out">Sign out</button></div></header>
     <div id="panels">
+      <section><h2>Providers</h2>
+        <div class="row" style="margin-bottom:10px">
+          <span class="dim">Errors of the last</span>
+          <select id="pHours"><option value="1">hour</option><option value="6">6 hours</option><option value="24" selected>24 hours</option><option value="72">3 days</option><option value="168">week</option></select>
+          <button id="pRefresh">Refresh</button><span class="dim" id="pInfo"></span>
+        </div>
+        <div id="providers"></div>
+        <form id="newProvider" style="margin-top:14px">
+          <div class="dim" style="margin-bottom:6px">Add a provider: its endpoint, key(s) (one per line) and the models it serves, one per line as <code>public name = name at the provider</code> (the right part may be left out).</div>
+          <div class="row" style="margin-bottom:8px">
+            <input name="baseUrl" placeholder="https://api.example.com/v1" required style="flex:1;min-width:260px" autocomplete="off">
+            <label><input type="checkbox" name="codex" checked> OpenAI API</label>
+            <label><input type="checkbox" name="claude"> Claude API</label>
+          </div>
+          <div class="row" style="align-items:flex-start">
+            <textarea name="apiKeys" placeholder="sk-…" rows="3" required style="flex:1;min-width:260px" autocomplete="off"></textarea>
+            <textarea name="models" placeholder="claude-haiku-5-5 = Claude Haiku 5.5 Free" rows="3" required style="flex:1;min-width:260px" autocomplete="off"></textarea>
+            <button class="primary">Add provider</button>
+          </div>
+        </form>
+      </section>
+      <section><h2>Recent errors <span class="dim" id="eFilter"></span></h2><div id="errors"></div></section>
       <section><h2>Users</h2><div id="users"></div>
         <form id="newUser" class="row" style="margin-top:12px">
           <input name="username" placeholder="Username" required minlength="3" maxlength="64" autocomplete="off">
@@ -107,7 +129,79 @@ async function load() {
   const [u, g, c] = await Promise.all([api('GET', '/users'), api('GET', '/groups'), api('GET', '/models')]);
   state.users = u.users; state.groups = g.groups; state.catalog = c;
   renderUsers(); renderGroups();
+  refreshProviders();
 }
+
+// ---- Providers
+const openHosts = new Set();
+let errFilter = null; // { host } or { record }
+const ago = (t) => { const m = Math.round((Date.now() - Date.parse(t)) / 60000); return m < 1 ? 'now' : m < 90 ? m + ' min ago' : m < 2880 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' d ago'; };
+const brief = (e) => e ? [ago(e.t), e.status ?? e.kind, (e.message || '').slice(0, 140)].join(' · ') : '';
+function statusTags(by) { return Object.entries(by).sort((a, b) => b[1] - a[1]).map(([k, n]) => h('span', { class: 'tag ' + (String(k).startsWith('4') || String(k).startsWith('5') || isNaN(k) ? 'bad' : '') }, k + ' ×' + n)); }
+async function loadProviders() {
+  const hours = Number($('pHours').value);
+  const data = await api('GET', '/providers?hours=' + hours);
+  const box = $('providers'); box.replaceChildren();
+  for (const p of data.providers) {
+    const open = openHosts.has(p.host);
+    const head = h('div', { class: 'row', style: 'cursor:pointer;padding:6px 0;border-bottom:1px solid var(--line)', onclick: () => { open ? openHosts.delete(p.host) : openHosts.add(p.host); loadProviders().catch((e) => say(e.message, true)); } },
+      h('b', {}, (open ? '▾ ' : '▸ ') + p.host), h('span', { class: 'dim' }, p.records.length + ' records · ' + p.keyCount + ' keys'),
+      p.errors ? h('span', { class: 'bad' }, p.errors + ' errors') : h('span', { class: 'ok' }, 'no errors'), statusTags(p.byStatus),
+      h('span', { class: 'dim', style: 'flex:1;min-width:200px' }, brief(p.last)));
+    box.append(head);
+    if (!open) continue;
+    const body = h('div', { style: 'padding:6px 0 12px 16px' });
+    body.append(h('div', { class: 'row', style: 'margin-bottom:6px' }, h('span', { class: 'dim' }, p.baseUrl || ''),
+      h('button', { onclick: act(async () => { errFilter = { host: p.host }; await loadErrors(); }) }, 'Show its errors')));
+    for (const r of p.records) {
+      const base = '/providers/records/' + r.provider + '/' + r.recordId;
+      const reload = async () => { await loadProviders(); };
+      body.append(h('div', { class: 'row', style: 'margin-top:8px' },
+        h('b', {}, r.name), h('span', { class: 'dim' }, r.provider + (r.upstreamId && r.upstreamId !== r.name ? ' → ' + r.upstreamId : '')),
+        r.quarantined ? h('span', { class: 'tag bad' }, 'quarantine') : null, r.private ? h('span', { class: 'tag' }, 'private') : null,
+        r.errors ? h('span', { class: 'bad' }, r.errors + ' errors') : null,
+        h('button', { onclick: act(async () => { errFilter = { record: r.modelId }; await loadErrors(); }) }, 'errors'),
+        h('button', { onclick: act(async () => { const k = prompt('New key(s) for ' + r.name + ' (one per line)'); if (!k) return; await api('POST', base + '/keys', { apiKeys: k }); await reload(); }) }, '+ key'),
+        h('button', { class: 'danger', onclick: act(async () => { if (!confirm('Delete the record ' + r.name + ' (' + r.provider + ') with all its keys?')) return; await api('DELETE', base); await reload(); }) }, 'Delete record')));
+      const t = h('table', {}, h('tr', {}, h('th', {}, 'Key'), h('th', {}, 'State'), h('th', {}, 'Errors'), h('th', {}, 'Last error'), h('th', {}, '')));
+      for (const k of r.keys) {
+        const kb = base + '/key/' + k.index;
+        const keyCell = h('td', { style: 'font-family:ui-monospace,monospace' }, k.masked);
+        t.append(h('tr', {}, keyCell,
+          h('td', {}, k.cooling ? h('span', { class: 'bad' }, 'resting') : h('span', { class: 'ok' }, 'in use')),
+          h('td', {}, k.errors), h('td', { class: 'dim' }, brief(k.last)),
+          h('td', {}, h('div', { class: 'row' },
+            h('button', { onclick: act(async () => { const full = (await api('GET', kb)).key; keyCell.textContent = full; keyCell.classList.add('secret'); }) }, 'show'),
+            h('button', { onclick: act(async (ev) => { const b = ev.target; b.textContent = '…'; try { const res = await api('POST', kb + '/test'); say(res.ok ? 'OK ' + r.name + ' ' + k.masked + ': ' + (res.text || '(empty)') : 'FAIL ' + k.masked + ' · ' + (res.status || res.error) + ': ' + (res.message || ''), !res.ok); } finally { b.textContent = 'test'; } }) }, 'test'),
+            k.cooling ? h('button', { onclick: act(async () => { await api('POST', kb + '/resume'); await reload(); }) }, 'resume') : null,
+            h('button', { class: 'danger', onclick: act(async () => { if (!confirm('Delete the key ' + k.masked + ' from ' + r.name + '?')) return; await api('DELETE', kb); await reload(); }) }, '×')))));
+      }
+      body.append(t);
+    }
+    box.append(body);
+  }
+  if (!data.providers.length) box.append(h('div', { class: 'dim' }, 'No providers yet.'));
+  $('pInfo').textContent = data.providers.length + ' endpoints';
+}
+async function loadErrors() {
+  const q = new URLSearchParams({ hours: $('pHours').value, limit: 100 });
+  if (errFilter?.host) q.set('host', errFilter.host); if (errFilter?.record) q.set('record', errFilter.record);
+  const { errors } = await api('GET', '/errors?' + q);
+  $('eFilter').replaceChildren(errFilter ? h('span', {}, '· ' + (errFilter.host || errFilter.record) + ' ') : '', errFilter ? h('button', { onclick: act(async () => { errFilter = null; await loadErrors(); }) }, 'all') : '');
+  const t = h('table', {}, h('tr', {}, h('th', {}, 'When'), h('th', {}, 'Record'), h('th', {}, 'Key'), h('th', {}, 'Status'), h('th', {}, 'What')));
+  for (const e of errors) t.append(h('tr', {}, h('td', { class: 'dim' }, ago(e.t)), h('td', {}, e.record || ''), h('td', { style: 'font-family:ui-monospace,monospace' }, e.key ? '…' + e.key : ''), h('td', { class: 'bad' }, e.status ?? e.kind), h('td', { class: 'dim', style: 'word-break:break-all' }, String(e.message ?? '').slice(0, 300))));
+  $('errors').replaceChildren(errors.length ? t : h('div', { class: 'dim' }, 'No errors in this time.'));
+}
+const refreshProviders = act(async () => { await Promise.all([loadProviders(), loadErrors()]); });
+$('pRefresh').addEventListener('click', refreshProviders);
+$('pHours').addEventListener('change', refreshProviders);
+$('newProvider').addEventListener('submit', act(async (e) => {
+  e.preventDefault(); const f = e.target;
+  const providers = ['codex', 'claude'].filter((x) => f[x].checked);
+  const models = f.models.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [name, ...rest] = l.split('='); return { name: name.trim(), upstreamId: rest.join('=').trim() || undefined, providers }; });
+  const res = await api('POST', '/providers', { baseUrl: f.baseUrl.value.trim(), apiKeys: f.apiKeys.value, models });
+  f.reset(); f.codex.checked = true; await Promise.all([loadProviders(), loadErrors()]); say('Added ' + res.created.length + ' records');
+}));
 
 function groupSelect(value, onchange) {
   const sel = h('select', { onchange }, h('option', { value: '' }, '— no models —'), state.groups.map((g) => h('option', { value: g.id }, g.name)));

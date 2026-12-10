@@ -18,6 +18,7 @@ const PROVIDER_ERROR = 'Ошибка на стороне провайдера, �
 // Everything a user's request ran into goes to one JSON-lines file (who, which model and record, what the provider said): never keys or prompts.
 const ERROR_LOG = process.env.YABCCF_ERROR_LOG || path.join(os.homedir(), '.cloudcli', 'gateway-errors.jsonl');
 const ERROR_LOG_MAX = 20_000_000; // shortcut: one rolled-over file (.1), the older half is dropped, when more history is needed ship it elsewhere
+const keyTag = (key) => String(key ?? '').slice(-6) || undefined; // the admin panel matches an error to a key by its last six characters
 const logError = (req, kind, detail = {}) => {
     try {
         const line = JSON.stringify({ t: new Date().toISOString(), kind, user: req?.userId ?? 'admin', ip: req ? clientIp(req) : undefined, path: req?.path, model: req?.body?.model, ...detail, message: detail.message === undefined ? undefined : String(detail.message).slice(0, 400) });
@@ -364,7 +365,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
         catch (error) {
             if (controller.signal.aborted) return;
             console.warn(`[yabccf-api] model endpoint did not answer: ${error.message}`);
-            logError(req, 'upstream-unreachable', { record: record.modelId, message: error.message });
+            logError(req, 'upstream-unreachable', { record: record.modelId, key: keyTag(key), message: error.message });
             chill(record);
             coolDown(key, 30_000);
             lose();
@@ -377,6 +378,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
         let refused = false;
         if (!upstream.ok) {
             errorText = await upstream.text().catch(() => '');
+            logError(req, 'upstream', { record: record.modelId, key: keyTag(key), status: upstream.status, message: errorText }); // every refused attempt, not only the last one: the admin panel shows errors per key
             if (!translating && req.path === '/chat/completions' && rejected(upstream.status) && CHAT_OFF.test(errorText)) {
                 responsesOnly.add(record.recordId); // remembered until the next restart; this key is tried again at once, the Responses way
                 keys.splice(index + 1, 0, { record, key });
@@ -399,7 +401,7 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
             const peeked = await peekStream(upstream.body ?? [], PEEK_WAIT + prefill);
             if (peeked.failed) {
                 console.warn(`[yabccf-api] ${record.modelId}: the stream failed before any content`);
-                logError(req, 'stream-failed-before-content', { record: record.modelId });
+                logError(req, 'stream-failed-before-content', { record: record.modelId, key: keyTag(key) });
                 const last = index === keys.length - 1;
                 if (again(record, key) || !last) { peeked.cancel(); failedStreams.push({ record, key }); refused = true; lose(); } // the next candidate, and this one once more after it
                 else if (peeked.ended) { coolDown(key, 30_000); lose(); return apiError(res, 502, 'overloaded_error', PROVIDER_ERROR); } // dropped with nothing to show
@@ -412,7 +414,6 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
     }
     for (const failed of failedStreams) if (!(served === failed.record && servedKey === failed.key)) { coolDown(failed.key, 30_000); turnedDown.push(failed.record); }
     if (upstream?.ok) { turnedDown.forEach(chill); stick(stickId, served, servedKey, Date.now() - tried); }
-    if (!upstream.ok) logError(req, 'upstream', { record: served.modelId, status: upstream.status, message: errorText });
     if (hidden && !upstream.ok) {
         console.warn(`[yabccf-api] upstream ${upstream.status}: ${errorText.slice(0, 300)}`);
         // 401/402/403 are about the server's key, not the user's: a 502 keeps clients from blaming their own key.
@@ -448,11 +449,11 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
             for await (const chunk of upstream.body ?? []) { if (controller.signal.aborted) break; meter?.feed(chunk); chunks.push(Buffer.from(chunk)); }
             const text = Buffer.concat(chunks).toString('utf8');
             let out = text;
-            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); logError(req, 'upstream-in-200', { record: served.modelId, message: text }); unstick(stickId, served, servedKey); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
+            try { const json = JSON.parse(text); if (failure(json)) { console.warn(`[yabccf-api] ${served.modelId}: an error inside a 200 answer: ${text.slice(0, 300)}`); res.status(502); logError(req, 'upstream-in-200', { record: served.modelId, key: keyTag(servedKey), message: text }); unstick(stickId, served, servedKey); out = JSON.stringify(scrubJson(json)); } } catch { /* not JSON: as it is */ }
             res.write(out);
         }
         else {
-            for await (const chunk of hidden ? scrubStream(upstream.body ?? [], (block) => { logError(req, 'stream-error-event', { record: served.modelId, message: block }); unstick(stickId, served, servedKey); }) : upstream.body ?? []) {
+            for await (const chunk of hidden ? scrubStream(upstream.body ?? [], (block) => { logError(req, 'stream-error-event', { record: served.modelId, key: keyTag(servedKey), message: block }); unstick(stickId, served, servedKey); }) : upstream.body ?? []) {
                 if (controller.signal.aborted) break;
                 watch(chunk);
                 meter?.feed(chunk);
@@ -460,8 +461,8 @@ const relay = async (req, res, build, body, attempts, stickId, lead) => {
             }
         }
     }
-    catch (error) { if (!controller.signal.aborted) { logError(req, 'stream-cut', { record: served.modelId, message: error?.message, ms: Date.now() - startedAt }); unstick(stickId, served, servedKey); } /* the client left or the upstream cut the stream: what arrived is still billed below */ }
-    if (type.includes('text/event-stream') && !controller.signal.aborted && !closed) logError(req, 'stream-incomplete', { record: served.modelId, ms: Date.now() - startedAt, message: tail.slice(-200) });
+    catch (error) { if (!controller.signal.aborted) { logError(req, 'stream-cut', { record: served.modelId, key: keyTag(servedKey), message: error?.message, ms: Date.now() - startedAt }); unstick(stickId, served, servedKey); } /* the client left or the upstream cut the stream: what arrived is still billed below */ }
+    if (type.includes('text/event-stream') && !controller.signal.aborted && !closed) logError(req, 'stream-incomplete', { record: served.modelId, key: keyTag(servedKey), ms: Date.now() - startedAt, message: tail.slice(-200) });
     res.end();
     if (meter && type.includes('text/event-stream') && !controller.signal.aborted) {
         meter.tokens(); // reads the usage the provider sent last
