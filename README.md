@@ -14,7 +14,7 @@
 
 English · [Русский](README.ru.md)
 
-Part of *yet another boring scripts*. A personal fork of [CloudCLI UI](https://github.com/siteboon/claudecodeui) (`@cloudcli-ai/cloudcli` **1.37.11**),
+A fork of [CloudCLI UI](https://github.com/siteboon/claudecodeui) (`@cloudcli-ai/cloudcli` **1.37.11**),
 the web UI for Claude Code, Codex, Cursor CLI and OpenCode. It is shipped as an overlay on top of the
 npm package rather than as a rebuilt source tree.
 
@@ -170,32 +170,36 @@ git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd YABCCF
 ./install.sh            # or ./install.sh /path/to/@cloudcli-ai/cloudcli
 ```
 
-The script backs up what it replaces. Then restart CloudCLI (the plugin host and its routes are server code). Optional environment: `CLOUDCLI_VPS_HOST` (used in the PC bridge setup guide). The Telegram bot token is entered in the
+The script backs up what it replaces. Then restart CloudCLI (the plugin host and its routes are server code). Optional environment: `CLOUDCLI_VPS_HOST` (the server's public host name, shown in the PC bridge setup guide). The Telegram bot token is entered in the
 Telegram panel, not in the environment.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `overlay/` | Files copied over the installed package (built UI bundle, patched/added server modules) |
+| `overlay/` | Files copied over the installed package (built UI bundle, patched/added server modules, tests that ship with them) |
 | `src/bundle.pretty.js` | The UI bundle, pretty-printed: the source the client is built from |
 | `src/hub.jsx` | Sidebar usage card, Agents and Models dialogs, Clawd |
 | `overlay/dist/theme.css` | The design layer (tokens, shapes, type, density), linked after the stock stylesheet; delete the `<link>` and the UI is stock again |
 | `patches/client-bundle.diff` | Every change to the stock UI bundle, for review |
-| `tools/` | Build (`deploy.sh`), TDZ checks, Tailwind class check, Playwright screenshots and site crawler, `server-test.mjs`, `agent-plugins-e2e.mjs` |
-| `tests/` | `agent-plugins.test.mjs`: plugin host wiring into the runtime and routes, no model needed |
+| `client/` | Desktop and Android client (Tauri) |
+| `runner/` | The runner (Go): lets the web UI drive `claude` on your own computer |
+| `bot/` | Telegram bot of the Production Server mode ([bot/README.md](bot/README.md)) |
+| `install.sh`, `install-server.sh` | Apply the overlay to an installed package / install a whole server over SSH |
+| `docs/` | [Runner](docs/runner.md), [Production Server mode](docs/production-server.md), [releasing](docs/RELEASING.md) |
+| `tools/` | Bundle build and checks (`build-hub.mjs`, `deploy.sh`, TDZ checks), Playwright screenshots and crawler, `server-test.mjs`, `agent-plugins-e2e.mjs`, `savings-bench.mjs` |
+| `tests/` | Offline tests of the overlay, the runner, the bot and the installer |
 
 Only Tailwind classes already present in the stock CSS work; `tools/build-hub.mjs` lists missing ones.
 
-Tests (against an installed copy; set `CLOUDCLI_APP` if it is not the global npm install):
+Tests run against an installed copy (set `CLOUDCLI_APP` if it is not the global npm install); see [CONTRIBUTING.md](CONTRIBUTING.md):
 
 ```sh
-node --test tests/agent-plugins.test.mjs     # plugin host: hooks, deny, output rewrite, steer, toggle (offline)
-# steer/queue tests ship in the overlay (they replace the stock ones that expect the old behaviour):
-M=$CLOUDCLI_APP/dist-server/server/modules
-node --test $M/providers/tests/claude-steer.test.js $M/websocket/tests/chat-steer.test.js $M/websocket/tests/chat-run-registry.test.js $M/scheduled-messages/tests/scheduled-messages.test.js $M/providers/tests/telegram-bot.test.js
-node tools/server-test.mjs                   # provider routes incl. /agent-plugins
-node tools/agent-plugins-e2e.mjs             # the same host against a real model (a few Haiku calls)
+npm test                 # every tests/*.test.mjs
+npm run test:overlay     # the tests that ship in overlay/ (after ./install.sh)
+npm run test:go          # runner: go vet + go test
+node tools/server-test.mjs         # provider routes incl. /agent-plugins
+node tools/agent-plugins-e2e.mjs   # the plugin host against a real model (a few Haiku calls)
 ```
 
 Install the yabtsp pack on the server (`install.sh` already does this when the folder is empty; `YABCCF_NO_PLUGINS=1` skips it):
@@ -204,16 +208,7 @@ Install the yabtsp pack on the server (`install.sh` already does this when the f
 mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yabtsp-main/plugins
 ```
 
-## Star history
-
-<a href="https://star-history.com/#yet-another-boring-scripts/YABCCF&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date" alt="Star History Chart">
-  </picture>
-</a>
-
 ## License
 
-AGPL-3.0, same as CloudCLI (see `LICENSE`). Not affiliated with CloudCLI or Anthropic. Claude and Clawd are
+AGPL-3.0, same as CloudCLI (see `LICENSE` and `NOTICE`; the full source is this repository). Not affiliated with CloudCLI or Anthropic. Claude and Clawd are
 trademarks of Anthropic.
