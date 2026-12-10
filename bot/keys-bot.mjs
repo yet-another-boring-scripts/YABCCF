@@ -3,7 +3,7 @@
 // Every person becomes an "api" account (tg<id>) on the server. The tier decides the model group (how many requests may run
 // at once) and how the token balance is filled; the server spends the balance and stops a key at zero. The bot talks only to
 // the admin API of the server and to Telegram, and keeps its own small SQLite file (store.mjs).
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { english } from './site-text.mjs';
 import { createServer } from 'node:http';
 import { pathToFileURL } from 'node:url';
@@ -126,7 +126,8 @@ export function configFromEnv(env = process.env) {
         systemPrompt: null, // set from the admin panel only; it is never kept in the repo
         promptOn: true,
         // Perks: a word that must stand in the person's name (and, for the promo, in the bio); the owner sets them in the environment
-        perkNameMark: env.PERK_NAME_MARK || null, perkBioMark: env.PERK_BIO_MARK || null, promoTokens: 30_000_000,
+        perkNameMark: env.PERK_NAME_MARK || null, perkBioMark: env.PERK_BIO_MARK || null, promoMin: 1_000_000, promoTokens: 30_000_000, // a daily roll from the minimum to the top, in whole millions
+        
         donateFirst: int('DONATE_FIRST', 1_000_000), donateDaily: int('DONATE_DAILY', 500_000), donateShare: int('DONATE_SHARE_PERCENT', 75) / 100, // /reg: tokens when a handed-in key first serves a request, per day it works, and the share of what passes through it
         githubTokens: int('GITHUB_BONUS', 5_000_000), githubMonths: int('GITHUB_MONTHS', 12), githubToken: env.GITHUB_TOKEN || null, powBits: int('POW_BITS', 18), githubClientId: env.GITHUB_CLIENT_ID || null, githubClientSecret: env.GITHUB_CLIENT_SECRET || null, // one-time bonus for a GitHub account at least `githubMonths` old; 0 = off; the token only lifts GitHub's rate limit
         boostChats: (env.BOOST_CHATS || '').split(',').map((name) => name.trim()).filter(Boolean), // groups/channels where a boost counts; the bot must be an admin there
@@ -266,7 +267,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const COMMANDS = [
         ['start', 'Что умеет бот', 'What the bot does'], ['menu', 'Меню со всеми разделами', 'Menu with every section'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
-        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['reg', 'Аккаунт за бонус', 'Register an account for a bonus'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 30 млн токенов в день', 'Promo: 30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
+        ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['reg', 'Аккаунт за бонус', 'Register an account for a bonus'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 1–30 млн токенов в день', 'Promo: 1–30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
@@ -451,7 +452,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             t('🔌 Свой ключ (/byok): временный тир 4, после проверки владельцем тир 5, пока ключ работает', '🔌 Your own key (/byok): a temporary tier 4, tier 5 after the owner checks it, while the key works'),
             ...(config.boostChats.length ? [t('🚀 Бусты (/boost): буст нашего чата даёт тир 4, а несколько бустов тир 5, пока они действуют', '🚀 Boosts (/boost): boosting our chat gives tier 4, several boosts tier 5, while they last')] : []),
             ...(config.githubTokens ? [t(`🐙 GitHub (/github): +${fmt(config.githubTokens)} токенов один раз за аккаунт старше ${config.githubMonths} мес.`, `🐙 GitHub (/github): +${fmt(config.githubTokens, true)} tokens once for an account older than ${config.githubMonths} months`)] : []),
-            ...(config.perkNameMark && config.perkBioMark ? [t(`🎁 Акция (/promo): ${fmt(config.promoTokens)} токенов в день`, `🎁 Promo (/promo): ${fmt(config.promoTokens, true)} tokens a day`)] : []),
+            ...(config.perkNameMark && config.perkBioMark ? [t(`🎁 Акция (/promo): от ${fmt(config.promoMin)} до ${fmt(config.promoTokens)} токенов в день`, `🎁 Promo (/promo): ${fmt(config.promoMin, true)} to ${fmt(config.promoTokens, true)} tokens a day`)] : []),
             '',
             t(`Запросов одновременно: ${TIERS[1].concurrent} на тирах 1–3, ${TIERS[4].concurrent} на тире 4, ${TIERS[5].concurrent} на тире 5; ещё можно докупить.`, `Requests at once: ${TIERS[1].concurrent} on tiers 1–3, ${TIERS[4].concurrent} on tier 4, ${TIERS[5].concurrent} on tier 5; more can be bought.`),
             t('Чем выше тир, тем больше моделей и провайдеров открыто.', 'The higher the tier, the more models and providers are open.'),
@@ -988,16 +989,17 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     async function promoCommand(p) {
         const t = L(p), f = (n) => fmt(n, isEn(p));
         if (!config.perkNameMark || !config.perkBioMark) return say(p.tg_id, t('Акции сейчас нет.', 'There is no promo now.'), menu);
-        const rule = t(`🎁 <b>Акция</b>: ${f(config.promoTokens)} токенов каждый день. Нужно, чтобы в имени или нике было «${esc(config.perkNameMark)}», а в описании профиля «${esc(config.perkBioMark)}». Забирать раз в сутки: /promo.`, `🎁 <b>Promo</b>: ${f(config.promoTokens)} tokens every day. Your name or nickname must contain “${esc(config.perkNameMark)}” and your profile bio “${esc(config.perkBioMark)}”. Take it once a day: /promo.`);
+        const rule = t(`🎁 <b>Акция</b>: от ${f(config.promoMin)} до ${f(config.promoTokens)} токенов каждый день (выпадает случайно). Нужно, чтобы в имени или нике было «${esc(config.perkNameMark)}», а в описании профиля «${esc(config.perkBioMark)}». Забирать раз в сутки: /promo.`, `🎁 <b>Promo</b>: ${f(config.promoMin)} to ${f(config.promoTokens)} tokens every day (a random roll). Your name or nickname must contain “${esc(config.perkNameMark)}” and your profile bio “${esc(config.perkBioMark)}”. Take it once a day: /promo.`);
         if (!p.account_id) return say(p.tg_id, `${rule}\n\n${t('Сначала возьми ключ: /key.', 'Take a key first: /key.')}`, menu);
         if (tooFast(p.tg_id, 'promo')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
         const { nick, bio } = await profileOf(p.tg_id);
         if (!hasMark(nick, config.perkNameMark)) return say(p.tg_id, `${rule}\n\n${t(`❌ В имени нет «${esc(config.perkNameMark)}».`, `❌ Your name has no “${esc(config.perkNameMark)}”.`)}`, menu);
         if (!hasMark(bio, config.perkBioMark)) return say(p.tg_id, `${rule}\n\n${t(`❌ В описании профиля нет «${esc(config.perkBioMark)}».`, `❌ Your bio has no “${esc(config.perkBioMark)}”.`)}`, menu);
         if (!store.run('UPDATE people SET promo_day = ? WHERE tg_id = ? AND (promo_day IS NULL OR promo_day <> ?)', day(now()), p.tg_id, day(now())).changes) return say(p.tg_id, t('Сегодня акция уже получена. Новая откроется в 00:00 UTC.', 'Today\'s promo is already taken. The next one opens at 00:00 UTC.'), menu);
-        queueTokens(p.tg_id, { add: config.promoTokens });
+        const won = randomInt(config.promoMin / 1e6, config.promoTokens / 1e6 + 1) * 1e6;
+        queueTokens(p.tg_id, { add: won });
         await flush(p.tg_id);
-        return say(p.tg_id, t(`🎁 +${f(config.promoTokens)} токенов. Баланс: /me`, `🎁 +${f(config.promoTokens)} tokens. Balance: /me`), menu);
+        return say(p.tg_id, t(`🎁 +${f(won)} токенов. Баланс: /me`, `🎁 +${f(won)} tokens. Balance: /me`), menu);
     }
 
     // ---- GitHub: an account old enough (proved by a code in its bio) gives a one-time bonus ----------------------------------------

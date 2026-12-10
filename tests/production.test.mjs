@@ -2223,11 +2223,12 @@ test('bot: a boost gives tier 4 or 5 while the name mark stands; the daily promo
     assert.match(await w.say(9961, '/promo'), /В имени нет/);
     assert.match(await w.say(9962, '/promo'), /В описании профиля нет «@PromoBot»/);
     const before = (await w.usage(9960)).balance;
-    assert.match(await w.say(9960, '/promo'), /\+30 млн/);
-    assert.equal((await w.usage(9960)).balance, before + 30_000_000);
+    const won = Number(/\+(\d+) млн/.exec(await w.say(9960, '/promo'))[1]) * 1e6; // a roll from 1 to 30 million
+    assert.ok(won >= 1e6 && won <= 30e6);
+    assert.equal((await w.usage(9960)).balance, before + won);
     assert.match(await w.say(9960, '/promo'), /уже получена/);
     w.state.clock += 24 * 3600_000;
-    assert.match(await w.say(9960, '/promo'), /\+30 млн/);
+    assert.match(await w.say(9960, '/promo'), /\+([1-9]|[12]\d|30) млн/); // a roll from 1 to 30 million
 });
 
 test('bot: /terms and the data part of /privacy', async () => {
