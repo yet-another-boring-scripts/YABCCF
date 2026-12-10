@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 // The service imports the Claude SDK, which lives in the app's node_modules: run a copy next to a link to them.
 const dir = await mkdtemp(path.join(os.tmpdir(), 'compaction-'));

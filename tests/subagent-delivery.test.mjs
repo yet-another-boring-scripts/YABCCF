@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 process.env.DATABASE_PATH = path.join(await mkdtemp(path.join(os.tmpdir(), 'delivery-')), 'test.db');
 const { deliverToParent } = await import(`${APP}/dist-server/server/modules/agent/subagent-delivery.service.js`);
 const { chatRunRegistry } = await import(`${APP}/dist-server/server/modules/websocket/services/chat-run-registry.service.js`);

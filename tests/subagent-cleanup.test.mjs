@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 const require = createRequire(`${APP}/package.json`);
 const express = require('express');
 const { createAgentRouter } = await import(`${APP}/dist-server/server/modules/agent/agent.routes.js`);

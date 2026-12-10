@@ -12,7 +12,7 @@ import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const GO = [process.env.GO, path.join(os.homedir(), '.local', 'go', 'bin', 'go'), 'go'].filter(Boolean).find((g) => { try { execFileSync(g, ['version']); return true; } catch { return false; } });
 const root = await mkdtemp(path.join(os.tmpdir(), 'yabccf-runner-'));

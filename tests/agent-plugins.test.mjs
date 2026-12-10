@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 const providers = `${APP}/dist-server/server/modules/providers`;
 const pluginsDir = await mkdtemp(path.join(os.tmpdir(), 'agent-plugins-'));
 process.env.CLOUDCLI_AGENT_PLUGINS_DIR = pluginsDir; // read on every call, so each test can fill or empty it
