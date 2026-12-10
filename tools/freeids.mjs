@@ -1,8 +1,9 @@
 // For lines added vs stock, list module-scope identifiers they reference, with a snippet of each declaration.
 import { createRequire } from 'node:module';
+import { APP } from '../tests/helpers/app.mjs';
 import fs from 'node:fs';
 import { execSync } from 'node:child_process';
-const require = createRequire('/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli/package.json');
+const require = createRequire(APP + '/package.json');
 const { parse } = require('@babel/parser');
 const traverse = require('@babel/traverse').default;
 const [stockF, workF] = process.argv.slice(2);

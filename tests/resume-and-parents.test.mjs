@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 // The subagent map lives under the home directory, so a temp home keeps the real one untouched.
 process.env.HOME = await mkdtemp(path.join(os.tmpdir(), 'resume-home-'));
 process.env.DATABASE_PATH = path.join(process.env.HOME, 'test.db');

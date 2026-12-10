@@ -1,0 +1,12 @@
+{
+  "name": "yabccf",
+  "private": true,
+  "description": "Repository tooling for YABCCF (the product itself is the overlay/ directory, the client/ and the runner/)",
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "test:overlay": "sh tools/test-overlay.sh",
+    "test:go": "cd runner && go vet ./... && go test ./...",
+    "check:versions": "node tools/check-versions.mjs"
+  }
+}

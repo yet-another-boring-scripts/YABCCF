@@ -14,7 +14,7 @@
 
 [English](README.md) · Русский
 
-Часть *yet another boring scripts*. Личный форк [CloudCLI UI](https://github.com/siteboon/claudecodeui)
+Форк [CloudCLI UI](https://github.com/siteboon/claudecodeui)
 (`@cloudcli-ai/cloudcli` **1.37.11**), веб-интерфейса для Claude Code, Codex, Cursor CLI и OpenCode. Он поставляется как
 оверлей поверх npm-пакета, а не как пересобранное дерево исходников.
 
@@ -174,28 +174,36 @@ git clone https://github.com/yet-another-boring-scripts/YABCCF.git && cd YABCCF
 ```
 
 Скрипт делает резервную копию того, что заменяет. После этого перезапустите CloudCLI (хост плагинов и его маршруты это
-серверный код). Необязательное окружение: `CLOUDCLI_VPS_HOST` (используется в инструкции по настройке моста к ПК). Токен
+серверный код). Необязательное окружение: `CLOUDCLI_VPS_HOST` (публичное имя хоста сервера, показывается в инструкции по настройке моста к ПК). Токен
 Telegram-бота вводится в панели «Telegram», а не в окружении.
 
 ## Структура
 
 | Путь | Что |
 |---|---|
-| `overlay/` | Файлы, копируемые поверх установленного пакета (собранный бандл UI, исправленные и добавленные серверные модули) |
-| `src/bundle.pretty.js` | Бандл UI в читаемом виде: исходник, из которого собирается клиент |
+| `overlay/` | Файлы, копируемые поверх установленного пакета (собранный бандл UI, исправленные и добавленные серверные модули, тесты к ним) |
+| `src/bundle.pretty.js` | Не в git: читаемый бандл UI, его делает `tools/make-pretty.sh` из стокового 1.37.11 и `patches/client-bundle.diff` |
 | `src/hub.jsx` | Карточка usage в сайдбаре, диалоги Agents и Models, Clawd |
+| `overlay/dist/theme.css` | Слой дизайна (токены, формы, шрифты, плотность), подключается после стокового стиля; уберите `<link>`, и UI снова стоковый |
 | `patches/client-bundle.diff` | Каждое изменение стокового бандла UI, для ревью |
-| `tools/` | Сборка (`deploy.sh`), проверки TDZ, проверка классов Tailwind, скриншоты Playwright и краулер сайта, `server-test.mjs`, `agent-plugins-e2e.mjs`, `savings-bench.mjs` |
-| `tests/` | `agent-plugins.test.mjs`: подключение хоста плагинов к рантайму и маршрутам, без модели |
+| `client/` | Десктоп и Android клиент (Tauri) |
+| `runner/` | Раннер (Go): позволяет веб-интерфейсу управлять `claude` на вашем компьютере |
+| `bot/` | Telegram-бот режима Production Server ([bot/README.md](bot/README.md)) |
+| `install.sh`, `install-server.sh` | Применить оверлей к установленному пакету / поставить весь сервер по SSH |
+| `docs/` | [Раннер](docs/runner.md), [режим Production Server](docs/production-server.md), [выпуск релизов](docs/RELEASING.md) |
+| `tools/` | Сборка и проверки бандла (`build-hub.mjs`, `deploy.sh`, TDZ), скриншоты Playwright и краулер, `server-test.mjs`, `agent-plugins-e2e.mjs`, `savings-bench.mjs` |
+| `tests/` | Офлайн-тесты оверлея, раннера, бота и установщика |
 
 Работают только классы Tailwind, уже присутствующие в стоковом CSS; `tools/build-hub.mjs` перечисляет недостающие.
 
-Тесты (на установленной копии; задайте `CLOUDCLI_APP`, если это не глобальная установка npm):
+Тесты идут на установленной копии (задайте `CLOUDCLI_APP`, если это не глобальная установка npm); см. [CONTRIBUTING.md](CONTRIBUTING.md):
 
 ```sh
-node --test tests/agent-plugins.test.mjs     # хост плагинов: хуки, запрет, подмена вывода, подруливание, переключатель, учёт расходов (офлайн)
-node tools/server-test.mjs                   # маршруты провайдеров, включая /agent-plugins
-node tools/agent-plugins-e2e.mjs             # тот же хост на реальной модели (несколько вызовов Haiku)
+npm test                 # все tests/*.test.mjs
+npm run test:overlay     # тесты из overlay/ (после ./install.sh)
+npm run test:go          # раннер: go vet + go test
+node tools/server-test.mjs         # маршруты провайдеров, включая /agent-plugins
+node tools/agent-plugins-e2e.mjs   # хост плагинов на реальной модели (несколько вызовов Haiku)
 ```
 
 Поставьте набор yabtsp на сервер (`install.sh` уже делает это, когда папка пуста; `YABCCF_NO_PLUGINS=1` пропускает):
@@ -204,15 +212,6 @@ node tools/agent-plugins-e2e.mjs             # тот же хост на реа�
 mkdir -p ~/.cloudcli/agent-plugins && curl -fsSL https://github.com/yet-another-boring-scripts/yabtsp/archive/refs/heads/main.tar.gz | tar xz --strip-components=2 -C ~/.cloudcli/agent-plugins yabtsp-main/plugins
 ```
 
-## История звёзд
-
-<a href="https://star-history.com/#yet-another-boring-scripts/YABCCF&Date">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date&theme=dark">
-    <img src="https://api.star-history.com/svg?repos=yet-another-boring-scripts/YABCCF&type=Date" alt="Star History Chart">
-  </picture>
-</a>
-
 ## Лицензия
 
-AGPL-3.0, как у CloudCLI (см. `LICENSE`). Не связан с CloudCLI и Anthropic. Claude и Clawd это товарные знаки Anthropic.
+AGPL-3.0, как у CloudCLI (см. `LICENSE` и `NOTICE`; полный исходный код это этот репозиторий). Не связан с CloudCLI и Anthropic. Claude и Clawd это товарные знаки Anthropic.

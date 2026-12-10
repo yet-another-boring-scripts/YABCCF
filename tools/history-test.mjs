@@ -1,5 +1,5 @@
 // Checks history order of a steered session through the real routes on :3999.
-const APP = '/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli';
+import { APP } from '../tests/helpers/app.mjs';
 const { createRequire } = await import('node:module');
 const express = createRequire(APP + '/package.json')('express');
 const routes = (await import(APP + '/dist-server/server/modules/providers/provider.routes.js')).default;

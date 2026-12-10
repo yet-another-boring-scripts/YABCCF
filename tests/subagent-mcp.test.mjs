@@ -6,7 +6,8 @@ import http from 'node:http';
 import readline from 'node:readline';
 import test from 'node:test';
 
-const SERVER = '/home/dev/cloudcli-hub/subagent/server.mjs';
+// The subagent MCP server is not part of this repository: set SUBAGENT_MCP_SERVER=<path to server.mjs> to run this test.
+const SERVER = process.env.SUBAGENT_MCP_SERVER;
 
 function startFakeAgentApi() {
     const server = http.createServer((req, res) => {
@@ -19,7 +20,7 @@ function startFakeAgentApi() {
     return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
 }
 
-test('a background run returns its id at once and subagent_result collects the answer', async () => {
+test('a background run returns its id at once and subagent_result collects the answer', { skip: !SERVER && 'SUBAGENT_MCP_SERVER is not set' }, async () => {
     const api = await startFakeAgentApi();
     const child = spawn(process.execPath, [SERVER], {
         env: { ...process.env, CLOUDCLI_URL: `http://127.0.0.1:${api.address().port}`, CLOUDCLI_AGENT_KEY: 'test-key' },

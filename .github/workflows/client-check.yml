@@ -9,6 +9,9 @@ on:
     paths: ["client/**", "install-server.sh", ".github/workflows/client-check.yml"]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   cargo-check:
     strategy:

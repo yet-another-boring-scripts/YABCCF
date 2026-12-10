@@ -1,6 +1,6 @@
 // Mounts the real provider routes on :3999 (no auth) and exercises the changed endpoints. Cleans up after itself.
 import { createRequire } from 'node:module';
-const APP = '/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli';
+import { APP } from '../tests/helpers/app.mjs';
 const require = createRequire(APP + '/package.json');
 const express = require('express');
 const routes = (await import(APP + '/dist-server/server/modules/providers/provider.routes.js')).default;

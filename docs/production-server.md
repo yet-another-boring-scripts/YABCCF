@@ -4,7 +4,7 @@ Status: stage 1 implemented (server, admin API, `/admin` page, instances, model 
 Not done yet: the DANGER ZONE switch inside the chat app's Settings (needs a client build); the switch lives on `/admin` until then.
 Stage 2 (page customization) is planned, see the end.
 
-## Decisions (from the owner, 2026-12-04)
+## Design decisions
 
 1. Every account has its own chats and projects.
 2. Model groups: the admin creates groups (for example "Claude Code" with the Claude models, "GPT" with the Codex models)

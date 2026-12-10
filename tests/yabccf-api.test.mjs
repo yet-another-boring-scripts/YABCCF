@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const APP = process.env.CLOUDCLI_APP || path.join(execFileSync('npm', ['root', '-g'], { encoding: 'utf8' }).trim(), '@cloudcli-ai', 'cloudcli');
+import { APP } from './helpers/app.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const overlay = path.join(here, '..', 'overlay', 'dist-server', 'server', 'modules');
 const root = await mkdtemp(path.join(os.tmpdir(), 'yabccf-api-'));

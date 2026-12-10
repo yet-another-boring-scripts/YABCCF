@@ -1,9 +1,10 @@
 // Visits the main views, records console errors / failed requests per step, screenshots each into crawl/.
 import { createRequire } from 'node:module';
+import { APP } from '../tests/helpers/app.mjs';
 import fs from 'node:fs';
-const require = createRequire('/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli/package.json');
+const require = createRequire(APP + '/package.json');
 const { chromium } = require('playwright-core');
-const tok = fs.readFileSync('/home/dev/cloudcli-hub/tok', 'utf8').trim();
+const tok = fs.readFileSync(process.env.CLOUDCLI_TOKEN_FILE || 'tok', 'utf8').trim();
 const [w = 1280, h = 800, dark = ''] = process.argv.slice(2);
 const b = await chromium.launch({ args: ['--no-sandbox'] });
 const ctx = await b.newContext({ viewport: { width: +w, height: +h }, serviceWorkers: 'block', colorScheme: dark ? 'dark' : 'light' });

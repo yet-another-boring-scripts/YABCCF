@@ -1,10 +1,11 @@
 // usage: node shot.mjs out.png [w] [h] [jsToRunAfterLoad]
 import { createRequire } from 'node:module';
+import { APP } from '../tests/helpers/app.mjs';
 import fs from 'node:fs';
-const require = createRequire('/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli/package.json');
+const require = createRequire(APP + '/package.json');
 const { chromium } = require('playwright-core');
 const [out, w = 1440, h = 900, script = ''] = process.argv.slice(2);
-const tok = fs.readFileSync('/home/dev/cloudcli-hub/tok', 'utf8').trim();
+const tok = fs.readFileSync(process.env.CLOUDCLI_TOKEN_FILE || 'tok', 'utf8').trim();
 const b = await chromium.launch({ args: ['--no-sandbox'] });
 const ctx = await b.newContext({ viewport: { width: +w, height: +h }, serviceWorkers: 'block', colorScheme: process.env.DARK ? 'dark' : 'light' });
 await ctx.addInitScript(t => { localStorage.setItem('auth-token', t); }, tok);

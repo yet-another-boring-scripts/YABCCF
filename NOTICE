@@ -1,0 +1,4 @@
+YABCCF is a fork of CloudCLI UI (https://github.com/siteboon/claudecodeui, npm package @cloudcli-ai/cloudcli),
+licensed under AGPL-3.0, pinned to version 1.37.11. It is shipped as an overlay of changed files on top of that package.
+The complete corresponding source of this overlay is this repository; the server's users can get it from
+https://github.com/yet-another-boring-scripts/YABCCF. IBM Plex fonts: see overlay/dist/fonts/OFL-IBM-Plex.txt.

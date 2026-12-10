@@ -7,3 +7,13 @@ final.prev.js
 out/
 client/src-tauri/gen/
 client/src-tauri/target/
+.cache/
+.work/
+*.log
+.env
+.env.*
+.DS_Store
+runner/dist/
+.idea/
+.vscode/
+src/bundle.pretty.js
