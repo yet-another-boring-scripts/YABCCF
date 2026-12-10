@@ -180,6 +180,7 @@ Telegram panel, not in the environment.
 | `overlay/` | Files copied over the installed package (built UI bundle, patched/added server modules) |
 | `src/bundle.pretty.js` | The UI bundle, pretty-printed: the source the client is built from |
 | `src/hub.jsx` | Sidebar usage card, Agents and Models dialogs, Clawd |
+| `overlay/dist/theme.css` | The design layer (tokens, shapes, type, density), linked after the stock stylesheet; delete the `<link>` and the UI is stock again |
 | `patches/client-bundle.diff` | Every change to the stock UI bundle, for review |
 | `tools/` | Build (`deploy.sh`), TDZ checks, Tailwind class check, Playwright screenshots and site crawler, `server-test.mjs`, `agent-plugins-e2e.mjs` |
 | `tests/` | `agent-plugins.test.mjs`: plugin host wiring into the runtime and routes, no model needed |

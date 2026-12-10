@@ -1,0 +1,133 @@
+/* CloudCLI design layer, v2: "workbench". Sharp corners, flat surfaces, hairline borders, IBM Plex type, a darker sidebar rail,
+   underline tabs and a mono voice for metadata. It loads after the stock stylesheet and only overrides what the UI already
+   renders, so deleting the <link> gives the stock UI back. The accent is the stock blue. */
+
+@font-face { font-family: "Plex Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-sans-cyrillic-400-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Plex Sans"; font-weight: 500; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-sans-cyrillic-500-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Plex Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-sans-cyrillic-600-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Plex Sans"; font-weight: 400; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-sans-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Plex Sans"; font-weight: 500; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-sans-latin-500-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Plex Sans"; font-weight: 600; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-sans-latin-600-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Plex Mono"; font-weight: 400; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-mono-cyrillic-400-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Plex Mono"; font-weight: 500; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-mono-cyrillic-500-normal.woff2) format("woff2"); unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116; }
+@font-face { font-family: "Plex Mono"; font-weight: 400; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-mono-latin-400-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Plex Mono"; font-weight: 500; font-style: normal; font-display: swap; src: url(/fonts/ibm-plex-mono-latin-500-normal.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+
+:root {
+  --ui-font: "Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono-font: "Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --radius: 0.1875rem;
+  --rail: 214 22% 94%;
+
+  --background: 210 25% 98%;
+  --foreground: 222 28% 11%;
+  --card: 0 0% 100%;
+  --card-foreground: 222 28% 11%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 222 28% 11%;
+  --primary: 221.2 83.2% 53.3%;
+  --primary-foreground: 210 40% 98%;
+  --secondary: 214 20% 93%;
+  --secondary-foreground: 222 24% 18%;
+  --muted: 214 20% 94%;
+  --muted-foreground: 218 11% 40%;
+  --accent: 214 24% 92%;
+  --accent-foreground: 222 28% 11%;
+  --destructive: 0 72% 50%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 214 16% 86%;
+  --input: 214 16% 82%;
+  --ring: 221.2 83.2% 53.3%;
+  --nav-glass-bg: 210 25% 98% / 1;
+  --nav-glass-blur: 0px;
+  --nav-glass-saturate: 1;
+  --nav-float-shadow: 0 0% 0% / 0;
+  --nav-float-ring: 214 16% 86% / 1;
+  --nav-divider-color: 214 16% 86% / 1;
+}
+
+.dark {
+  --rail: 222 26% 5%;
+
+  --background: 222 20% 7.5%;
+  --foreground: 214 22% 90%;
+  --card: 222 19% 10%;
+  --card-foreground: 214 22% 90%;
+  --popover: 222 19% 10%;
+  --popover-foreground: 214 22% 90%;
+  --primary: 217.2 91.2% 59.8%;
+  --primary-foreground: 222 30% 8%;
+  --secondary: 222 15% 14%;
+  --secondary-foreground: 214 22% 90%;
+  --muted: 222 15% 13%;
+  --muted-foreground: 217 10% 60%;
+  --accent: 222 16% 15%;
+  --accent-foreground: 214 22% 94%;
+  --destructive: 0 63% 44%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 222 14% 17%;
+  --input: 222 14% 21%;
+  --ring: 217.2 91.2% 59.8%;
+  --nav-glass-bg: 222 19% 10% / 1;
+  --nav-glass-blur: 0px;
+  --nav-glass-saturate: 1;
+  --nav-float-shadow: 0 0% 0% / 0;
+  --nav-float-ring: 222 14% 17% / 1;
+  --nav-divider-color: 222 14% 17% / 1;
+}
+
+/* Type: Plex Sans for the interface, Plex Mono for code and for the small facts (paths, counters, tokens). */
+html, body, button, input, select, textarea { font-family: var(--ui-font); }
+html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; font-feature-settings: "ss01" 0, "tnum" 1; }
+code, kbd, pre, samp, .font-mono { font-family: var(--mono-font); }
+.font-serif { font-family: var(--ui-font); }
+
+/* Shapes: one small radius; pills and dots stay round. Surfaces are flat, no blur, no drop shadows. */
+.rounded, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl { border-radius: var(--radius); }
+.shadow-sm, .shadow, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl { box-shadow: none; }
+[class*="backdrop-blur"] { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* Sidebar: a darker rail with a hairline edge. */
+.md\:select-none { background-color: hsl(var(--rail)); }
+.border-r.border-border\/50 { border-right-color: hsl(var(--border)); }
+
+/* Segmented controls become underline tabs. */
+.inline-flex.p-\[3px\] { background: transparent; border: 0; border-bottom: 1px solid hsl(var(--border)); border-radius: 0; padding: 0; gap: 0; }
+.inline-flex.p-\[3px\] > button, .inline-flex.p-\[3px\] > div > button { border-radius: 0; background: transparent; box-shadow: inset 0 -2px 0 transparent; color: hsl(var(--muted-foreground)); }
+.inline-flex.p-\[3px\] > button:hover, .inline-flex.p-\[3px\] > div > button:hover { color: hsl(var(--foreground)); }
+.inline-flex.p-\[3px\] > .bg-background, .inline-flex.p-\[3px\] > div > .bg-background { background: transparent; color: hsl(var(--foreground)); box-shadow: inset 0 -2px 0 hsl(var(--primary)); }
+.relative.flex > .bg-background.text-foreground.shadow-sm { background: transparent; box-shadow: inset 0 -2px 0 hsl(var(--primary)); }
+.bg-muted\/50.p-0\.5 { background: transparent; border-bottom: 1px solid hsl(var(--border)); border-radius: 0; padding: 0; }
+
+/* Composer: a plain boxed editor. */
+.chat-composer-shell form { background: hsl(var(--card)); border: 1px solid hsl(var(--input)); border-radius: var(--radius); }
+.chat-composer-shell form:focus-within { border-color: hsl(var(--primary)); box-shadow: 0 0 0 1px hsl(var(--primary) / 0.45); }
+
+/* Hairlines instead of tinted panels. */
+.border-border\/40, .border-border\/50, .border-border\/70 { border-color: hsl(var(--border)); }
+:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 1px; }
+::selection { background: hsl(var(--primary) / 0.3); }
+* { scrollbar-width: thin; scrollbar-color: hsl(var(--input)) transparent; }
+
+/* Mono voice for the small facts. */
+.text-xs, .text-\[11px\], .text-\[10px\], .text-\[9px\] { font-family: var(--mono-font); letter-spacing: -0.02em; }
+.text-xs { font-size: 11.5px; }
+.chat-input-placeholder, .chat-composer-shell textarea { font-family: var(--ui-font); }
+
+/* Brand: a square tile and a spaced mono wordmark. */
+svg.rounded-lg rect:first-child { rx: 56px; }
+h1.truncate.text-sm.font-bold { font-family: var(--mono-font) !important; font-weight: 600; letter-spacing: 0.14em; font-size: 13px; }
+
+/* Sidebar rows: a flat list with hairlines; the open one gets a blue edge. */
+.sticky.top-0.z-10 > button { border-radius: 0; padding: 4px 10px; border-bottom: 1px solid hsl(var(--border)); background: transparent; box-shadow: inset 2px 0 0 transparent; }
+.sticky.top-0.z-10 > button:hover { background: hsl(var(--accent)); }
+.sticky.top-0.z-10 > button.bg-accent, .sticky.top-0.z-10 > button.bg-accent\/50 { background: hsl(var(--primary) / 0.1); box-shadow: inset 2px 0 0 hsl(var(--primary)); }
+.ml-1\.5.space-y-1.border-l { margin-left: 10px; border-left-color: hsl(var(--primary) / 0.5); }
+
+/* Composer: docked to the bottom as one bar. */
+.chat-composer-shell { padding: 0; border-top: 1px solid hsl(var(--border)); background: hsl(var(--background)); }
+.chat-composer-shell form { border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.chat-composer-shell form:focus-within { border: 0; box-shadow: inset 0 2px 0 hsl(var(--primary)); }
+
+/* Dialogs and cards: flat, one hairline. */
+[role="dialog"] { border-radius: var(--radius); box-shadow: none; border: 1px solid hsl(var(--input)); }

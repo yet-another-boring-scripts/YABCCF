@@ -1818,7 +1818,7 @@ const { HubAgentsNav, HubModelsNav, HubPluginsNav, HubGithubNav, HubTelegramNav,
     ["/status", "лимиты, ПК, комбо, агенты"],
   ];
 
-  // Estonian time, the zone the owner reads times in.
+  // Times are shown in a fixed zone.
   const tallinn = (iso, withDate) => new Date(iso).toLocaleString("ru-RU", { timeZone: "Europe/Tallinn", ...(withDate ? { day: "2-digit", month: "2-digit" } : {}), hour: "2-digit", minute: "2-digit" });
 
   function TelegramBody() {

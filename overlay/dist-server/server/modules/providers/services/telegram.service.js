@@ -21,7 +21,7 @@ import { AppError } from '../../../shared/utils.js';
 
 const TELEGRAM_CONFIG_KEY = 'telegram_config:v1';
 const TELEGRAM_OFFSET_KEY = 'telegram_offset:v1';
-const TIME_ZONE = 'Europe/Tallinn';
+const TIME_ZONE = process.env.CLOUDCLI_TIME_ZONE || 'Europe/Tallinn'; // the zone times are shown in
 const PAIR_TTL_MS = 10 * 60_000;
 const CHATS_PER_PAGE = 8;
 const HISTORY_PER_PAGE = 6;
@@ -169,7 +169,7 @@ export const fmtDur = (ms) => {
     return m % 60 ? `${h}ч ${m % 60}м` : `${h}ч`;
 };
 
-/** Estonian time, the zone the owner reads times in. */
+/** Time of day in the display zone (TIME_ZONE). */
 export const fmtTime = (iso) => {
     const date = new Date(iso);
     if (Number.isNaN(date.getTime()))

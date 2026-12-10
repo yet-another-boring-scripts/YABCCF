@@ -66273,7 +66273,14 @@ function au(e) {
         case "tool_use":
           {
             const k = m,
-              S = !!h.subagent || h.toolName === "Task" || h.toolName === "Agent",
+              mcpRun = /(^|__)run_subagent$/.test(h.toolName || ""),
+              mcpIn = mcpRun ? (typeof h.toolInput == "string" ? (() => { try { return JSON.parse(h.toolInput); } catch { return {}; } })() : h.toolInput ?? {}) : {},
+              mcpSub = mcpRun ? {
+                type: "Subagent",
+                name: `#${t.filter(x => x.mcpSubagent).length + 1}`,
+                description: String(mcpIn.model || mcpIn.provider || "")
+              } : void 0,
+              S = !!h.subagent || !!mcpSub || h.toolName === "Task" || h.toolName === "Agent",
               j = k ? {
                 content: Iv(k.content),
                 isError: !!k.isError,
@@ -66282,6 +66289,12 @@ function au(e) {
               w = Array.isArray(h.subagentTools) ? h.subagentTools : void 0,
               C = h.toolId ? a.get(h.toolId) : void 0,
               P = C && C.length > (w?.length ?? 0) ? C : w;
+            // A background run is "running" until its subagent_result card reports the answer.
+            const mcpRunId = mcpRun && j ? /^Started subagent run (\d+)\./.exec(j.content)?.[1] : void 0;
+            if (mcpSub && mcpRunId) Object.assign(mcpSub, { runId: mcpRunId, status: "running" });
+            const mcpPollId = /(^|__)subagent_result$/.test(h.toolName || "") ? (() => { try { return String((typeof h.toolInput == "string" ? JSON.parse(h.toolInput) : h.toolInput)?.id ?? ""); } catch { return ""; } })() : "";
+            const mcpRunCard = mcpPollId && j && j.content !== "still running" ? t.find(x => x.mcpSubagent && x.subagent?.runId === mcpPollId) : void 0;
+            if (mcpRunCard) mcpRunCard.subagent = { ...mcpRunCard.subagent, status: j.isError ? "failed" : "completed" };
             t.push({
               type: "assistant",
               content: "",
@@ -66293,7 +66306,8 @@ function au(e) {
               toolResult: j,
               toolStatus: typeof h.status == "string" ? h.status : void 0,
               isSubagentContainer: S,
-              subagent: h.subagent,
+              mcpSubagent: mcpRun,
+              subagent: h.subagent ?? mcpSub,
               subagentActivity: P,
               workflow: h.workflow,
               taskStatus: h.toolId ? l.get(h.toolId) : void 0,
@@ -70615,7 +70629,10 @@ const zT = {
     input: {
       type: "one-line",
       icon: "terminal",
-      getValue: e => e.command,
+      getValue: e => {
+        const rm = /^\s*rm\s+(?:-\S+\s+)*([^&;|]+)/.exec(e.command || "");
+        return rm ? `Delete ${rm[1].trim()}` : e.description || e.command;
+      },
       getSecondary: e => e.description,
       action: "copy",
       style: "terminal",
@@ -116697,9 +116714,46 @@ function Aet({
       value: nm(n),
       icon: X1
     }] : [])];
+  const share = n > 0 ? Math.min(100, Math.round(t / n * 100)) : 0,
+    shade = share < 60 ? "#22c55e" : share < 85 ? "#eab308" : "#ef4444";
   return s.jsxs("div", {
     className: "space-y-4",
-    children: [s.jsx("div", {
+    children: [n > 0 ? s.jsxs("div", {
+      className: "rounded-2xl border border-border/70 bg-background/75 p-4",
+      children: [s.jsxs("div", {
+        className: "flex items-baseline justify-between gap-3",
+        children: [s.jsx("span", {
+          className: "text-sm font-medium text-foreground",
+          children: "Context window"
+        }), s.jsxs("span", {
+          className: "font-mono text-2xl font-semibold",
+          style: {
+            color: shade
+          },
+          children: [share, "%"]
+        })]
+      }), s.jsx("div", {
+        className: "mt-3 h-4 w-full overflow-hidden rounded-full bg-muted",
+        children: s.jsx("div", {
+          className: "h-full rounded-full",
+          style: {
+            width: share + "%",
+            background: shade,
+            transition: "width .3s"
+          }
+        })
+      }), s.jsxs("div", {
+        className: "mt-2 flex justify-between font-mono text-xs text-muted-foreground",
+        children: [s.jsxs("span", {
+          children: [nm(t), " used"]
+        }), s.jsxs("span", {
+          children: [nm(Math.max(0, n - t)), " free of ", nm(n)]
+        })]
+      }), s.jsx("p", {
+        className: "mt-2 text-xs text-muted-foreground",
+        children: share >= 80 ? "Almost full. Type /compact to free space." : "Type /compact to shrink the context when it fills up."
+      })]
+    }) : null, s.jsx("div", {
       className: "overflow-hidden rounded-2xl border border-border/70 bg-background/75",
       children: i.map(l => {
         const c = l.icon;
@@ -132626,15 +132680,7 @@ function Hat({
       })
     }), s.jsx("div", {
       className: "nav-divider my-1 w-6"
-    }), s.jsx(HubAgentsNav, {
-      variant: "rail"
-    }), s.jsx(HubModelsNav, {
-      variant: "rail"
-    }), s.jsx(HubPluginsNav, {
-      variant: "rail"
     }), s.jsx(HubTelegramNav, {
-      variant: "rail"
-    }), s.jsx(HubOptionsNav, {
       variant: "rail"
     }), s.jsx(HubGithubNav, {
       variant: "rail"
@@ -132766,7 +132812,7 @@ function Gat({
       })]
     }), s.jsx("div", {
       className: "nav-divider"
-    }), s.jsx(HubUsageCard, {}), s.jsx(HubAgentsNav, {}), s.jsx(HubModelsNav, {}), s.jsx(HubPluginsNav, {}), s.jsx(HubTelegramNav, {}), s.jsx(HubOptionsNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
+    }), s.jsx(HubUsageCard, {}), s.jsx(HubTelegramNav, {}), s.jsx(HubGithubNav, {}), s.jsx("div", {
       className: "hidden px-2 pb-1.5 md:block",
       children: s.jsxs("button", {
         className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
@@ -133041,14 +133087,14 @@ function cm({
   return s.jsxs("div", {
     className: "flex min-w-0 items-center gap-2.5",
     children: [s.jsx("svg", {
-      className: "h-7 w-7 flex-shrink-0 rounded-lg",
+      className: "h-7 w-7 flex-shrink-0 rounded-lg text-primary",
       viewBox: "0 0 512 512",
       "aria-hidden": !0,
       children: [s.jsx("rect", {
         width: 512,
         height: 512,
         rx: 112,
-        fill: "#2563eb"
+        fill: "currentColor"
       }), s.jsx("circle", {
         cx: 176,
         cy: 290,
@@ -133074,7 +133120,7 @@ function cm({
       }), s.jsx("polyline", {
         points: "206,254 238,278 206,302",
         fill: "none",
-        stroke: "#2563eb",
+        stroke: "currentColor",
         strokeWidth: 24,
         strokeLinecap: "round",
         strokeLinejoin: "round"
@@ -133083,7 +133129,7 @@ function cm({
         y1: 306,
         x2: 318,
         y2: 306,
-        stroke: "#2563eb",
+        stroke: "currentColor",
         strokeWidth: 24,
         strokeLinecap: "round"
       })]
@@ -135824,12 +135870,32 @@ const I6 = [{
   labelKey: "mainTabs.about",
   icon: ew
 }];
+// Hub sections: the sidebar dialogs that moved into Settings.
+const HUB_SETTINGS_TABS = [{
+  id: "hubModels",
+  label: "Models",
+  icon: HubSettingsIcons.models
+}, {
+  id: "hubAgents",
+  label: "Scheduled agents",
+  icon: HubSettingsIcons.agents
+}, {
+  id: "hubPlugins",
+  label: "Agent plugins",
+  icon: HubSettingsIcons.plugins
+}, {
+  id: "hubOptions",
+  label: "Options",
+  icon: HubSettingsIcons.options
+}];
+I6.splice(I6.length - 1, 0, ...HUB_SETTINGS_TABS);
 function Cot({
   activeTab: e,
   onChange: t
 }) {
   const {
-    t: n
+    t: n,
+    i18n
   } = Ae("settings");
   return s.jsxs(s.Fragment, {
     children: [s.jsx("aside", {
@@ -135844,7 +135910,7 @@ function Cot({
             className: je("flex items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm font-medium transition-colors duration-150", o ? "bg-accent text-accent-foreground" : "text-muted-foreground hover:bg-accent/50 hover:text-foreground active:bg-accent/50"),
             children: [s.jsx(a, {
               className: "h-4 w-4 flex-shrink-0"
-            }), n(r.labelKey)]
+            }), r.label ? hubLabel(r.label, i18n?.language) : n(r.labelKey)]
           }, r.id);
         })
       })
@@ -135860,7 +135926,7 @@ function Cot({
             className: "flex-shrink-0",
             children: [s.jsx(a, {
               className: "h-3.5 w-3.5"
-            }), n(r.labelKey)]
+            }), r.label ? hubLabel(r.label, i18n?.language) : n(r.labelKey)]
           }, r.id);
         })
       })
@@ -141495,7 +141561,15 @@ function vit({
               desktopNotifications: i,
               onEnableDesktopNotifications: L,
               onDisableDesktopNotifications: V
-            }), c === "api" && s.jsx(Vst, {}), c === "voice" && s.jsx(Yst, {}), c === "plugins" && s.jsx(B2e, {}), c === "about" && s.jsx(cit, {})]
+            }), c === "api" && s.jsx(Vst, {}), c === "voice" && s.jsx(Yst, {}), c === "plugins" && s.jsx(B2e, {}), c === "hubModels" && s.jsx(HubSettingsPanel, {
+              panel: "models"
+            }), c === "hubAgents" && s.jsx(HubSettingsPanel, {
+              panel: "agents"
+            }), c === "hubPlugins" && s.jsx(HubSettingsPanel, {
+              panel: "plugins"
+            }), c === "hubOptions" && s.jsx(HubSettingsPanel, {
+              panel: "options"
+            }), c === "about" && s.jsx(cit, {})]
           }, c)
         })]
       })]
