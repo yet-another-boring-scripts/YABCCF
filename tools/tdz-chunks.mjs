@@ -1,8 +1,9 @@
 // Low-memory TDZ check: runs tdz analysis only on top-level statements that differ from a previous clean build.
 // usage: node tdz-chunks.mjs prev.js next.js
 import { createRequire } from 'node:module';
+import { APP } from '../tests/helpers/app.mjs';
 import fs from 'node:fs';
-const require = createRequire('/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli/package.json');
+const require = createRequire(APP + '/package.json');
 const { parse } = require('@babel/parser');
 const traverse = require('@babel/traverse').default;
 const chunks = (src) => {

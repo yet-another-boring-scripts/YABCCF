@@ -1,9 +1,9 @@
 #!/bin/bash
-# usage: deploy.sh TAG  — build work.js and publish it under dist/assets/TAG/
+# usage: HUB_DIR=<build dir> CLOUDCLI_APP=<installed package> deploy.sh TAG  — build work.js and publish it under dist/assets/TAG/
 set -euo pipefail
-TAG=$1; CC=/home/dev/cloudcli-hub; APP=/opt/fnm/node-versions/v26.13.1/installation/lib/node_modules/@cloudcli-ai/cloudcli; D=$APP/dist
+TAG=$1; CC=${HUB_DIR:?set HUB_DIR to the build directory}; APP=${CLOUDCLI_APP:?set CLOUDCLI_APP to the installed @cloudcli-ai/cloudcli}; D=$APP/dist
 node $CC/build-hub.mjs
-node -e 'const fs=require("fs");const w=fs.readFileSync("/home/dev/cloudcli-hub/work.js","utf8");if(w.split("/*@@HUB@@*/").length!==2)throw new Error("marker");fs.writeFileSync("/home/dev/cloudcli-hub/final.js",w.replace("/*@@HUB@@*/",()=>fs.readFileSync("/home/dev/cloudcli-hub/hub.out.js","utf8")))'
+node -e 'const fs=require("fs");const w=fs.readFileSync(process.env.HUB_DIR+"/work.js","utf8");if(w.split("/*@@HUB@@*/").length!==2)throw new Error("marker");fs.writeFileSync(process.env.HUB_DIR+"/final.js",w.replace("/*@@HUB@@*/",()=>fs.readFileSync(process.env.HUB_DIR+"/hub.out.js","utf8")))'
 # Full TDZ scan needs ~1 GB; with a previous clean build only the changed top-level chunks are checked.
 if [ -f $CC/final.prev.js ]; then TDZ="node $CC/tdz-chunks.mjs $CC/final.prev.js $CC/final.js"; else TDZ="node --max-old-space-size=1200 $CC/tdz.mjs $CC/final.js"; fi
 $TDZ | tail -1 | tee /dev/stderr | grep -q 'TDZ clean' || { echo "TDZ check failed"; exit 1; }
