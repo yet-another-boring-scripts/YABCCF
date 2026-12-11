@@ -271,7 +271,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
         ['forget', 'Удалить мои данные', 'Delete my data'], ['lang', 'Язык / Language', 'Language / Язык'], ['cancel', 'Отменить текущее действие', 'Cancel the current action'],
     ];
-    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original'], ['contest', 'Рефконкурс: запуск и итоги', 'Referral contest: start and results']];
+    const ADMIN_COMMANDS = [...COMMANDS, ['admin', 'Панель админа', 'Admin panel'], ['verify', 'Проверка оригинальности моделей', 'Check that the models are original'], ['contest', 'Рефконкурс: запуск и итоги', 'Referral contest: start and results'], ['zkey', 'Принять z.ai-ключ: /zkey @ник КЛЮЧ', 'Hand in a z.ai key for a person'], ['zkeys', 'Учёт z.ai-ключей', 'z.ai keys ledger']];
     const shown = (list, en = false) => list.filter(([name]) => (!['ref', 'top'].includes(name) || config.refOn) && (name !== 'github' || config.githubTokens > 0 || oauthOn())).map(([command, ru, english]) => ({ command, description: en ? english : ru }));
     async function publishCommands() {
         for (const [name, bot] of Object.entries(bots)) {
@@ -326,6 +326,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const isPaid = (p) => Boolean(p.paid_until && p.paid_until > now()); // bought or handed over by the owner; a tier given by hand does not count
     const groupOf = (p) => { const tier = tierOf(p); return config.premiumModels.length && isPaid(p) && premiumIds[tier] ? premiumIds[tier] : groupIds[tier]; };
     const slotsOf = (id) => store.one('SELECT COUNT(*) AS n FROM slots WHERE tg_id = ? AND until > ?', id, now()).n;
+    // z.ai Coding Plan keys: every Z_PAIR working keys add a request at once for as long as they work; Z_TIER keys lift the tier; a key's first payment grows with the person's key count
+    const Z_HOST = 'api.z.ai', Z_PAIR = 2, Z_TIER = [20, 4], Z_PAY = [[20, 50_000_000], [5, 30_000_000]]; // [keys, tokens per key]
+    const zAlive = (id) => store.one('SELECT COUNT(*) AS n FROM donations WHERE tg_id = ? AND host = ? AND alive = 1', id, Z_HOST).n;
+    const zSlots = (id) => Math.floor(zAlive(id) / Z_PAIR);
+    const slotsAll = (id) => slotsOf(id) + zSlots(id);
+    const zFirst = (row) => Z_PAY.find(([keys]) => store.one('SELECT COUNT(*) AS n FROM donations WHERE tg_id = ? AND host = ? AND id <= ?', row.tg_id, Z_HOST, row.id).n >= keys)?.[1] ?? config.donateFirst;
     const label = (tier, en = false) => `${tier} · ${en ? EN_TIERS[tier] : TIERS[tier].name}`;
 
     /** Records tokens to credit. They stay recorded until the server accepted them, so a failed call is retried by the next tick. */
@@ -352,7 +358,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const p = person(id);
         if (!p?.account_id) return;
         const group = groupOf(p);
-        const slots = slotsOf(id);
+        const slots = slotsAll(id);
         const patch = {};
         if (p.synced_group !== group) patch.groupId = group;
         if (p.synced_slots !== slots) patch.extraConcurrent = slots;
@@ -499,13 +505,13 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const usage = await api('GET', `/users/${p.account_id}/usage`);
         const tier = tierOf(p);
         const spec = TIERS[tier];
-        const slots = slotsOf(p.tg_id);
+        const slots = slotsOf(p.tg_id), zs = zSlots(p.tg_id);
         const lines = [t(`Тир ${label(tier)}`, `Tier ${label(tier, en)}`)];
         lines.push(spec.unlimited ? t(`Токены: без лимита${tier === 6 || !(p.paid_until > now()) ? '' : ` (до ${day(p.paid_until)})`}`, `Tokens: no limit${tier === 6 || !(p.paid_until > now()) ? '' : ` (until ${day(p.paid_until)})`}`) : t(`Баланс: <b>${f(usage.balance)}</b> токенов`, `Balance: <b>${f(usage.balance)}</b> tokens`));
         if (spec.unlimited && usage.balance > 0) lines.push(t(`Остаток на обычных тирах: ${f(usage.balance)}`, `Left for the regular tiers: ${f(usage.balance)}`));
         lines.push(t(`Сегодня (UTC): потрачено ${f(usage.tokens)} токенов, запросов ${usage.requests}`, `Today (UTC): ${f(usage.tokens)} tokens spent, ${usage.requests} requests`));
         if (config.extraModels.length) lines.push(spec.extra ? t(`Доп. модели: сегодня ${f(usage.extraTokens ?? 0)} из ${f(spec.extra)} токенов`, `Extra models: ${f(usage.extraTokens ?? 0)} of ${f(spec.extra)} tokens today`) : t('Доп. модели: без лимита', 'Extra models: no limit'));
-        lines.push(spec.concurrent === null ? t('Запросов одновременно: без ограничений', 'Requests at once: unlimited') : t(`Запросов одновременно: ${spec.concurrent + slots}${slots ? ` (из них докуплено ${slots})` : ''}`, `Requests at once: ${spec.concurrent + slots}${slots ? ` (${slots} of them bought)` : ''}`));
+        lines.push(spec.concurrent === null ? t('Запросов одновременно: без ограничений', 'Requests at once: unlimited') : t(`Запросов одновременно: ${spec.concurrent + slots + zs}${slots || zs ? ` (${[slots && `докуплено ${slots}`, zs && `за ключи ${zs}`].filter(Boolean).join(', ')})` : ''}`, `Requests at once: ${spec.concurrent + slots + zs}${slots || zs ? ` (${[slots && `${slots} bought`, zs && `${zs} for keys`].filter(Boolean).join(', ')})` : ''}`));
         const base = TIERS[p.base_tier];
         if (base?.checkin) lines.push(p.last_checkin === day(now()) ? t('Чекин сегодня уже получен.', 'Today\'s check-in is already taken.') : t(`Чекин доступен: /checkin (+${f(base.checkin)})`, `Check-in available: /checkin (+${f(base.checkin)})`));
         if (base?.weekly) lines.push(t(`Следующее недельное пополнение: ${day(p.weekly_next)}`, `Next weekly refill: ${day(p.weekly_next)}`));
@@ -1112,14 +1118,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     // The server checks the key (a provider of the pool, one real request) and adds it to the provider's records; the person is paid here: donateFirst when the key
     // first serves a request, donateDaily for every day it works (idle too) and donateShare of the tokens that pass through it.
     const DONATE_PER_DAY = 10;
-    const donateError = (message, status = 400) => Object.assign(new Error(message), { status });
+    const donateError = (message, status = 400, extra = {}) => Object.assign(new Error(message), { status, ...extra }); // retry: the key may start working later; detail: what the provider answered
     const donateRefs = () => kvJson('donate:refs') ?? {}; // { "api.example.com": "https://api.example.com/register?aff=…" }
     async function donateHosts() {
         const { hosts } = await api('GET', '/donate/hosts');
         const refs = donateRefs(), listed = hosts.filter((host) => refs[host]);
         return (listed.length ? listed : hosts).map((host) => ({ host, ref: refs[host] ?? null }));
     }
-    async function donateKey(p, host, apiKey) {
+    async function donateKey(p, host, apiKey, owner = false) { // owner: the owner hands in a key for a person, the provider need not be in the /reg list
         if (!p?.account_id) throw donateError('Ключ не найден', 401);
         if (!config.donateFirst && !config.donateDaily && !config.donateShare) throw donateError('Бонус за ключи сейчас выключен');
         const key = String(apiKey ?? '').trim();
@@ -1127,9 +1133,9 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         const hash = createHash('sha256').update(key).digest('hex');
         if (store.one('SELECT 1 FROM donations WHERE key_hash = ?', hash)) throw donateError('Этот ключ уже сдан', 409);
         if (store.one('SELECT COUNT(*) AS n FROM donations WHERE tg_id = ? AND created > ?', p.tg_id, now() - DAY).n >= DONATE_PER_DAY) throw donateError('Сегодня ключей уже хватит, приходи завтра', 429);
-        if (!(await donateHosts().catch(() => [])).some((entry) => entry.host === host)) throw donateError('Такого провайдера нет в списке');
-        const result = await api('POST', '/donate', { host, apiKey: key }).catch((error) => { throw donateError(error.status === 409 ? 'Этот ключ уже в пуле' : 'Сервер сейчас не отвечает, попробуй позже', error.status === 409 ? 409 : 400); });
-        if (!result.ok) throw donateError(result.status === 401 || result.status === 403 ? 'Провайдер не принял ключ' : 'Не удалось проверить ключ, попробуй позже');
+        if (!owner && !(await donateHosts().catch(() => [])).some((entry) => entry.host === host)) throw donateError('Такого провайдера нет в списке');
+        const result = await api('POST', '/donate', { host, apiKey: key }).catch((error) => { throw donateError(error.status === 409 ? 'Этот ключ уже в пуле' : 'Сервер сейчас не отвечает, попробуй позже', error.status === 409 ? 409 : 400, { retry: error.status !== 409 }); });
+        if (!result.ok) { const refused = result.status === 401 || result.status === 403; throw donateError(refused ? 'Провайдер не принял ключ' : 'Не удалось проверить ключ, попробуй позже', 400, { retry: !refused, detail: result.status }); }
         store.run('INSERT INTO donations (tg_id, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?)', p.tg_id, host, hash, now(), now());
         return { host, first: config.donateFirst, daily: config.donateDaily, share: config.donateShare };
     }
@@ -1170,14 +1176,67 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             `✅ The key is accepted and works in the pool. +${f(config.donateFirst)} tokens come when the first request passes through it; then +${f(config.donateDaily)} a day and ${Math.round(config.donateShare * 100)}% of the tokens that pass. The list: /reg`), menu);
     }
     /** Every tick: what passed through each handed-in key is paid, and once an hour each key answers a real request ("works" = the day is paid). */
+    // ---- z.ai Coding Plan keys, handed in by the owner for a person (/zkey @name KEY). A key that does not work yet (a fresh trial card, the provider busy) waits in kv "donate:wait"
+    // and is tried again every 10 minutes for 3 days. /zkeys is the ledger: keys, how many work, what passed through them and what was paid.
+    const handle = (p) => (p.username ? `@${p.username}` : String(p.tg_id));
+    const zAccepted = (p) => notify(p.tg_id, L(p)(
+        `🔑 Твой z.ai-ключ принят в пул. Награда: +${fmt(config.donateFirst)} токенов, когда по ключу пройдёт первый запрос; с ${Z_PAY[1][0]}-го ключа по ${fmt(Z_PAY[1][1])}, с ${Z_PAY[0][0]}-го по ${fmt(Z_PAY[0][1])} и тир ${Z_TIER[1]}. Каждые ${Z_PAIR} живых ключа дают +1 запрос одновременно, пока они работают. Список: /reg`,
+        `🔑 Your z.ai key joined the pool. Reward: +${fmt(config.donateFirst, true)} tokens when the first request passes through it; from the ${Z_PAY[1][0]}th key ${fmt(Z_PAY[1][1], true)} each, from the ${Z_PAY[0][0]}th ${fmt(Z_PAY[0][1], true)} each and tier ${Z_TIER[1]}. Every ${Z_PAIR} working keys add +1 simultaneous request for as long as they work. The list: /reg`));
+    async function donateWait() {
+        const keep = [];
+        for (const item of kvJson('donate:wait') ?? []) {
+            if (now() - item.last < 600_000) { keep.push(item); continue; }
+            const p = person(item.tg_id);
+            try {
+                await donateKey(p, item.host, item.key, true);
+                await zAccepted(p);
+                if (ownerId()) await notify(ownerId(), `✅ z.ai-ключ ${esc(handle(p))} заработал и принят.`);
+            }
+            catch (error) {
+                if (error.retry && now() - item.at < 3 * DAY) keep.push({ ...item, last: now() });
+                else if (ownerId()) await notify(ownerId(), `⚠️ z.ai-ключ ${esc(handle(p))} не принят: ${esc(error.message)}. Убрал из очереди.`);
+            }
+        }
+        if (keep.length || store.kv.get('donate:wait')) store.kv.set('donate:wait', JSON.stringify(keep));
+    }
+    async function zKeyCommand(p, text, message) {
+        if (!admin.isAdmin(p.tg_id)) return undefined;
+        if (message) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {}); // the key is a secret
+        const [, who, secret] = text.trim().split(/\s+/);
+        const target = who && secret ? store.one('SELECT * FROM people WHERE tg_id = ? OR lower(username) = ?', Number(who) || 0, who.replace(/^@/, '').toLowerCase()) : null;
+        if (!target?.account_id) return say(p.tg_id, 'Нужно так: <code>/zkey @ник КЛЮЧ</code>. Человек должен был сначала взять ключ у бота (/key).');
+        try {
+            await donateKey(target, Z_HOST, secret, true);
+            await zAccepted(target);
+            return say(p.tg_id, `✅ Ключ принят для ${esc(handle(target))}. Учёт: /zkeys`);
+        }
+        catch (error) {
+            if (!error.retry) return say(p.tg_id, `❌ ${esc(error.message)}`);
+            store.kv.set('donate:wait', JSON.stringify([...(kvJson('donate:wait') ?? []).filter((item) => item.key !== secret), { tg_id: target.tg_id, host: Z_HOST, key: secret, at: now(), last: now() }]));
+            return say(p.tg_id, `⏳ z.ai пока не принимает ключ ${esc(handle(target))} (ответ ${error.detail ?? 'нет'}): ${esc(error.message)}. Перепроверяю каждые 10 минут до 3 суток и напишу, когда он заработает. Очередь: /zkeys`);
+        }
+    }
+    function zKeysCommand(p) {
+        if (!admin.isAdmin(p.tg_id)) return undefined;
+        const by = new Map();
+        for (const row of store.all('SELECT d.*, p.username FROM donations d JOIN people p ON p.tg_id = d.tg_id WHERE d.host = ? ORDER BY d.id', Z_HOST)) by.set(row.tg_id, [...(by.get(row.tg_id) ?? []), row]);
+        const lines = [...by].map(([id, rows]) => {
+            const alive = rows.filter((row) => row.alive).length, sum = (field) => rows.reduce((total, row) => total + row[field], 0);
+            return `${esc(handle(rows[0]))}: ключей ${rows.length}, живых ${alive} · прошло ${fmt(sum('seen_tokens'))} · выдано ${fmt(sum('earned'))} токенов · +${zSlots(id)} запр. одновременно${alive >= Z_TIER[0] ? ` · тир ${Z_TIER[1]}` : ''}`;
+        });
+        const waiting = (kvJson('donate:wait') ?? []).map((item) => `${esc(handle(person(item.tg_id)))} (${Math.round((now() - item.at) / 60_000)} мин)`);
+        return say(p.tg_id, `🔑 <b>z.ai-ключи</b>\n${lines.join('\n') || 'Пока ни одного принятого ключа.'}${waiting.length ? `\n\n⏳ Ждут (проверка каждые 10 минут, до 3 суток): ${waiting.join(', ')}` : ''}\n\nСдать: <code>/zkey @ник КЛЮЧ</code>. Награда: с ${Z_PAY[1][0]}-го ключа по ${fmt(Z_PAY[1][1])}, с ${Z_PAY[0][0]}-го по ${fmt(Z_PAY[0][1])} и тир ${Z_TIER[1]}; каждые ${Z_PAIR} живых ключа +1 запрос одновременно.`);
+    }
     async function donateTick(each) {
+        await donateWait();
         if (!store.one('SELECT 1 FROM donations LIMIT 1')) return;
         const used = new Map(((await api('GET', '/donate/usage')).keys ?? []).map((key) => [key.hash, key]));
         await each(store.all('SELECT * FROM donations ORDER BY checked LIMIT 40'), async (row) => {
             const usage = used.get(row.key_hash);
             let owed = row.frac, first = 0;
+            const rate = row.host === Z_HOST ? zFirst(row) : config.donateFirst;
             if (usage) {
-                if (!row.first_paid && usage.tokens > 0) { owed += config.donateFirst; first = 1; }
+                if (!row.first_paid && usage.tokens > 0) { owed += rate; first = 1; }
                 owed += shareOver(row.seen_tokens, usage.tokens);
             }
             let alive = row.alive, checked = row.checked;
@@ -1191,10 +1250,14 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             const pay = Math.floor(owed);
             store.run('UPDATE donations SET first_paid = first_paid OR ?, seen_tokens = ?, frac = ?, earned = earned + ?, alive = ?, checked = ? WHERE id = ?', first, usage ? Math.max(usage.tokens, row.seen_tokens) : row.seen_tokens, owed - pay, pay, alive, checked, row.id);
             if (row.alive && !alive && usage && !usage.present) await notify(row.tg_id, L(row)(`Твой ключ (${esc(row.host)}) отлетел: он выдал много ошибок подряд, и я убрал его из пула. Бонус за него больше не копится. Сдать новый: /reg`, `Your key (${esc(row.host)}) was dropped: it failed too many times in a row and I took it out of the pool. No more bonus accrues for it. Hand in a new one: /reg`));
+            if (alive && row.host === Z_HOST && zAlive(row.tg_id) >= Z_TIER[0] && promote(row.tg_id, Z_TIER[1])) {
+                await settle(row.tg_id).catch((error) => log.error?.(`z tier ${row.tg_id}: ${error.message}`)); // the tick retries what failed
+                await notify(row.tg_id, L(row)(`🏅 У тебя ${Z_TIER[0]} живых z.ai-ключей: тир ${Z_TIER[1]} выдан. Спасибо!`, `🏅 You have ${Z_TIER[0]} working z.ai keys: tier ${Z_TIER[1]} is yours. Thank you!`));
+            }
             if (pay <= 0) return;
             queueTokens(row.tg_id, { add: pay });
             await flush(row.tg_id).catch((error) => log.error?.(`donation flush ${row.tg_id}: ${error.message}`)); // the tick retries what failed
-            if (first) await notify(row.tg_id, L(row)(`🧾 По твоему ключу (${esc(row.host)}) прошёл первый запрос: +${fmt(config.donateFirst)} токенов. Дальше начисляю за каждые сутки и за проходящие токены: /reg`, `🧾 The first request passed through your key (${esc(row.host)}): +${fmt(config.donateFirst, true)} tokens. Then I pay for every day and for the tokens that pass: /reg`));
+            if (first) await notify(row.tg_id, L(row)(`🧾 По твоему ключу (${esc(row.host)}) прошёл первый запрос: +${fmt(rate)} токенов. Дальше начисляю за каждые сутки и за проходящие токены: /reg`, `🧾 The first request passed through your key (${esc(row.host)}): +${fmt(rate, true)} tokens. Then I pay for every day and for the tokens that pass: /reg`));
         });
     }
 
@@ -1690,6 +1753,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         '/apply': (p) => startForm(p, 3), '/strict': (p) => startForm(p, 4),
         '/lang': (p) => langScreen(p),
         '/byok': (p) => byok.command(p), '/reg': (p, text, message) => regCommand(p, text, message), '/buy': (p) => buyCommand(p), '/privacy': (p) => privacyCommand(p), '/terms': (p) => termsCommand(p), '/paysupport': (p, text) => paysupportCommand(p, text), '/forget': (p) => forgetCommand(p), '/ref': (p) => refCommand(p), '/top': (p) => topCommand(p), '/contest': (p, text) => contestCommand(p, text), '/boost': (p) => boostCommand(p), '/promo': (p) => promoCommand(p), '/github': (p, text) => githubCommand(p, text), '/link': (p, text) => linkTelegram(p, text.split(/\s+/)[1]), '/status': (p) => statusCommand(p),
+        '/zkey': (p, text, message) => zKeyCommand(p, text, message), '/zkeys': (p) => zKeysCommand(p),
         '/verify': async (p, text) => {
             if (!admin.isAdmin(p.tg_id)) return undefined;
             if (verifier.busy()) return say(p.tg_id, 'Проверка уже идёт.');
@@ -1901,7 +1965,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             store.run('DELETE FROM kv WHERE key = ?', row.key);
         }
         await each(store.all('SELECT * FROM people WHERE account_id IS NOT NULL'), async (p) => {
-            const slots = slotsOf(p.tg_id);
+            const slots = slotsAll(p.tg_id);
             if (p.synced_group === groupOf(p) && p.synced_slots === slots) return;
             const lostPaid = (p.synced_group === groupIds[5] || p.synced_group === premiumIds[5]) && tierOf(p) < 5;
             const lostPremium = !lostPaid && Object.values(premiumIds).includes(p.synced_group) && !isPaid(p);
@@ -1909,7 +1973,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             await sync(p.tg_id);
             if (lostPaid) await notify(p.tg_id, L(p)(`Безлимит закончился, ты снова на тире <b>${label(tierOf(p))}</b>. Продлить: /buy`, `Unlimited has ended, you are on tier <b>${label(tierOf(p), isEn(p))}</b> again. Renew: /buy`));
             else if (lostPremium) await notify(p.tg_id, L(p)('Платная подписка закончилась: премиум-модели закрыты. Продлить: /buy', 'The paid subscription has ended: the premium models are closed. Renew: /buy'));
-            else if (lostSlots) await notify(p.tg_id, L(p)('Докупленный запрос одновременно закончился. Продлить: /buy', 'The bought extra request has ended. Renew: /buy'));
+            else if (lostSlots) await notify(p.tg_id, L(p)('Один из дополнительных запросов одновременно закончился: срок вышел или отлетел ключ. Продлить: /buy', 'One of the extra simultaneous requests has ended: its time is up or a key dropped. Renew: /buy'));
         });
     }
 

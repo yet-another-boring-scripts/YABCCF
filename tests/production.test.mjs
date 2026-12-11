@@ -866,7 +866,7 @@ function world(extraEnv = {}, { failBalance = false, reserve = false } = {}) {
             if (route === '/donate/hosts') return Response.json({ hosts: state.donate.hosts });
             if (route === '/donate/usage') return Response.json({ keys: state.donate.usage });
             if (route === '/donate/probe') return Response.json({ ok: state.donate.alive, status: state.donate.alive ? 200 : 401 });
-            return Response.json(state.donate.accept ? { ok: true, records: 2 } : { ok: false, status: 401 });
+            return Response.json(state.donate.accept ? { ok: true, records: 2 } : { ok: false, status: state.donate.status ?? 401 });
         }
         if (String(url) === 'https://github.com/login/oauth/access_token') { // OAuth: a code (state.oauth[code] = a profile) becomes a token that names the same profile
             const body = JSON.parse(init.body);
@@ -2832,6 +2832,63 @@ test('bot: "register an account for a bonus": the key is checked, then paid at t
     await w.bot.tick();
     assert.equal(await balance(), start + 1_000_000 + 2250 + 47_497_750 + 20_833);
     assert.match(await w.say(id, '/reg'), /⚠️/);
+});
+
+test('bot: z.ai keys: the owner hands them in, a key that does not work yet waits, the reward grows with the key count, pairs of live keys add requests, a stack lifts the tier', async () => {
+    const w = world();
+    await w.bot.prepare();
+    const { createHash } = await import('node:crypto');
+    const sha = (key) => createHash('sha256').update(key).digest('hex');
+    const id = 8810, store = w.bot.store, rows = () => store.one("SELECT COUNT(*) AS n FROM donations WHERE host = 'api.z.ai'").n;
+    await w.say(900, '/owner letmein');
+    await w.say(id, '/key');
+    w.state.donate.hosts.push('api.z.ai');
+    const posts = () => w.state.donate.calls.filter(([method, route]) => method === 'POST' && route === '/donate').length;
+
+    await w.say(8811, '/zkey @u8810 zk-0000-aaaaaaaa'); // not the owner: nothing happens
+    assert.equal(posts(), 0);
+    assert.match(await w.say(900, '/zkey nobody zk-0000-aaaaaaaa'), /Нужно так/);
+
+    w.state.donate.accept = false;
+    w.state.donate.status = 429; // z.ai: "no resource package" yet
+    assert.match(await w.say(900, '/zkey @u8810 zk-0001-aaaaaaaa'), /пока не принимает[\s\S]*429/);
+    assert.equal(rows(), 0);
+    assert.match(await w.say(900, '/zkeys'), /Ждут[\s\S]*@u8810/);
+    const tries = posts();
+    await w.bot.tick();
+    assert.equal(posts(), tries, 'asked again only after 10 minutes');
+    w.state.clock += 11 * 60_000;
+    w.state.donate.accept = true;
+    await w.bot.tick();
+    assert.equal(rows(), 1);
+    assert.match(w.last(id), /z\.ai-ключ принят/);
+    assert.match(w.last(900), /заработал и принят/);
+    assert.equal(store.kv.get('donate:wait'), '[]');
+    assert.match(await w.say(900, '/zkey @u8810 zk-0001-aaaaaaaa'), /уже сдан/);
+
+    // keys 2..5 go in directly; the 5th key pays 30M at its first request, the 1st the usual 1M
+    for (let n = 2; n <= 5; n += 1) store.run('INSERT INTO donations (tg_id, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?)', id, 'api.z.ai', sha(`zk-000${n}-aaaaaaaa`), w.state.clock, w.state.clock);
+    const start = (await w.usage(id)).balance;
+    w.state.donate.usage = ['zk-0001-aaaaaaaa', 'zk-0005-aaaaaaaa'].map((key) => ({ hash: sha(key), host: 'api.z.ai', tokens: 4000, requests: 1, present: true }));
+    await w.bot.tick();
+    assert.equal((await w.usage(id)).balance, start + 1_000_000 + 3000 + 30_000_000 + 3000);
+    assert.equal(store.one('SELECT synced_slots FROM people WHERE tg_id = ?', id).synced_slots, 2); // 5 working keys: 2 more requests at once
+    assert.equal((await w.account(id)).extraConcurrent, 2);
+    assert.match(await w.say(id, '/me'), /за ключи 2/);
+
+    for (let n = 6; n <= 20; n += 1) store.run('INSERT INTO donations (tg_id, host, key_hash, created, checked) VALUES (?, ?, ?, ?, ?)', id, 'api.z.ai', sha(`zk-${String(n).padStart(4, '0')}-aaaaaaaa`), w.state.clock, w.state.clock);
+    await w.bot.tick();
+    assert.equal(store.one('SELECT base_tier FROM people WHERE tg_id = ?', id).base_tier, 4);
+    assert.equal(store.one('SELECT synced_slots FROM people WHERE tg_id = ?', id).synced_slots, 10);
+    assert.match(w.texts(id).join('\n'), /20 живых z\.ai-ключей: тир 4/);
+    assert.match(await w.say(900, '/zkeys'), /@u8810: ключей 20, живых 20[\s\S]*тир 4/);
+
+    w.state.donate.alive = false; // the keys stop working: the extra requests go with them
+    w.state.clock += 3600_000;
+    await w.bot.tick();
+    await w.bot.tick();
+    assert.equal(store.one('SELECT synced_slots FROM people WHERE tg_id = ?', id).synced_slots, 0);
+    assert.match(await w.say(900, '/zkeys'), /ключей 20, живых 0/);
 });
 
 test('bot: a model not in the list needs the place it came from; nothing is granted until the owner allows it, then the provider is whitelisted', async () => {
