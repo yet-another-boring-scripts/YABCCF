@@ -2011,6 +2011,19 @@ test('bot: the "/" menu lists every command; admins see two more', async () => {
     assert.ok(sets.some((c) => c.params.scope?.chat_id === 9600 && names(c).includes('admin') && names(c).includes('verify')));
 });
 
+test('bot: "Free tokens" lists every way with its reward and a button for each', async () => {
+    const w = world({ REF_ON: '0' });
+    await w.bot.prepare();
+    await w.say(9710, '/key'); // a trial tier has the check-in
+    assert.ok(w.buttons(9710).includes('menu:free'));
+    const text = await w.press(9710, 'menu:free');
+    assert.match(text, /Бесплатные токены/);
+    const data = w.buttons(9710);
+    assert.ok(['menu:checkin', 'menu:reg', 'menu:boost', 'menu:byok', 'menu:tiers', 'nav:home'].every((b) => data.includes(b)));
+    assert.ok(!data.includes('menu:ref')); // the invite way is hidden while the program is off
+    assert.match(await w.press(9710, 'menu:reg'), /Зарегистрируй аккаунт за бонус/);
+});
+
 test('bot: /menu opens sections in place, a button runs the command, the bottom button is pinned once', async () => {
     const w = world({ REF_ON: '0' });
     await w.say(9700, '/owner letmein');

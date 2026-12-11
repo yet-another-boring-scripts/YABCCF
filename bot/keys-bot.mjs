@@ -265,7 +265,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
 
     // The list behind the "/" button next to the input field (and the menu button on the left): every command of the bot, in plain words.
     const COMMANDS = [
-        ['start', 'Что умеет бот', 'What the bot does'], ['menu', 'Меню со всеми разделами', 'Menu with every section'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
+        ['start', 'Что умеет бот', 'What the bot does'], ['menu', 'Меню со всеми разделами', 'Menu with every section'], ['free', 'Бесплатные токены: все способы', 'Free tokens: every way'], ['key', 'Получить ключ API', 'Get an API key'], ['newkey', 'Выдать новый ключ', 'Issue a new key'], ['me', 'Баланс и лимиты', 'Balance and limits'],
         ['checkin', 'Ежедневный чекин за токены', 'Daily check-in for tokens'], ['tiers', 'Тиры и как их получить', 'Tiers and how to get them'], ['buy', 'Безлимит и доп. запросы за Stars', 'Unlimited and extra requests for Stars'],
         ['apply', 'Заявка на тир 3', 'Apply for tier 3'], ['strict', 'Заявка на тир 4', 'Apply for tier 4'], ['byok', 'Подключить свой ключ', 'Connect your own key'], ['reg', 'Аккаунт за бонус', 'Register an account for a bonus'], ['boost', 'Тир за буст чата', 'A tier for boosting the chat'], ['promo', 'Акция: 1–30 млн токенов в день', 'Promo: 1–30M tokens a day'], ['github', 'Бонус за GitHub-аккаунт', 'Bonus for a GitHub account'], ['ref', 'Пригласить друга', 'Invite a friend'], ['top', 'Рефконкурс: таблица', 'Referral contest: standings'],
         ['status', 'Какие модели сейчас работают', 'Which models work now'], ['privacy', 'Конфиденциальность и данные', 'Privacy and data'], ['terms', 'Условия использования', 'Terms of use'], ['paysupport', 'Вопрос по оплате', 'A payment question'],
@@ -401,7 +401,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             [button(t('🔑 Мой ключ', '🔑 My key'), 'menu:key'), button(t('📊 Баланс', '📊 Balance'), 'menu:me')],
             [button(t('✅ Чекин', '✅ Check-in'), 'menu:checkin'), button(t('⬆️ Тиры', '⬆️ Tiers'), 'menu:tiers')],
             [button(t('💎 Безлимит', '💎 Unlimited'), 'menu:buy'), config.refOn ? button(t('🤝 Пригласить', '🤝 Invite'), 'menu:ref') : button(t('🔒 Приватность', '🔒 Privacy'), 'menu:privacy')], // the invite button exists only while the program is on
-            [button(t('🎟 Регистрация за токены', '🎟 Register for tokens'), 'menu:reg')],
+            [button(t('🎁 Бесплатные токены', '🎁 Free tokens'), 'menu:free')],
             [button(t('🔌 Свой ключ', '🔌 My own key'), 'menu:byok'), button(t('📡 Статус API', '📡 API status'), 'menu:status')],
             [button('🌐 Язык / Language', 'menu:lang'), button(t('📋 Все разделы', '📋 All sections'), 'nav:home')],
         ];
@@ -411,7 +411,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const NAV = [
         ['keys', '🔑', 'Ключ и баланс', 'Key and balance', [['key', '🔑'], ['newkey', '🔄'], ['me', '📊'], ['checkin', '✅']]],
         ['tiers', '⬆️', 'Тиры и оплата', 'Tiers and payment', [['tiers', '⬆️'], ['buy', '💎'], ['apply', '📝'], ['strict', '🛡']]],
-        ['bonus', '🎁', 'Бонусы и свои ключи', 'Bonuses and own keys', [['reg', '🎟'], ['byok', '🔌'], ['promo', '🔥'], ['boost', '🚀'], ['github', '🐙'], ['ref', '🤝'], ['top', '🏆']]],
+        ['bonus', '🎁', 'Бонусы и свои ключи', 'Bonuses and own keys', [['free', '🎁'], ['reg', '🎟'], ['byok', '🔌'], ['promo', '🔥'], ['boost', '🚀'], ['github', '🐙'], ['ref', '🤝'], ['top', '🏆']]],
         ['info', 'ℹ️', 'Инфо', 'Info', [['status', '📡'], ['privacy', '🔒'], ['terms', '📄'], ['paysupport', '💬'], ['lang', '🌐'], ['forget', '🗑']]],
     ];
     const navScreen = (p, id) => {
@@ -513,6 +513,23 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         return say(p.tg_id, lines.join('\n'), menu);
     }
 
+    // "Free tokens": every way to earn them in one place, with what each gives, and a button to start it.
+    async function freeCommand(p) {
+        const t = L(p), f = (n) => fmt(n, isEn(p));
+        const checkin = TIERS[p.base_tier]?.checkin;
+        const ways = [
+            ...(checkin ? [[t(`✅ Ежедневный чекин: +${f(checkin)}`, `✅ Daily check-in: +${f(checkin)}`), 'checkin']] : []),
+            ...(config.perkNameMark && config.perkBioMark ? [[t(`🔥 Акция: от ${f(config.promoMin)} до ${f(config.promoTokens)} в день`, `🔥 Promo: ${f(config.promoMin)} to ${f(config.promoTokens)} a day`), 'promo']] : []),
+            ...(config.donateFirst || config.donateDaily ? [[t(`🎟 Зарегистрируй аккаунт: +${f(config.donateFirst)} сразу, +${f(config.donateDaily)} в сутки и доля с запросов`, `🎟 Register an account: +${f(config.donateFirst)} at once, +${f(config.donateDaily)} a day and a share of requests`), 'reg']] : []),
+            ...(config.refOn ? [[t(`🤝 Пригласи друга: +${f(config.refInviter)} тебе, +${f(config.refInvited)} ему`, `🤝 Invite a friend: +${f(config.refInviter)} for you, +${f(config.refInvited)} for them`), 'ref']] : []),
+            ...(config.githubTokens > 0 || oauthOn() ? [[t(`🐙 GitHub-аккаунт старше года: +${f(config.githubTokens)}`, `🐙 A GitHub account over a year old: +${f(config.githubTokens)}`), 'github']] : []),
+            [t('🚀 Буст чата: тир выше, пока буст стоит', '🚀 Boost the chat: a higher tier while it stands'), 'boost'],
+            [t('🔌 Свой ключ: тир выше за подключённый ключ', '🔌 Your own key: a higher tier for a key you connect'), 'byok'],
+            [t('📝 Заявка на тир 3 или 4: больше токенов и запросов', '📝 Apply for tier 3 or 4: more tokens and requests'), 'tiers'],
+        ];
+        const head = t('🎁 <b>Бесплатные токены</b>\nВыбери способ, под каждым написано, сколько он даёт:', '🎁 <b>Free tokens</b>\nPick a way, each line says what it gives:');
+        return say(p.tg_id, head, [...ways.map(([label, name]) => [button(label.slice(0, 64), `menu:${name}`)]), [button(t('◀️ Меню', '◀️ Menu'), 'nav:home')]]);
+    }
     async function checkinCommand(p) {
         const t = L(p), f = (n) => fmt(n, isEn(p));
         const spec = TIERS[p.base_tier];
@@ -1665,7 +1682,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     // ---- dispatch ------------------------------------------------------------------------------------------------------
     const commands = {
         '/start': (p) => start(p), '/help': (p) => start(p),
-        '/menu': async (p) => { await pinMenuButton(p); return openNav(p, 'home'); },
+        '/free': (p) => freeCommand(p), '/menu': async (p) => { await pinMenuButton(p); return openNav(p, 'home'); },
         '/key': (p) => keyCommand(p, false), '/newkey': (p) => keyCommand(p, true),
         '/me': (p) => meCommand(p), '/usage': (p) => meCommand(p),
         '/checkin': (p) => checkinCommand(p),
@@ -1718,7 +1735,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (kind === 'menu' && a === 'lang') return langScreen(p);
         if (kind === 'sub') { subCache.delete(p.tg_id); return await mustSubscribe(p) ? undefined : say(p.tg_id, L(p)('✅ Подписка есть, можно пользоваться.', '✅ Subscribed, you can use the bot now.'), menu); }
         if (await mustSubscribe(p)) return;
-        if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p), reg: () => regCommand(p, '/reg') }[a]?.();
+        if (kind === 'menu') return { free: () => freeCommand(p), github: () => githubCommand(p, '/github'), key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p), reg: () => regCommand(p, '/reg') }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'nav') return openNav(p, a, query);
         if (kind === 'reg') {
