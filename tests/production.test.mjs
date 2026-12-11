@@ -2771,6 +2771,18 @@ test('bot: "register an account for a bonus": the key is checked, then paid at t
     assert.doesNotMatch(linked, /a\.example/);
 
     assert.match(await w.say(id, '/reg 5 sk-whatever-0000'), /Нужно так/);
+
+    // the buttons: a link to register and a "hand in" button per provider; the next plain message is the key (deleted, then checked like /reg N KEY)
+    const regRows = w.calls.filter((c) => c.method === 'sendMessage' && c.params.chat_id === id && c.params.reply_markup?.inline_keyboard.flat().some((b) => b.callback_data === 'reg:0')).at(-1).params.reply_markup.inline_keyboard.flat();
+    assert.ok(regRows.some((b) => b.url === 'https://b.example/register?aff=7') && regRows.some((b) => b.callback_data === 'menu:key'));
+    assert.match(await w.press(id, 'reg:0'), /Пришли ключ от <code>b\.example<\/code>/);
+    w.state.donate.accept = false;
+    assert.match(await w.say(id, 'sk-by-button-0002'), /Провайдер не принял ключ/);
+    const posts = () => w.state.donate.calls.filter(([method, route]) => method === 'POST' && route === '/donate').length;
+    const before = posts();
+    await w.say(id, 'just chatting'); // the wait is over after one message
+    assert.equal(posts(), before);
+    w.state.donate.accept = true;
     w.state.donate.accept = false;
     assert.match(await w.say(id, `/reg 1 ${secret}`), /Провайдер не принял ключ/);
     assert.equal(w.bot.store.one('SELECT COUNT(*) AS n FROM donations').n, 0);
@@ -2778,7 +2790,7 @@ test('bot: "register an account for a bonus": the key is checked, then paid at t
     w.state.donate.accept = true;
     assert.match(await w.say(id, `/reg 1 ${secret}`), /Ключ принят/);
     assert.match(await w.say(id, `/reg 1 ${secret}`), /уже сдан/);
-    assert.equal(w.state.donate.calls.filter(([method, route]) => method === 'POST' && route === '/donate').length, 2); // the repeat never reaches the server
+    assert.equal(w.state.donate.calls.filter(([method, route]) => method === 'POST' && route === '/donate').length, 3); // the button try, the refused /reg and the accepted one: the repeat never reaches the server
 
     const balance = async () => (await w.usage(id)).balance;
     const start = await balance();

@@ -401,6 +401,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
             [button(t('🔑 Мой ключ', '🔑 My key'), 'menu:key'), button(t('📊 Баланс', '📊 Balance'), 'menu:me')],
             [button(t('✅ Чекин', '✅ Check-in'), 'menu:checkin'), button(t('⬆️ Тиры', '⬆️ Tiers'), 'menu:tiers')],
             [button(t('💎 Безлимит', '💎 Unlimited'), 'menu:buy'), config.refOn ? button(t('🤝 Пригласить', '🤝 Invite'), 'menu:ref') : button(t('🔒 Приватность', '🔒 Privacy'), 'menu:privacy')], // the invite button exists only while the program is on
+            [button(t('🎟 Регистрация за токены', '🎟 Register for tokens'), 'menu:reg')],
             [button(t('🔌 Свой ключ', '🔌 My own key'), 'menu:byok'), button(t('📡 Статус API', '📡 API status'), 'menu:status')],
             [button('🌐 Язык / Language', 'menu:lang'), button(t('📋 Все разделы', '📋 All sections'), 'nav:home')],
         ];
@@ -410,7 +411,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
     const NAV = [
         ['keys', '🔑', 'Ключ и баланс', 'Key and balance', [['key', '🔑'], ['newkey', '🔄'], ['me', '📊'], ['checkin', '✅']]],
         ['tiers', '⬆️', 'Тиры и оплата', 'Tiers and payment', [['tiers', '⬆️'], ['buy', '💎'], ['apply', '📝'], ['strict', '🛡']]],
-        ['bonus', '🎁', 'Бонусы и свои ключи', 'Bonuses and own keys', [['byok', '🔌'], ['reg', '🎟'], ['promo', '🔥'], ['boost', '🚀'], ['github', '🐙'], ['ref', '🤝'], ['top', '🏆']]],
+        ['bonus', '🎁', 'Бонусы и свои ключи', 'Bonuses and own keys', [['reg', '🎟'], ['byok', '🔌'], ['promo', '🔥'], ['boost', '🚀'], ['github', '🐙'], ['ref', '🤝'], ['top', '🏆']]],
         ['info', 'ℹ️', 'Инфо', 'Info', [['status', '📡'], ['privacy', '🔒'], ['terms', '📄'], ['paysupport', '💬'], ['lang', '🌐'], ['forget', '🗑']]],
     ];
     const navScreen = (p, id) => {
@@ -1130,14 +1131,23 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (!number) {
             const list = hosts.map((entry, i) => `${i + 1}. <code>${esc(entry.host)}</code>${entry.ref ? ` · <a href="${esc(entry.ref)}">${t('регистрация', 'register')}</a>` : ''}`).join('\n');
             const mine = donations(p.tg_id).map((row) => `• <code>${esc(row.host)}</code> · ${row.alive ? '✅' : '⚠️'} · +${f(row.earned)}`).join('\n');
-            return say(p.tg_id, `${rules}\n\n${list}\n\n${t('Пришли ключ так: <code>/reg НОМЕР КЛЮЧ</code>, например <code>/reg 1 sk-…</code> (сообщение с ключом я удалю).', 'Send the key like this: <code>/reg NUMBER KEY</code>, for example <code>/reg 1 sk-…</code> (I delete the message with the key).')}${mine ? `\n\n${t('Твои ключи:', 'Your keys:')}\n${mine}` : ''}`, menu);
+            const rows = [...hosts.slice(0, 8).flatMap((entry, i) => [...(entry.ref ? [[{ text: t(`📝 Зарегистрироваться: ${entry.host}`, `📝 Register: ${entry.host}`), url: entry.ref }]] : []), [button(t(`🔑 Сдать ключ: ${entry.host}`, `🔑 Hand in a key: ${entry.host}`), `reg:${i}`)]]), ...menuFor(p.tg_id)];
+            return say(p.tg_id, `${rules}\n\n${t(`💸 <b>Пример:</b> один ключ за месяц приносит около ${f(config.donateFirst + 30 * config.donateDaily)} токенов только за то, что он живой, плюс доля с каждого запроса. Нажми «Зарегистрироваться», получи ключ у провайдера и нажми «Сдать ключ».`, `💸 <b>Example:</b> one key brings about ${f(config.donateFirst + 30 * config.donateDaily)} tokens a month just for staying alive, plus a share of every request. Press "Register", get a key at the provider, then press "Hand in a key".`)}\n\n${list}\n\n${t('Пришли ключ так: <code>/reg НОМЕР КЛЮЧ</code>, например <code>/reg 1 sk-…</code> (сообщение с ключом я удалю).', 'Send the key like this: <code>/reg NUMBER KEY</code>, for example <code>/reg 1 sk-…</code> (I delete the message with the key).')}${mine ? `\n\n${t('Твои ключи:', 'Your keys:')}\n${mine}` : ''}`, rows);
         }
-        if (message) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
         const entry = hosts[Number(number) - 1];
-        if (!entry || !secret) return say(p.tg_id, t('Нужно так: <code>/reg НОМЕР КЛЮЧ</code>, номер из списка в /reg.', 'It is: <code>/reg NUMBER KEY</code>, the number is from the list in /reg.'), menu);
+        if (!entry || !secret) {
+            if (message) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
+            return say(p.tg_id, t('Нужно так: <code>/reg НОМЕР КЛЮЧ</code>, номер из списка в /reg.', 'It is: <code>/reg NUMBER KEY</code>, the number is from the list in /reg.'), menu);
+        }
+        return submitKey(p, entry.host, secret, message);
+    }
+    // The key arrives either with the command ("/reg 1 sk-…") or as the next message after the host button; the message with it is deleted.
+    async function submitKey(p, host, secret, message) {
+        const t = L(p), f = (n) => fmt(n, isEn(p));
+        if (message) tg('deleteMessage', { chat_id: message.chat.id, message_id: message.message_id }).catch(() => {});
         if (tooFast(p.tg_id, 'reg')) return say(p.tg_id, t('Не так быстро, подожди пару секунд.', 'Not so fast, wait a couple of seconds.'));
         await say(p.tg_id, t('Проверяю ключ…', 'Checking the key…'));
-        try { await donateKey(p, entry.host, secret); }
+        try { await donateKey(p, host, secret); }
         catch (error) { if (error.status >= 500) throw error; return say(p.tg_id, `❌ ${esc(isEn(p) ? english(error.message) : error.message)}`, menu); }
         return say(p.tg_id, t(`✅ Ключ принят и работает в пуле. +${f(config.donateFirst)} токенов придут, когда по нему пройдёт первый запрос; дальше +${f(config.donateDaily)} в сутки и ${Math.round(config.donateShare * 100)}% проходящих токенов. Список: /reg`,
             `✅ The key is accepted and works in the pool. +${f(config.donateFirst)} tokens come when the first request passes through it; then +${f(config.donateDaily)} a day and ${Math.round(config.donateShare * 100)}% of the tokens that pass. The list: /reg`), menu);
@@ -1711,6 +1721,12 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (kind === 'menu') return { key: () => keyCommand(p, false), me: () => meCommand(p), checkin: () => checkinCommand(p), tiers: () => tiersCommand(p), buy: () => buyCommand(p), privacy: () => privacyCommand(p), ref: () => refCommand(p), top: () => topCommand(p), boost: () => boostCommand(p), promo: () => promoCommand(p), status: () => statusCommand(p), byok: () => byok.command(p), reg: () => regCommand(p, '/reg') }[a]?.();
         if (kind === 'st') return statusCommand(p, true);
         if (kind === 'nav') return openNav(p, a, query);
+        if (kind === 'reg') {
+            const entry = (await donateHosts().catch(() => []))[Number(a)];
+            if (!entry) return regCommand(p, '/reg');
+            store.kv.set(`regwait:${p.tg_id}`, JSON.stringify({ host: entry.host, at: now() }));
+            return say(p.tg_id, L(p)(`🔑 Пришли ключ от <code>${esc(entry.host)}</code> следующим сообщением, я сразу его удалю. Отмена: /cancel`, `🔑 Send the key from <code>${esc(entry.host)}</code> in your next message, I delete it at once. Cancel: /cancel`));
+        }
         if (kind === 'go' && (a === 'admin' ? admin.isAdmin(p.tg_id) : NAV.some((item) => item[4].some(([name]) => name === a)))) {
             store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // like a typed command: it leaves an open form
             admin.clearAwait(p.tg_id);
@@ -1736,6 +1752,7 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (command === '/cancel') {
             admin.clearAwait(p.tg_id);
             store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id);
+            store.run('DELETE FROM kv WHERE key = ?', `regwait:${p.tg_id}`);
             return say(p.tg_id, L(p)('Отменено.', 'Cancelled.'), menu);
         }
         if (command === '/owner') {
@@ -1750,11 +1767,17 @@ export function createBot(givenConfig, { tg: tgMain, tgReserve = null, fetchImpl
         if (command && commands[command]) {
             if (session) store.run('DELETE FROM sessions WHERE tg_id = ?', p.tg_id); // any other command leaves an open form
             admin.clearAwait(p.tg_id);
+            store.run('DELETE FROM kv WHERE key = ?', `regwait:${p.tg_id}`);
             await commands[command](p, text, message);
             if (invited) await say(p.tg_id, L(p)(`🤝 Тебя пригласил друг. ${refTerms()}`, `🤝 A friend invited you. ${refTerms(true)}`));
             return;
         }
         if (!command && admin.waiting(p.tg_id)) return admin.input(p.tg_id, message);
+        const waitingKey = !command && !session ? kvJson(`regwait:${p.tg_id}`) : null;
+        if (waitingKey) {
+            store.run('DELETE FROM kv WHERE key = ?', `regwait:${p.tg_id}`);
+            if (now() - waitingKey.at < 600_000 && text) return submitKey(p, waitingKey.host, text, message);
+        }
         if (session && !command) return session.tier === byok.FORM_TIER ? byok.input(p, message, session) : formInput(p, message, session);
     }
 
