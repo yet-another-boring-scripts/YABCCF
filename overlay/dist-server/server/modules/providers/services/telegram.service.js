@@ -7,6 +7,7 @@ import { pcBridgeService } from '../../../modules/providers/services/pc-bridge.s
 import { providerModelsService } from '../../../modules/providers/services/provider-models.service.js';
 import { providerRuntimeService } from '../../../modules/providers/services/provider-runtime.service.js';
 import { autonomousAgentService } from '../../../modules/providers/services/autonomous-agent.service.js';
+import { runnerService } from '../../../modules/runner/runner.service.js';
 import { sessionsService } from '../../../modules/providers/services/sessions.service.js';
 import { chatRunRegistry, runDetachedChatTurn, steerDetachedChatMessage } from '../../../modules/websocket/index.js';
 import { AppError } from '../../../shared/utils.js';
@@ -377,17 +378,55 @@ async function readLastReply(sessionId) {
 
 /* ---------- views ---------- */
 
-const menuView = () => ({
-    text: '🏠 Меню. Напишите сообщение — оно уйдёт в текущий чат.',
-    markup: {
-        inline_keyboard: [
-            [{ text: '💬 Чаты', callback_data: 'c:l:0' }, { text: '📜 История', callback_data: 'c:h' }],
-            [{ text: '➕ Новый чат', callback_data: 'c:n' }, { text: '⏹ Стоп', callback_data: 'c:s' }],
-            [{ text: '📊 Статус', callback_data: 'm:status' }, { text: '🖥 ПК', callback_data: 'm:pc' }],
-            [{ text: '⚡ Комбо', callback_data: 'm:combos' }, { text: '🤖 Агенты', callback_data: 'm:agents' }],
-        ],
-    },
-});
+const escHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+/** Home: a dashboard (current chat and its state, what runs now, your computers) over the buttons people press most. */
+async function menuView(cfg) {
+    const running = await runningIds();
+    const active = cfg.activeSessionId && sessionsDb.getSessionById(cfg.activeSessionId) ? cfg.activeSessionId : null;
+    let computers = [];
+    try { computers = runnerService.list(); } catch { /* the runner module is optional for the bot */ }
+    const facts = [
+        ['Текущий чат', active ? clip(titleOf(active), 50) : 'не выбран'],
+        ['Состояние', active ? STATE_TEXT[chatState(active)] : '—'],
+        ['Отвечают сейчас', String(running.size)],
+        ...(computers.length ? [['Мои компьютеры', `${computers.filter((c) => c.online).length} из ${computers.length} онлайн`]] : []),
+    ];
+    const rows = [
+        ...(active ? [[{ text: '▶️ Продолжить текущий чат', callback_data: `c:o:${active}` }]] : []),
+        [{ text: '💬 Чаты', callback_data: 'c:l:0' }, { text: '➕ Новый чат', callback_data: 'c:n' }],
+        ...(running.size ? [[{ text: '⏹ Остановить', callback_data: 'c:s' }, { text: '📜 История', callback_data: 'c:h' }]] : [[{ text: '📜 История', callback_data: 'c:h' }]]),
+        [{ text: '📊 Статус', callback_data: 'm:status' }, { text: '🖥 ПК', callback_data: 'm:pc' }],
+        [{ text: '⚡ Комбо', callback_data: 'm:combos' }, { text: '🤖 Агенты', callback_data: 'm:agents' }],
+    ];
+    return {
+        text: `🏠 Меню\n${facts.map(([k, v]) => `${k}: ${v}`).join('\n')}\n\nНапишите сообщение — оно уйдёт в текущий чат.`,
+        html: `<h3>🏠 Меню</h3><table bordered compact><tr><th>Сейчас</th><th></th></tr>${facts.map(([k, v]) => `<tr><td>${k}</td><td><b>${escHtml(v)}</b></td></tr>`).join('')}</table><blockquote>Напишите сообщение: оно уйдёт в текущий чат.</blockquote>`,
+        markup: { inline_keyboard: rows },
+    };
+}
+
+let richOffUntil = 0;
+/**
+ * The menu as a rich message (Bot API 10). A rich message cannot be edited, so a menu opened from a button is sent fresh and the
+ * old message is deleted. If Telegram refuses (old API, bad HTML) the plain menu goes out instead, so the menu is never lost.
+ */
+async function showMenu(cfg, chatId, editMessageId = null) {
+    const view = await menuView(cfg);
+    if (Date.now() >= richOffUntil) {
+        try {
+            await tgApi(cfg.botToken, 'sendRichMessage', { chat_id: chatId, rich_message: { html: view.html }, reply_markup: view.markup });
+            if (editMessageId)
+                await tgApi(cfg.botToken, 'deleteMessage', { chat_id: chatId, message_id: editMessageId }).catch(() => { });
+            return;
+        }
+        catch (error) {
+            if (/not found/i.test(error.message))
+                richOffUntil = Date.now() + 3_600_000; // the method does not exist on this Bot API: stop trying for an hour
+        }
+    }
+    await showView(cfg, chatId, view, editMessageId);
+}
 
 async function chatsView(cfg, offset) {
     const page = sessionsService.listRecentSessions(CHATS_PER_PAGE, offset);
@@ -726,7 +765,7 @@ async function handleCallback(cfg, cq) {
     if (scope === 'm') {
         await ack();
         if (action === 'menu')
-            await showView(cfg, chatId, menuView(), messageId);
+            await showMenu(cfg, chatId, messageId);
         else if (action === 'status')
             await sendText(cfg, chatId, await buildStatusMessage());
         else if (action === 'pc')
@@ -854,7 +893,7 @@ async function handleIncomingUpdate(upd) {
     if (name === 'help')
         await sendText(cfg, chatId, HELP_TEXT, { reply_markup: replyKeyboard() });
     else if (name === 'menu') {
-        await sendText(cfg, chatId, '🏠 Кнопки — внизу. Напишите сообщение, и оно уйдёт в текущий чат.', { reply_markup: replyKeyboard() });
+        await showMenu(cfg, chatId);
         patchConfig({ menuVersion: MENU_VERSION });
     }
     else if (name === 'status')
@@ -1095,7 +1134,7 @@ export const telegramService = {
         await tgApi(cfg.botToken, 'sendMessage', {
             chat_id: cfg.chatId,
             text: '🔔 Проверка связи из CloudCLI: уведомления и управление чатами работают.',
-            reply_markup: menuView().markup,
+            reply_markup: (await menuView(cfg)).markup,
         });
         return { sent: true, chatId: cfg.chatId };
     },
