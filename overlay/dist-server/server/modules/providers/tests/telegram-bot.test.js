@@ -202,6 +202,10 @@ test('the button keyboard: sent on /start, announced once, and a button acts as 
         assert.match(sent.at(-1).payload.text, /Чаты|чат/);
         assert.equal(sessionDraftsDb.listQueuedMessages(SESSION).length, 0);
         await say('/menu');
-        assert.ok(sent.at(-1).payload.reply_markup.keyboard);
+        // The menu is a rich dashboard with the main buttons under it; a rich message cannot be edited, so a button press replaces it.
+        assert.equal(sent.at(-1).method, 'sendRichMessage');
+        assert.match(sent.at(-1).payload.rich_message.html, /<h3>🏠 Меню<\/h3><table.*Текущий чат.*Отвечают сейчас/s);
+        const data = sent.at(-1).payload.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+        assert.ok(['c:l:0', 'c:n', 'm:status', 'm:pc'].every((d) => data.includes(d)));
     });
 });
