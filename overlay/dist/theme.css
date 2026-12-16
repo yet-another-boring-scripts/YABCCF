@@ -131,3 +131,9 @@ h1.truncate.text-sm.font-bold { font-family: var(--mono-font) !important; font-w
 
 /* Dialogs and cards: flat, one hairline. */
 [role="dialog"] { border-radius: var(--radius); box-shadow: none; border: 1px solid hsl(var(--input)); }
+
+/* Motion: an infinite animation keeps the browser producing frames for as long as it is on screen. On a long chat three small
+   indicators cost 9% of a core at 60 Hz (measured), more on a fast display; the desktop app showed 25% of the CPU. The shimmer
+   and the pulsing dots stand still, the spinner ticks eight times a second instead of every frame. */
+.animate-shimmer, .animate-pulse { animation: none; }
+.animate-spin { animation: spin 1s steps(8) infinite; }
