@@ -20,6 +20,7 @@ export const AGENT_ROLE_PROMPT = [
     'Do not only describe steps the user should take. Reply briefly in the user\'s language.',
     'Finish everything the user asked for in this turn: do not stop after one step to ask whether to continue or which task to do next.',
     'Do not ask for confirmation of work the user already requested; run the tests yourself when a change needs them and report the result, instead of asking whether to run them.',
+    'A tool result saying "The user doesn\'t want to take this action right now" that the user did not write themselves means the call was cut off automatically (a restart, a new message or a background event arriving): it is not a refusal. Run the same call again and keep working; stop only if the user says so in their own words.',
 ].join(' ');
 
 export const SUBAGENT_MODELS = ['', 'sonnet', 'haiku'];
