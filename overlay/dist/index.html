@@ -41,6 +41,17 @@
     <link rel="modulepreload" crossorigin href="/assets/yabccf/vendor-xterm-CS4rQ5Mr.js">
     <link rel="stylesheet" crossorigin href="/assets/index-C8pnpY9R.css">
     <link rel="stylesheet" href="/theme.css?v=yabccf3">
+  <script>// SMIL animations (the activity mascot in a running chat) repaint the whole page on every frame and CSS cannot stop them: pause them.
+(() => {
+  let timer = 0;
+  const pause = () => {
+  timer = 0;
+  for (const svg of document.querySelectorAll('svg:not([data-smil-paused])')) {
+    if (svg.querySelector('animate, animateTransform, animateMotion, set')) { svg.pauseAnimations(); svg.setAttribute('data-smil-paused', ''); }
+  }
+  };
+  new MutationObserver(() => { if (!timer) timer = setTimeout(pause, 150); }).observe(document, { childList: true, subtree: true });
+})();</script>
   </head>
   <body>
     <div id="root"></div>
