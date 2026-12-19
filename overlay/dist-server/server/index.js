@@ -35,6 +35,7 @@ import { userRoutes } from './modules/user/index.js';
 import { getPluginPort, pluginsRoutes, startEnabledPluginServers, stopAllPlugins, } from './modules/plugins/index.js';
 import providerRoutes from './modules/providers/provider.routes.js';
 import yabccfApiRoutes from './modules/yabccf-api/yabccf-api.routes.js';
+import { chatNotifyRoutes } from './modules/providers/chat-notify.routes.js';
 // Production Server mode: admin API and page, the gateway to per-user instances, the instance guard.
 import { createAdminRouter } from './modules/production/admin.routes.js';
 import { createGateway, installInstanceGuard, interceptUpgrade, loginGuard } from './modules/production/gateway.js';
@@ -190,6 +191,8 @@ app.use('/api/browser-use', authenticateToken, parseAuthenticatedBody, browserUs
 app.use('/api/providers', authenticateToken, parseAuthenticatedBody, providerRoutes);
 app.use('/api/runners', authenticateToken, parseAuthenticatedBody, runnerApiRoutes);
 app.use('/runner', runnerPublicRoutes);
+// An MCP server's push into a chat; its per-chat token is the credential, so it sits outside the login checks.
+app.use('/chat-notify', parsePublicBody, chatNotifyRoutes);
 app.use('/api/scheduled-messages', authenticateToken, parseAuthenticatedBody, scheduledMessagesRoutes);
 // Agent API Routes (uses API key authentication)
 app.use('/api/agent', parsePublicBody, agentRoutes);
