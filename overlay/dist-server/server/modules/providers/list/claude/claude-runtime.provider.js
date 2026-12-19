@@ -25,6 +25,7 @@ import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
 import { AGENT_ROLE_PROMPT, subagentEnv, systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
 import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
+import { clearHold, holdRemaining, notifyEnv } from '../../../../modules/providers/services/chat-notify.service.js';
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
 import { createCompleteMessage, createNormalizedMessage, errorMessage } from '../../../../shared/utils.js';
@@ -243,7 +244,7 @@ function matchesToolPermission(entry, toolName, input) {
  * @param {NodeJS.ProcessEnv} [hostEnv] - Environment to forward, `process.env` by default
  * @returns {NodeJS.ProcessEnv} Environment for the spawned CLI
  */
-export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null, chatModel = '') {
+export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null, chatModel = '', sessionId = null) {
     const merged = {
         CLAUDE_CODE_ARTIFACT: '1',
         CLAUDE_CODE_ENTRYPOINT: 'claudecodeui',
@@ -255,6 +256,7 @@ export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null, 
         ...subagentEnv(chatModel),
         ...hostEnv,
         CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(BG_WAIT_CEILING_MS),
+        ...notifyEnv(sessionId),
     };
     if (customModelEnv && typeof customModelEnv === 'object') {
         for (const [k, v] of Object.entries(customModelEnv)) {
@@ -270,7 +272,7 @@ export function buildClaudeSdkEnv(hostEnv = process.env, customModelEnv = null, 
 export function mapCliOptionsToSDK(options = {}) {
     const { providerSessionId, cwd, toolsSettings, permissionMode, effort, resumeAnchorId, resumeFromScratch, enforcePermissionMode, } = options;
     const sdkOptions = {};
-    sdkOptions.env = buildClaudeSdkEnv(process.env, options.customModelEnv || null, options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT);
+    sdkOptions.env = buildClaudeSdkEnv(process.env, options.customModelEnv || null, options.model || CLAUDE_PREDEFINED_MODELS.DEFAULT, options.sessionId);
     // The subagent MCP server inherits this, so the subagents it starts are linked to this chat.
     if (options.sessionId) {
         sdkOptions.env.CLOUDCLI_PARENT_SESSION = options.sessionId;
@@ -1086,6 +1088,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
     // open, so held runs cannot stack up across a conversation.
     if (sessionKey()) {
         releaseHeldSession(sessionKey());
+        clearHold(sessionKey());
     }
     // Closes the held stdin, going through the activeSessions entry so
     // `inputReleased` is set accurately for `askSideQuestion`'s own check —
@@ -1136,7 +1139,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         }
     };
     // Arms (or re-arms) the idle countdown that eventually closes stdin.
-    const scheduleRelease = () => {
+    const scheduleRelease = (ms = BG_WAIT_CEILING_MS) => {
         if (idleReleaseTimer) {
             clearTimeout(idleReleaseTimer);
             idleReleaseTimer = null;
@@ -1144,7 +1147,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         idleReleaseTimer = setTimeout(() => {
             idleReleaseTimer = null;
             maybeReleasePromptStream(true);
-        }, BG_WAIT_CEILING_MS);
+        }, Math.max(ms, sessionKey() ? holdRemaining(sessionKey()) : 0));
         // Never let the hold keep the server process alive on its own.
         idleReleaseTimer?.unref?.();
     };
@@ -1451,12 +1454,16 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             // `startsBackgroundWork`, but the CLI runs it in the foreground and
             // it has settled before this `result` — holding for it kept a process
             // alive for the full ceiling with nothing outstanding.
-            const holdForTurn = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
+            const workHold = sawTaskEventThisTurn ? stillOutstanding : backgroundWorkPending || stillOutstanding;
+            // An MCP server asked for the process to stay open (POST /chat-notify holdMinutes): its stdio server
+            // lives only as long as this process, and a push can come in while it does.
+            const pushHold = sessionKey() ? holdRemaining(sessionKey()) : 0;
+            const holdForTurn = workHold || pushHold > 0;
             backgroundWorkPending = false;
             sawTaskEventThisTurn = false;
             if (holdForTurn) {
                 heldForBackgroundWork = true;
-                scheduleRelease();
+                scheduleRelease(workHold ? BG_WAIT_CEILING_MS : pushHold);
             }
             else {
                 // Either nothing was backgrounded, or the background work just
