@@ -4,6 +4,7 @@ Releases are tagged `client-v*` (desktop and Android client) and `runner-v*` (ru
 [releases page](https://github.com/yet-another-boring-scripts/YABCCF/releases).
 
 ## Unreleased
+- Agents of different chats can find, read and write to each other and share a common room: [docs/agent-chat.md](docs/agent-chat.md).
 - MCP pushes into a chat (`POST /chat-notify`, per-chat token in the CLI environment, optional hold of the process): [docs/chat-notify.md](docs/chat-notify.md).
 - Project hygiene: contributing guide, security policy, CI that runs all tests, one-command `npm test`.
 
