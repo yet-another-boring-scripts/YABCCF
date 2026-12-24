@@ -90,6 +90,7 @@ it is a rough figure. The sidebar *Claude usage* card shows the last and the ave
     list is fetched by the server, and the key is stored once per endpoint and reused;
   - **Combos**: one picker entry that falls back across models/accounts on usage thresholds, errors or rate limits.
 - GitHub star, issue/Discord links, Prompt Vault and Pro upsells removed.
+- **Agents talk to each other**: every chat can search and read the others, message their agents and share a common room; see [docs/agent-chat.md](docs/agent-chat.md).
 - **MCP pushes**: an MCP server can wake a chat (an answer on Telegram an hour later) through `POST /chat-notify`; see [docs/chat-notify.md](docs/chat-notify.md).
 
 **Agent plugins** (OpenCode-style plugins inside Claude Code chats)

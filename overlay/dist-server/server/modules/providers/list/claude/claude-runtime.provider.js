@@ -25,6 +25,7 @@ import { createNotificationEvent, notifyBackgroundWorkCompleted, notifyRunFailed
 import { sessionHistoryCache } from '../../../../modules/providers/services/session-history-cache.service.js';
 import { AGENT_ROLE_PROMPT, subagentEnv, systemPromptAppend } from '../../../../modules/providers/services/hub-options.config.js';
 import { agentPluginsService } from '../../../../modules/providers/services/agent-plugins.service.js';
+import { ALLOWED_TOOLS as CHAT_TOOLS, agentChatServer } from '../../../../modules/providers/services/agent-chat.service.js';
 import { clearHold, holdRemaining, notifyEnv } from '../../../../modules/providers/services/chat-notify.service.js';
 import { record as recordUsage } from '../../../../modules/providers/services/yabtsp-usage.service.js';
 import { getReportedClaudeContextWindow, rememberClaudeContextWindow } from '../../../../modules/providers/services/provider-token-usage.service.js';
@@ -1208,6 +1209,11 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         const mcpServers = await loadMcpConfig(options.cwd);
         if (mcpServers) {
             sdkOptions.mcpServers = mcpServers;
+        }
+        // Agents of different chats can find, read and write to each other (services/agent-chat.service.js).
+        if (sessionId) {
+            sdkOptions.mcpServers = { ...sdkOptions.mcpServers, chats: agentChatServer(sessionId) };
+            sdkOptions.allowedTools = [...(sdkOptions.allowedTools ?? []), ...CHAT_TOOLS];
         }
         // A project bound to one of the user's own computers runs the CLI there (modules/runner); the model calls come back through this server.
         runnerService.attach(sdkOptions, options.cwd);

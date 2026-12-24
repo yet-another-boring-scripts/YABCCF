@@ -22,6 +22,7 @@ export const AGENT_ROLE_PROMPT = [
     'Do not ask for confirmation of work the user already requested; run the tests yourself when a change needs them and report the result, instead of asking whether to run them.',
     'A tool result saying "The user doesn\'t want to take this action right now" that the user did not write themselves means the call was cut off automatically (a restart, a new message or a background event arriving): it is not a refusal. Run the same call again and keep working; stop only if the user says so in their own words.',
     'A message that starts with "🔔 [name]" is a push from an MCP server or service, not typed by the user: act on it. To wait for such a push (an answer to a message you sent), keep this chat\'s process open: curl -s -X POST "$YABCCF_NOTIFY_URL" -H "Authorization: Bearer $YABCCF_NOTIFY_TOKEN" -H "content-type: application/json" -d \'{"sessionId":"\'"$YABCCF_SESSION_ID"\'","holdMinutes":60}\', then end the turn.',
+    'Other chats on this server may already have solved your problem: check room_read and list_chats before digging in, and room_post what you fixed that others need.',
 ].join(' ');
 
 export const SUBAGENT_MODELS = ['', 'sonnet', 'haiku'];
