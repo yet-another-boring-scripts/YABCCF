@@ -69,7 +69,7 @@ const replyKeyboard = () => ({
 });
 
 const HELP_TEXT = [
-    'Я управляю чатами CloudCLI.',
+    'Я управляю чатами YABCCF.',
     '',
     'Просто напишите сообщение: оно уйдёт в текущий чат. Если чат занят, сообщение дополнит текущую работу (или встанет в очередь).',
     '',
@@ -546,7 +546,7 @@ async function buildStatusMessage() {
     const combos = modelRouterService.listCombos();
     const agents = autonomousAgentService.listAgents();
 
-    const lines = ['⚡ Статус CloudCLI', ''];
+    const lines = ['⚡ Статус YABCCF', ''];
     lines.push(`💬 Отвечают сейчас: ${running.size}`, '');
     lines.push('👤 Аккаунты Claude:');
     if (limitsList.length === 0) {
@@ -840,7 +840,7 @@ async function handleStart(cfg, msg, code) {
     const chatId = msg.chat.id;
     if (cfg.chatId) {
         if (Number(cfg.chatId) !== Number(chatId)) {
-            await sendText(cfg, chatId, '🔒 Бот уже привязан к другому чату. Сбросьте привязку в настройках CloudCLI.');
+            await sendText(cfg, chatId, '🔒 Бот уже привязан к другому чату. Сбросьте привязку в настройках YABCCF.');
             return;
         }
     }
@@ -849,12 +849,12 @@ async function handleStart(cfg, msg, code) {
             && code.length === cfg.pairCode.length
             && crypto.timingSafeEqual(Buffer.from(code), Buffer.from(cfg.pairCode));
         if (msg.chat.type !== 'private' || !valid) {
-            await sendText(cfg, chatId, '🔒 Бот не привязан. В CloudCLI откройте «Telegram» и нажмите «Привязать чат» — там ссылка или код для /start.');
+            await sendText(cfg, chatId, '🔒 Бот не привязан. В YABCCF откройте «Telegram» и нажмите «Привязать чат» — там ссылка или код для /start.');
             return;
         }
         cfg = patchConfig({ chatId, username: msg.from?.username || null, firstName: msg.from?.first_name || null, lastBoundAt: new Date().toISOString(), lastError: null, pairCode: null, pairExpires: 0 });
     }
-    await sendText(cfg, chatId, `✅ CloudCLI подключён. Chat ID: ${chatId}\n\n${HELP_TEXT}`, { reply_markup: replyKeyboard() });
+    await sendText(cfg, chatId, `✅ YABCCF подключён. Chat ID: ${chatId}\n\n${HELP_TEXT}`, { reply_markup: replyKeyboard() });
     patchConfig({ menuVersion: MENU_VERSION });
 }
 
@@ -1133,7 +1133,7 @@ export const telegramService = {
         }
         await tgApi(cfg.botToken, 'sendMessage', {
             chat_id: cfg.chatId,
-            text: '🔔 Проверка связи из CloudCLI: уведомления и управление чатами работают.',
+            text: '🔔 Проверка связи из YABCCF: уведомления и управление чатами работают.',
             reply_markup: (await menuView(cfg)).markup,
         });
         return { sent: true, chatId: cfg.chatId };
