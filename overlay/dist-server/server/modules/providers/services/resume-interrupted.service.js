@@ -6,7 +6,7 @@ import { subagentParents } from './subagent-parents.service.js';
 
 // A chat whose transcript ends mid-turn was cut off by a crash or a restart. It continues by itself: a message
 // is scheduled for it (the schedule is in the database, so it survives the restart too).
-export const RESUME_TEXT = 'CloudCLI перезапустился во время ответа. Продолжай с того места, где остановился.';
+export const RESUME_TEXT = 'YABCCF перезапустился во время ответа. Продолжай с того места, где остановился.';
 // Only transcripts touched this recently count: an old chat that was simply left open is not woken up.
 const RECENT_MS = 30 * 60_000;
 const DELAY_MS = 10_000;

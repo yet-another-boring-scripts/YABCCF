@@ -377,7 +377,7 @@ export const pcBridgeService = {
             `# Run on the VPS (${process.env.CLOUDCLI_VPS_HOST || '<vps-host>'}) to bridge 127.0.0.1:${port} -> ${containerSock}:`,
             `cat >/etc/systemd/system/cloudcli-pc2.service <<'EOF'`,
             `[Unit]`,
-            `Description=CloudCLI PC #2 Bridge Proxy`,
+            `Description=YABCCF PC #2 Bridge Proxy`,
             `After=docker.service`,
             `[Service]`,
             `ExecStart=/usr/bin/socat UNIX-LISTEN:${sockPath},fork,mode=0660,user=1000,group=1000 TCP:127.0.0.1:${port}`,
@@ -393,7 +393,7 @@ export const pcBridgeService = {
             `# 1. Copy %LOCALAPPDATA%\\CloudCLI\\PCFiles from PC #1 (or install via CloudCLI-Laptop-Setup.ps1)`,
             `# 2. Set custom port ${port} for PC #2:`,
             `Set-Content "$env:LOCALAPPDATA\\CloudCLI\\PCFiles\\port.txt" "${port}"`,
-            `# 3. Copy the token shown below and paste it into CloudCLI -> PC #2 Node:`,
+            `# 3. Copy the token shown below and paste it into YABCCF -> PC #2 Node:`,
             `Get-Content "$env:LOCALAPPDATA\\CloudCLI\\PCFiles\\token"`,
             `# 4. Forward port ${port} to VPS: ssh -N -R 127.0.0.1:${port}:127.0.0.1:${port} cloudcli-tunnel@${process.env.CLOUDCLI_VPS_HOST || '<vps-host>'}`,
         ].join('\n');

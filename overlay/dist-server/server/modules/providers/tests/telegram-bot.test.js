@@ -100,7 +100,7 @@ test('pairing binds the private chat once, with the right code', async () => {
         const cfg = JSON.parse(appConfigDb.get('telegram_config:v1'));
         assert.equal(cfg.chatId, CHAT);
         assert.equal(cfg.pairCode, null);
-        assert.match(messages(sent).at(-1), /CloudCLI подключён/);
+        assert.match(messages(sent).at(-1), /YABCCF подключён/);
         await say(`/start ${pairing.code}`, 555);
         assert.match(messages(sent).at(-1), /уже привязан/);
     });

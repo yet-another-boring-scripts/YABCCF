@@ -1245,7 +1245,7 @@ export function createAgentRouter(dependencies) {
                         else {
                             prBody += `Agent task: ${message}`;
                         }
-                        prBody += '\n\n---\n*This pull request was automatically created by CloudCLI.ai Agent.*';
+                        prBody += '\n\n---\n*This pull request was automatically created by the YABCCF agent.*';
                         console.log(`📝 PR Title: ${prTitle}`);
                         // Create the pull request
                         console.log('🔄 Creating pull request...');
