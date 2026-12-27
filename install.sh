@@ -16,6 +16,9 @@ for f in "$APP"/dist/assets/*.js; do
 done
 cp "$HERE/overlay/dist/assets/yabccf/index-BYQr8OGp.js" "$APP/dist/assets/yabccf/"
 cp "$HERE/overlay/dist/index.html" "$HERE/overlay/dist/sw.js" "$HERE/overlay/dist/manifest.json" "$APP/dist/"
+# UI plugins that ship with YABCCF (Settings → Plugins can switch them off).
+mkdir -p "$HOME/.claude-code-ui/plugins"
+cp -R "$HERE"/plugins/. "$HOME/.claude-code-ui/plugins/"
 # The token-saving plugins (yabtsp) come along when no plugin is installed yet; best effort, never fails the install.
 PLUGINS="${CLOUDCLI_AGENT_PLUGINS_DIR:-$HOME/.cloudcli/agent-plugins}"
 if [ -z "${YABCCF_NO_PLUGINS:-}" ] && [ -z "$(find "$PLUGINS" -maxdepth 1 \( -name '*.ts' -o -name '*.js' -o -name '*.mjs' \) 2>/dev/null | head -n 1)" ]; then

@@ -1,0 +1,1 @@
+{ "name": "yabccf-tokens", "displayName": "Токены", "version": "1.0.0", "description": "Расход токенов по дням и самые дорогие чаты.", "type": "module", "slot": "tab", "entry": "index.js", "server": "server.js" }

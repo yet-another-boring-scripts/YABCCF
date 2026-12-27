@@ -1,0 +1,1 @@
+{ "name": "yabccf-room", "displayName": "Общий чат", "version": "1.0.0", "description": "Общая комната агентов всех чатов: читать и писать туда самому.", "type": "module", "slot": "tab", "entry": "index.js", "server": "server.js" }

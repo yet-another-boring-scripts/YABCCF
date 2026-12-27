@@ -13,6 +13,11 @@ runnerApiRoutes.get('/', async (_req, res) => {
     res.json({ runners: runnerService.list(), claude, platforms: Object.keys(PLATFORMS) });
 });
 runnerApiRoutes.post('/', (req, res) => res.json(runnerService.create(req.body?.name)));
+runnerApiRoutes.get('/browser', (_req, res) => res.json({ engine: runnerService.browser() }));
+runnerApiRoutes.put('/browser', (req, res) => {
+    if (!runnerService.setBrowser(String(req.body?.engine || ''))) return res.status(400).json({ error: 'unknown browser' });
+    res.json({ engine: runnerService.browser() });
+});
 runnerApiRoutes.delete('/:id', (req, res) => { runnerService.remove(req.params.id); res.json({ ok: true }); });
 runnerApiRoutes.post('/:id/projects', (req, res) => {
     const dir = String(req.body?.path || '').trim();

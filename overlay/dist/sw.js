@@ -1,7 +1,7 @@
 // Service Worker for YABCCF PWA
 // Cache only manifest (needed for PWA install). HTML and JS are never pre-cached
 // so a rebuild + refresh always picks up the latest assets.
-const CACHE_NAME = 'claude-ui-yabccf4';
+const CACHE_NAME = 'claude-ui-yabccf5';
 const urlsToCache = [
   '/manifest.json'
 ];

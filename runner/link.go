@@ -89,6 +89,13 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if os.Getenv("YABCCF_PARENT_PIPE") != "" {
+		// Started by the YABCCF app: when the app goes away (even by crashing) its pipe closes and the runner leaves too.
+		go func() { _, _ = io.Copy(io.Discard, os.Stdin); stop() }()
+	}
+	// claude and the tools it starts inherit this environment: the token is not theirs.
+	_ = os.Unsetenv("YABCCF_TOKEN")
+	_ = os.Unsetenv("YABCCF_PARENT_PIPE")
 	go r.sync.loop(ctx)
 	log.Printf("yabccf-runner %s on %s/%s, server %s", version, runtime.GOOS, runtime.GOARCH, cfg.Server)
 	backoff := time.Second

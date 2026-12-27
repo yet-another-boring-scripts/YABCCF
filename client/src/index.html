@@ -149,6 +149,17 @@
       </div>
     </section>
 
+    <section id="view-runner" hidden>
+      <h2>Этот компьютер</h2>
+      <div class="card">
+        <p>Сервер <b id="runner-origin"></b> сможет запускать команды и менять файлы на этом компьютере от твоего имени: чаты его проектов будут работать прямо здесь.</p>
+        <p class="hint">Соглашайся, только если это твой сервер.</p>
+        <button type="button" class="primary" id="runner-yes">Подключить</button>
+        <button type="button" id="runner-no">Не надо</button>
+        <p class="error" id="runner-error"></p>
+      </div>
+    </section>
+
     <section id="view-about" hidden>
       <h2>О программе</h2>
       <div class="card">
@@ -255,7 +266,7 @@
     });
 
     // --- views ---
-    const VIEWS = ['servers', 'connect', 'install', 'about'];
+    const VIEWS = ['servers', 'connect', 'install', 'about', 'runner'];
     function show(view) {
       if (!VIEWS.includes(view)) view = 'servers';
       for (const name of VIEWS) $('view-' + name).hidden = name !== view;
@@ -378,6 +389,14 @@
       tunnelAuth = profile.auth === 'key' ? 'key' : 'password';
       await openTunnel(tunnelRequest(profile.host, profile.port, profile.user, tunnelAuth, secretText), secretText);
     }
+
+    // --- this computer as a place for chats: the server asked, the user answers ---
+    const answerRunner = async (yes) => {
+      try { await invoke('open_server', { url: await invoke('runner_answer', { yes }) }); } catch (e) { $('runner-error').textContent = String(e); }
+    };
+    $('runner-yes').addEventListener('click', () => answerRunner(true));
+    $('runner-no').addEventListener('click', () => answerRunner(false));
+    if (location.hash === '#runner') invoke('runner_pending').then((origin) => { if (origin) $('runner-origin').textContent = origin; else show('servers'); });
 
     // --- start ---
     renderServers();
