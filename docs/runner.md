@@ -30,6 +30,9 @@ connect again, on `/computers`. The log is `runner.log` in the app's log folder.
 The server page gets no app commands: it navigates to `/yabccf-app/runner`, the app asks on its own page, and only
 after a yes accepts the token from `/yabccf-app/token#<id>.<token>` of the same server, once.
 
+**Browser on computers.** Settings → Browser → «Браузер на подключённых компьютерах»: chats of a computer's project get
+a browser MCP server (Playwright, or Camoufox) that starts on that computer. It needs Node.js 22+ there.
+
 ## Set up without the app
 
 1. On the server open `/computers` (sign in to the chat first), **Add a computer**, copy the address and the token.

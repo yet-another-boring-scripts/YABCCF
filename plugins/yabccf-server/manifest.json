@@ -1,0 +1,1 @@
+{ "name": "yabccf-server", "displayName": "Сервер", "version": "1.0.0", "description": "Память, диск и сколько занимает каждый чат; лишний чат можно остановить.", "type": "module", "slot": "tab", "entry": "index.js", "server": "server.js" }

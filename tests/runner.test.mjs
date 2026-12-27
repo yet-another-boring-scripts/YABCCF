@@ -318,3 +318,11 @@ test('a runner started by the app leaves when the app goes away, and keeps the t
     p.stdin.end(); // what the system does when the app dies
     assert.equal(await left, 0);
 });
+
+test('the chosen browser runs on the computer; only in-process servers of this machine go along', async () => {
+    const { browserServer } = await load('modules', 'runner', 'runner.service.js');
+    assert.deepEqual(browserServer('camoufox', 'windows'), { command: 'cmd', args: ['/c', 'npx', '-y', 'camoufox-mcp-server@2.8.1'] });
+    assert.deepEqual(browserServer('playwright', 'linux'), { command: 'npx', args: ['-y', '@playwright/mcp@0.0.88', '--headless'] });
+    assert.equal(browserServer('', 'windows'), null);
+    assert.equal(runnerService.setBrowser('nope'), false);
+});

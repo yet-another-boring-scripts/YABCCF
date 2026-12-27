@@ -258,6 +258,20 @@ export function upgrade(req, socket, head) {
     return true;
 }
 
+// Browser MCP servers that start on the computer itself (Node.js 22+ there). Versions are pinned: npx runs them unattended.
+const ENGINE_KEY = 'runner_browser';
+export const BROWSERS = {
+    playwright: (os) => ['@playwright/mcp@0.0.88', ...(os === 'windows' ? ['--browser', 'msedge'] : os === 'linux' ? ['--headless'] : [])],
+    camoufox: () => ['camoufox-mcp-server@2.8.1'],
+};
+export function browserServer(engine, os) {
+    const args = BROWSERS[engine]?.(os);
+    if (!args) return null;
+    const npx = ['npx', '-y', ...args];
+    // Claude Code cannot start npx directly on Windows.
+    return os === 'windows' ? { command: 'cmd', args: ['/c', ...npx] } : { command: npx[0], args: npx.slice(1) };
+}
+
 export const runnerService = {
     bus,
     list() {
@@ -287,6 +301,12 @@ export const runnerService = {
         save(all);
         return r.projects;
     },
+    browser() { return appConfigDb.get(ENGINE_KEY) || ''; },
+    setBrowser(engine) {
+        if (engine && !BROWSERS[engine]) return false;
+        appConfigDb.set(ENGINE_KEY, engine || '');
+        return true;
+    },
     /** The runner that owns this project directory (a bound directory or anything below it), or null. */
     forCwd(cwd) {
         const c = normPath(cwd);
@@ -301,7 +321,12 @@ export const runnerService = {
         const conn = conns.get(rec.id);
         if (!conn) throw new Error(`Computer "${rec.name}" is offline. Start the YABCCF runner on it and try again.`);
         sdkOptions.spawnClaudeCodeProcess = spawner(conn);
-        delete sdkOptions.mcpServers; // stdio servers configured on this server cannot start on another machine; the PC's own .claude/.mcp.json is read there
+        // Servers configured on this server cannot start on another machine (the PC's own .claude/.mcp.json is read
+        // there); those living in this process (sdk) still answer, and the chosen browser starts on the PC.
+        const servers = Object.entries(sdkOptions.mcpServers || {}).filter(([, server]) => server.type === 'sdk');
+        const browser = browserServer(this.browser(), conn.info?.os);
+        if (browser) servers.push(['browser', browser]);
+        sdkOptions.mcpServers = servers.length ? Object.fromEntries(servers) : undefined;
         return rec;
     },
     verify(token) { const h = sha(token); return load().some((r) => r.tokenHash === h); },
