@@ -14,7 +14,7 @@ const PINNED_USER_CHARS = 400;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const MAP_SKIP = new Set(['node_modules', 'dist', 'build', 'target', '__pycache__']);
 const MAP_LINES = 120;
-const INSTRUCTIONS = `You compact a coding chat so the work can continue in a new session. Write the summary in the language the user writes in. Keep exact names. Cover: the user's goal; every request and task as a numbered list marked done or open; decisions and constraints the user stated; files created or changed, with paths; errors and how they were fixed; the state at the end and the next step. Do not invent anything and do not add advice.`;
+const INSTRUCTIONS = `You compact a coding chat so the work can continue in a new session. Write the summary in the language the user writes in. Keep exact names. Cover: the user's goal; every request and task as a numbered list marked done or open; decisions and constraints the user stated; files created or changed, with paths; errors and how they were fixed; the state at the end and the next step. Be brief: at most 700 words, one line per item, no code blocks. Do not invent anything and do not add advice.`;
 
 /**
  * A summary model that is one of this server's custom records (say nemotron-3.5-nano): same endpoint and key, spoken in

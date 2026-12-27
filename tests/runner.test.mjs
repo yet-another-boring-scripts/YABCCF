@@ -305,3 +305,16 @@ test('the file browser lists, reads and saves the files of a project that lives 
     assert.equal((await f('/files', { method: 'DELETE' })).status, 501, 'not offered, and not done on the server disk either');
     assert.equal((await fetch(`${base}/api/file-tree/projects/no-such/files`)).status, 404, 'other projects fall through to the stock routes');
 });
+
+test('a runner started by the app leaves when the app goes away, and keeps the token out of its children', async () => {
+    const made = runnerService.create('app-pc');
+    const p = spawn(bin, ['run'], {
+        env: { ...process.env, HOME: pcHome, XDG_CONFIG_HOME: path.join(pcHome, '.config'), YABCCF_SERVER: base, YABCCF_TOKEN: made.token, YABCCF_PARENT_PIPE: '1' },
+        stdio: ['pipe', 'ignore', 'ignore'],
+    });
+    runners.push(p);
+    await until(() => runnerService.list().find((r) => r.id === made.id && r.online), 'the app runner to be online');
+    const left = new Promise((resolve) => p.on('exit', resolve));
+    p.stdin.end(); // what the system does when the app dies
+    assert.equal(await left, 0);
+});

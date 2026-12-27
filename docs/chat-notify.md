@@ -31,3 +31,5 @@ An agent can also ask for the hold itself with `curl` from a Bash call: the role
 
 Limits: a project that runs on your own computer through the runner has its CLI there, where `127.0.0.1` is the
 computer, so the endpoint does not reach the server from that side.
+
+In the chat a push is shown as a notification line, not as a message of the user.

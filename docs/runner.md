@@ -21,7 +21,16 @@ computer toward Anthropic, not even through its own proxy.
 `claude` itself is downloaded from your server, not from Anthropic. This is for computers where Claude Code does not
 work because the network blocks Anthropic.
 
-## Set up
+## In the desktop app (0.4.0+)
+The runner is built into the YABCCF desktop app (Windows, macOS, Linux). Open your server in the app: once it asks
+**Подключить этот компьютер?** After a yes the app starts the runner by itself every time it opens that server and
+stops it on exit; on Windows and macOS your home folder becomes the computer's first project. Add more folders, or
+connect again, on `/computers`. The log is `runner.log` in the app's log folder.
+
+The server page gets no app commands: it navigates to `/yabccf-app/runner`, the app asks on its own page, and only
+after a yes accepts the token from `/yabccf-app/token#<id>.<token>` of the same server, once.
+
+## Set up without the app
 
 1. On the server open `/computers` (sign in to the chat first), **Add a computer**, copy the address and the token.
 2. On the computer download `yabccf-runner-<system>` from the

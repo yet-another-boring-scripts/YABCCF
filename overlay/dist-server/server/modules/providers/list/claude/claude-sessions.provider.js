@@ -993,6 +993,21 @@ function readTaskStatusEvent(raw) {
             return null;
     }
 }
+/** A user row the user did not type is shown as what it is. */
+function markNotTyped(message) {
+    // Pushed by an MCP server or service (docs/chat-notify.md).
+    if (message.content.startsWith('🔔 [')) {
+        message.kind = 'task_notification';
+        message.summary = message.content;
+        message.status = 'completed';
+        delete message.role;
+    }
+    // The CLI's compaction summary: the transcript marks it, the live stream does not.
+    else if (message.content.startsWith('This session is being continued from a previous conversation')) {
+        message.role = 'assistant';
+        message.isCompactSummary = true;
+    }
+}
 export class ClaudeSessionsProvider {
     getLiveRunStartTime;
     constructor({ getLiveRunStartTime = getClaudeSDKSessionStartTime } = {}) {
@@ -1014,6 +1029,7 @@ export class ClaudeSessionsProvider {
         for (const message of messages) {
             if (message.role === 'user' && message.kind === 'text' && typeof message.content === 'string') {
                 message.content = unwrapPastedContent(message.content);
+                markNotTyped(message);
             }
         }
         // A synthesized id is useless as an anchor — it changes on every read — so

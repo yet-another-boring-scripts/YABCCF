@@ -70,5 +70,13 @@
         });
       }
     </script>
+    <script>// Inside the YABCCF desktop app: offer once to connect this computer, so chats of its folders run on it.
+      (function offer() {
+        if (!window.__YABCCF_RUNNER__ || localStorage.getItem('yabccf-app-runner')) return;
+        if (!localStorage.getItem('auth-token')) return setTimeout(offer, 3000);
+        localStorage.setItem('yabccf-app-runner', 'asked');
+        location.assign('/yabccf-app/runner');
+      })();
+    </script>
   </body>
 </html>

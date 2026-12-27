@@ -965,6 +965,8 @@ async function loadMcpConfig(cwd) {
         return null;
     }
 }
+// Plain words only: it is passed to a shell inside double quotes.
+export const COMPACT_BRIEF = 'Override the usual summary format. Write a short brief of at most 700 words in the language of the user: the goal; open requests and constraints, the latest message quoted; what is done, one line each; exact paths, commands and ids needed to go on; the next step. No code blocks, no list of all messages, no history of attempts.';
 async function compactChatIfOverCap({ sessionId, cwd, customModelEnv }) {
     const { cap, model: configuredModel } = agentPluginsService.compactionConfig();
     if (!cap) return null;
@@ -1253,6 +1255,8 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             steer: (text) => steerIntoTurn({ command: text, messageId: crypto.randomUUID() }),
         });
         if (pluginHooks) Object.assign(sdkOptions.hooks, pluginHooks);
+        // The CLI's own compaction writes ~20k characters; a PreCompact hook's output is its instructions.
+        sdkOptions.settings = { ...sdkOptions.settings, hooks: { PreCompact: [{ hooks: [{ type: 'command', command: `echo "${COMPACT_BRIEF}"` }] }] } };
         // The CLI process keeps the env it started with, so the whole run belongs to the mode that was on now.
         usageBucket = agentPluginsService.bucket();
         // An MCP server asking the person for input mid-call ("elicitation"). The

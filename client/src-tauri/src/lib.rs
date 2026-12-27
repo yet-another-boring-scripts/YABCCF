@@ -5,6 +5,7 @@ use std::net::TcpListener;
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::Duration;
+mod runner;
 mod tunnel;
 
 use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WebviewWindow};
@@ -25,11 +26,12 @@ fn go_to(window: &WebviewWindow, section: &str) -> Result<(), String> {
 
 // Called by the launcher once the user has picked a server: the window moves to that server.
 #[tauri::command]
-fn open_server(window: WebviewWindow, url: String) -> Result<(), String> {
+fn open_server(app: AppHandle, window: WebviewWindow, url: String) -> Result<(), String> {
     let parsed = Url::parse(&url).map_err(|e| e.to_string())?;
     if parsed.scheme() != "https" && parsed.scheme() != "http" {
         return Err("адрес сервера должен начинаться с http:// или https://".into());
     }
+    runner::resume(app, &parsed);
     window.navigate(parsed).map_err(|e| e.to_string())
 }
 
@@ -410,7 +412,9 @@ async fn install_server(app: AppHandle, req: InstallRequest) -> Result<String, S
 pub fn run() {
     tauri::Builder::default()
         .manage(TunnelState::default())
-        .invoke_handler(tauri::generate_handler![open_server, app_version, ssh_available, install_server, tunnel_start, tunnel_stop, secret_save, secret_load, secret_forget])
+        .manage(runner::RunnerState::default())
+        .plugin(runner::plugin())
+        .invoke_handler(tauri::generate_handler![open_server, app_version, ssh_available, install_server, tunnel_start, tunnel_stop, secret_save, secret_load, secret_forget, runner::runner_pending, runner::runner_answer])
         .setup(|app| {
             // Desktop only: phones have no menu bar, the launcher page has the same buttons.
             #[cfg(desktop)]
@@ -479,6 +483,7 @@ pub fn run() {
         .expect("error while building YABCCF client")
         .run(|app, event| {
             if let RunEvent::Exit = event {
+                runner::stop(app);
                 stop_tunnel(app);
             }
         });

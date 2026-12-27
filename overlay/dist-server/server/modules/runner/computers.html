@@ -32,6 +32,10 @@
 <main>
   <header><h1 data-t="title">Your computers</h1><a href="/" data-t="back">← Chat</a></header>
   <p class="lead" data-t="lead">Run Claude Code on your own computer, from this web app. The computer never contacts Anthropic: every model call goes through this server.</p>
+  <section id="this" hidden>
+    <h2 data-t="thisPc">This computer</h2>
+    <div class="row"><button class="primary" id="connectThis" data-t="connectThis">Connect this computer</button><span class="dim" id="thisState"></span></div>
+  </section>
   <div id="list"></div>
   <section>
     <h2 data-t="add">Add a computer</h2>
@@ -51,7 +55,8 @@ const L = { en: {
     'Run it. It asks for the server address and the token (below) and saves them.',
     'To start it when you sign in: <code>yabccf-runner install</code>. To check everything: <code>yabccf-runner doctor</code>.',
     'Come back here, add a project folder of that computer, then open it in the chat.'],
-  server: 'Server address', token: 'Token', info: 'claude', copy: 'Copy', copied: 'Copied', needSignIn: 'Sign in to the chat first, then reload this page.' },
+  server: 'Server address', token: 'Token', info: 'claude', copy: 'Copy', copied: 'Copied', needSignIn: 'Sign in to the chat first, then reload this page.',
+  thisPc: 'This computer', connectThis: 'Connect this computer', connecting: 'Connecting… the first start downloads claude, this takes a few minutes.', connected: 'Connected: chats of its folders run here.' },
 ru: {
   title: 'Ваши компьютеры', back: '← Чат', add: 'Добавить компьютер', create: 'Создать', name: 'Название, например «Домашний ПК»',
   lead: 'Запускайте Claude Code на своём компьютере из этого веб-приложения. Компьютер не обращается к Anthropic: все запросы к модели идут через этот сервер.',
@@ -62,7 +67,8 @@ ru: {
     'Запустите его. Он спросит адрес сервера и токен (ниже) и сохранит их.',
     'Автозапуск при входе в систему: <code>yabccf-runner install</code>. Проверка всего: <code>yabccf-runner doctor</code>.',
     'Вернитесь сюда, добавьте папку проекта этого компьютера и откройте её в чате.'],
-  server: 'Адрес сервера', token: 'Токен', info: 'claude', copy: 'Копировать', copied: 'Скопировано', needSignIn: 'Сначала войдите в чат, потом обновите эту страницу.' } };
+  server: 'Адрес сервера', token: 'Токен', info: 'claude', copy: 'Копировать', copied: 'Скопировано', needSignIn: 'Сначала войдите в чат, потом обновите эту страницу.',
+  thisPc: 'Этот компьютер', connectThis: 'Подключить этот компьютер', connecting: 'Подключаюсь… при первом запуске скачивается claude, это несколько минут.', connected: 'Подключён: чаты его папок работают прямо на нём.' } };
 const t = L[(navigator.language || 'en').startsWith('ru') ? 'ru' : 'en'];
 document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t[e.dataset.t]; });
 document.querySelectorAll('[data-p]').forEach((e) => { e.placeholder = t[e.dataset.p]; });
@@ -109,6 +115,37 @@ document.addEventListener('click', async (e) => {
   if (b.dataset.del && confirm(t.delAsk)) { await api('DELETE', `/${b.dataset.del}`); await load(); }
   if (b.dataset.unbind) { await api('DELETE', `/${b.dataset.unbind}/projects`, { path: b.dataset.path }); await load(); }
 });
+// Inside the YABCCF desktop app the runner is built in (docs/runner.md): the app asks the user on its own page,
+// comes back with ?connect=<computer name>, takes the token from the address below and returns with ?connected=<id>.
+const query = new URLSearchParams(location.search);
+let joining = query.get('connected');
+async function connectApp(name) {
+  const { runners } = await api('GET', '');
+  const made = await api('POST', '', { name });
+  // An earlier connection of this computer is replaced, its folders move to the new one.
+  for (const old of runners.filter((r) => r.name === made.name && !r.online)) {
+    for (const path of old.projects) await api('POST', `/${made.id}/projects`, { path });
+    await api('DELETE', `/${old.id}`);
+  }
+  location.replace(`/yabccf-app/token#${made.id}.${made.token}`);
+}
+// A new Windows or Mac computer gets its home folder as the first project. Not Linux: its paths could be the server's.
+async function join() {
+  const { runners } = await api('GET', '');
+  const me = runners.find((r) => r.id === joining);
+  if (!me?.online || !me.info?.home) return;
+  if (!me.projects.length && ['windows', 'darwin'].includes(me.info.os)) await api('POST', `/${me.id}/projects`, { path: me.info.home, name: me.name });
+  joining = null;
+  $('thisState').textContent = t.connected;
+  history.replaceState(null, '', '/computers');
+  await load();
+}
+if (window.__YABCCF_RUNNER__) {
+  $('this').hidden = false;
+  $('connectThis').addEventListener('click', () => location.assign('/yabccf-app/runner'));
+  if (query.get('connect')) { history.replaceState(null, '', '/computers'); connectApp(query.get('connect')).catch(() => {}); }
+  if (joining) { $('thisState').textContent = t.connecting; setInterval(() => { if (joining) join().catch(() => {}); }, 2000); }
+}
 load().catch(() => {});
 setInterval(() => load().catch(() => {}), 10000);
 </script>
