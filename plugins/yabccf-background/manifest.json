@@ -1,0 +1,1 @@
+{ "name": "yabccf-background", "displayName": "Фоновые задачи", "version": "1.0.0", "description": "Команды и вотчеры всех чатов: сколько работают, и кнопка «Стоп», не трогающая сам чат.", "type": "module", "slot": "tab", "entry": "index.js", "server": "server.js" }

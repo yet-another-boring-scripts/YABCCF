@@ -19,11 +19,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: runner/go.mod
       - name: Install CloudCLI 1.37.11 and the overlay
@@ -32,15 +32,13 @@ jobs:
           YABCCF_NO_PLUGINS=1 ./install.sh
       - run: npm run check:versions
       - run: npm test
-      # One telegram-bot test is timing-dependent on a fresh Node 22 install; informational until it is fixed.
       - run: npm run test:overlay
-        continue-on-error: true
 
   go:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version-file: runner/go.mod
       - run: npm run test:go

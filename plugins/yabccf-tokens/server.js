@@ -44,7 +44,7 @@ function titles() {
     const out = new Map();
     try {
         const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
-        const db = new DatabaseSync(path.join(os.homedir(), '.cloudcli', 'auth.db'), { readOnly: true });
+        const db = new DatabaseSync(path.join(os.homedir(), '.cloudcli', 'auth.db'), { readOnly: true, timeout: 3000 }); // the server may be writing
         for (const r of db.prepare('SELECT provider_session_id AS id, custom_name AS name FROM sessions').all()) out.set(r.id, r.name);
         db.close();
     } catch { /* ids are shown instead */ }

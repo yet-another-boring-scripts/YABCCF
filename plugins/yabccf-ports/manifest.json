@@ -1,0 +1,1 @@
+{ "name": "yabccf-ports", "displayName": "Порты", "version": "1.0.0", "description": "Какие порты слушаются, кем и видны ли снаружи.", "type": "module", "slot": "tab", "entry": "index.js", "server": "server.js" }

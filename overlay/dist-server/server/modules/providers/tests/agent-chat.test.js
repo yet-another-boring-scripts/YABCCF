@@ -22,8 +22,8 @@ async function withChats(body) {
         return sessionsDb.getSessionByProviderSessionId(id).session_id;
     };
     try {
-        const api = await add('api', 'sunlessapi', [['user', 'сделай psiphon выход'], ['assistant', 'Psiphon поднят, ключ sk-abcdefghij0123456789XYZ'], ['user', 'ок спасибо']]);
-        const vpn = await add('vpn', 'ремонт впн', [['user', 'чини сифоны']]);
+        const api = await add('api', 'webshop', [['user', 'сделай nginx прокси'], ['assistant', 'Nginx поднят, ключ sk-abcdefghij0123456789XYZ'], ['user', 'ок спасибо']]);
+        const vpn = await add('vpn', 'ремонт сети', [['user', 'чини сифоны']]);
         await body({ api, vpn });
     }
     finally {
@@ -41,17 +41,17 @@ test('credentials are cut out of what one chat reads from another', () => {
         assert.ok(!redact(secret).includes(secret.split(/[ :]+/).pop()) || redact(secret).includes('[secret]'), secret);
         assert.ok(redact(secret).includes('[secret]'), secret);
     }
-    assert.equal(redact('обычный текст про psiphon'), 'обычный текст про psiphon');
+    assert.equal(redact('обычный текст про nginx'), 'обычный текст про nginx');
 });
 
 test('a chat is found by what was said in it, and read with the key hidden', () => withChats(async ({ api, vpn }) => {
-    const list = await listChats({ query: 'psiphon' }, vpn);
-    assert.match(list, /sunlessapi/);
+    const list = await listChats({ query: 'nginx' }, vpn);
+    assert.match(list, /webshop/);
     assert.doesNotMatch(list, /ремонт/);
-    assert.equal(findChat('sunless').session_id, api);
+    assert.equal(findChat('websh').session_id, api);
     assert.throws(() => findChat('nothing-like-it'), /No chat/);
-    const read = await readChat({ chat: 'sunlessapi', query: 'psiphon' });
-    assert.match(read, /Psiphon поднят/);
+    const read = await readChat({ chat: 'webshop', query: 'nginx' });
+    assert.match(read, /Nginx поднят/);
     assert.match(read, /\[secret\]/);
     assert.doesNotMatch(read, /sk-abcdefghij/);
 }));
@@ -59,9 +59,9 @@ test('a chat is found by what was said in it, and read with the key hidden', () 
 test('a message to another chat is framed with the sender, limited, and never to itself', () => withChats(async ({ api, vpn }) => {
     const delivered = [];
     const deliver = async (id, content) => { delivered.push([id, content]); return 'started'; };
-    assert.match(await sendToChat({ chat: 'sunlessapi', text: 'как поднять psiphon?' }, vpn, deliver), /started/);
+    assert.match(await sendToChat({ chat: 'webshop', text: 'как поднять nginx?' }, vpn, deliver), /started/);
     assert.equal(delivered[0][0], api);
-    assert.match(delivered[0][1], /^🔔 \[чат «ремонт впн»\] как поднять psiphon\?/);
+    assert.match(delivered[0][1], /^🔔 \[чат «ремонт сети»\] как поднять nginx\?/);
     assert.match(delivered[0][1], new RegExp(`chat="${vpn}"`));
     for (let i = 0; i < 5; i += 1) await sendToChat({ chat: api, text: 'ещё' }, vpn, deliver);
     await assert.rejects(sendToChat({ chat: api, text: 'и ещё' }, vpn, deliver), /Limit/);
@@ -70,8 +70,8 @@ test('a message to another chat is framed with the sender, limited, and never to
 
 test('the common room keeps what one chat posted for the others', () => withChats(async ({ api }) => {
     assert.match(roomRead({}), /nothing/);
-    roomPost({ text: 'psiphon работает через порт 1081, token=aaaabbbbccccdddd' }, api);
-    assert.match(roomRead({ query: 'psiphon' }), /sunlessapi .*порт 1081.*\[secret\]/);
+    roomPost({ text: 'nginx работает через порт 1081, token=aaaabbbbccccdddd' }, api);
+    assert.match(roomRead({ query: 'nginx' }), /webshop .*порт 1081.*\[secret\]/);
     assert.match(roomRead({ query: 'другое' }), /nothing/);
 }));
 
