@@ -180,10 +180,11 @@ Telegram panel, not in the environment.
 | Path | What |
 |---|---|
 | `overlay/` | Files copied over the installed package (built UI bundle, patched/added server modules, tests that ship with them) |
-| `src/bundle.pretty.js` | Not in git: the pretty-printed UI bundle, made by `tools/make-pretty.sh` from stock 1.37.11 plus `patches/client-bundle.diff` |
+| `src/bundle.pretty.js` | Not in git: the shipped UI bundle pretty-printed for reading, made by `tools/make-pretty.sh` |
 | `src/hub.jsx` | Sidebar usage card, Agents and Models dialogs, Clawd |
 | `overlay/dist/theme.css` | The design layer (tokens, shapes, type, density), linked after the stock stylesheet; delete the `<link>` and the UI is stock again |
-| `patches/client-bundle.diff` | Every change to the stock UI bundle, for review |
+| `patches/` | UI bundle changes for review: `client-bundle.diff` (stock 1.37.11 to the readable working source, as of 2026-12-17), `client-bundle-later.diff` (edits made to the built bundle since, up to 2027-01-01) |
+| `plugins/` | UI plugins installed with the overlay: background tasks, not-in-Git, ports, common room, server, tokens |
 | `client/` | Desktop and Android client (Tauri) |
 | `runner/` | The runner (Go): lets the web UI drive `claude` on your own computer |
 | `bot/` | Telegram bot of the Production Server mode ([bot/README.md](bot/README.md)) |

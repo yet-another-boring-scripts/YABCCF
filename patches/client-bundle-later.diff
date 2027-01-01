@@ -1,0 +1,2743 @@
+--- built-from-client-bundle.diff/bundle.pretty.js
++++ shipped/bundle.pretty.js
+@@ -22088,7 +22088,7 @@
+     }
+   },
+   y5 = (e = {}) => av(e),
+-  k5 = "CloudCLI UI",
++  k5 = "YABCCF",
+   ov = e => {
+     const t = e.summary || e.name;
+     return e.__provider === "cursor" ? t || "Untitled Session" : t || "New Session";
+@@ -66092,7 +66092,7 @@
+ }
+ const wye = () => {
+   if (typeof document > "u" || typeof window > "u") return;
+-  const e = F9(document.title || "CloudCLI UI");
++  const e = F9(document.title || "YABCCF");
+   if (document.title = `${fw()}${e}`, L9()) {
+     O9();
+     return;
+@@ -68541,7 +68541,7 @@
+       }
+       const ed = qt.current?.get(fa);
+       if (ed?.background) {
+-        if (ke?.steerIntoTurn === !0 && x && !ne && !we.trimStart().startsWith("/")) {
++        if (!ke?.presetBackgroundChoice && x && !ne && !we.trimStart().startsWith("/")) {
+           ot({
+             content: we,
+             attachments: He,
+@@ -73198,50 +73198,8 @@
+     installedNames: ["project-stats"],
+     icon: Ip,
+     source: "official"
+-  }, {
+-    id: "web-terminal",
+-    translationKey: "terminalPlugin",
+-    repoUrl: j4e,
+-    installedNames: ["web-terminal"],
+-    icon: Qr,
+-    source: "official"
+   }],
+   _4e = [{
+-    id: "workspace-scheduled-prompts",
+-    translationKey: "scheduledPromptPlugin",
+-    repoUrl: C4e,
+-    installedNames: ["workspace-scheduled-prompts"],
+-    icon: Gd,
+-    source: "unofficial"
+-  }, {
+-    id: "prism",
+-    translationKey: "prismCloudCLI",
+-    repoUrl: N4e,
+-    installedNames: ["prism"],
+-    icon: no,
+-    source: "unofficial"
+-  }, {
+-    id: "session-manager",
+-    translationKey: "sessionManagerPlugin",
+-    repoUrl: P4e,
+-    installedNames: ["session-manager"],
+-    icon: no,
+-    source: "unofficial"
+-  }, {
+-    id: "token-cost-calculator",
+-    translationKey: "tokenCostCalculatorPlugin",
+-    repoUrl: T4e,
+-    installedNames: ["token-cost-calculator"],
+-    icon: XZ,
+-    source: "unofficial"
+-  }, {
+-    id: "task-queue",
+-    translationKey: "taskQueuePlugin",
+-    repoUrl: A4e,
+-    installedNames: ["task-queue"],
+-    icon: HJ,
+-    source: "unofficial"
+-  }, {
+     id: "claude-github-issue",
+     translationKey: "githubIssuesBoardPlugin",
+     repoUrl: E4e,
+@@ -73249,13 +73207,6 @@
+     icon: q5,
+     source: "unofficial"
+   }, {
+-    id: "claude-usage",
+-    translationKey: "claudeUsagePlugin",
+-    repoUrl: M4e,
+-    installedNames: ["claude-usage"],
+-    icon: Ip,
+-    source: "unofficial"
+-  }, {
+     id: "codex-usage",
+     translationKey: "codexUsagePlugin",
+     repoUrl: I4e,
+@@ -73269,13 +73220,6 @@
+     installedNames: ["glm-usage"],
+     icon: Ip,
+     source: "unofficial"
+-  }, {
+-    id: "agent-monitor",
+-    translationKey: "agentMonitorPlugin",
+-    repoUrl: D4e,
+-    installedNames: ["agent-monitor"],
+-    icon: no,
+-    source: "unofficial"
+   }];
+ function F4e(e) {
+   return e.replace(/^https?:\/\/(www\.)?github\.com\//, "");
+@@ -75747,7 +75691,7 @@
+           children: [s.jsx("span", {
+             className: `inline-block h-1.5 w-1.5 flex-shrink-0 rounded-full ${e.taskNotificationStatus === "completed" ? "bg-green-400 dark:bg-green-500" : "bg-amber-400 dark:bg-amber-500"}`
+           }), s.jsx("span", {
+-            className: "text-xs text-gray-500 dark:text-gray-400",
++            className: "min-w-0 whitespace-pre-wrap break-words text-xs text-gray-500 dark:text-gray-400",
+             children: e.content
+           })]
+         })
+@@ -76580,7 +76524,7 @@
+     openInEditor: "Open in Editor"
+   },
+   sSe = {
+-    loading: "Loading CloudCLI",
++    loading: "Loading YABCCF",
+     settingUpWorkspace: "Setting up your workspace...",
+     chooseProject: "Choose Your Project",
+     selectProjectDescription: "Select a project from the sidebar to start coding with Claude. Each project contains your chat sessions and file history.",
+@@ -77407,7 +77351,7 @@
+       versionUnavailable: "Could not read the version",
+       updateAvailable: "Update available: v{{version}}",
+       upToDate: "Up to date",
+-      bundled: "Ships with CloudCLI and is updated together with it.",
++      bundled: "Ships with YABCCF and is updated together with it.",
+       platform: "Managed by the hosting platform.",
+       updateTo: "Update to v{{version}}",
+       runUpdater: "Run updater",
+@@ -77580,7 +77524,7 @@
+     },
+     managed: {
+       badge: "Managed",
+-      hint: "Managed by CloudCLI."
++      hint: "Managed by YABCCF."
+     },
+     help: {
+       title: "About Codex MCP",
+@@ -77637,7 +77581,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "unofficial",
+-      description: "Session intelligence for Claude Code, inside CloudCLI. See why your sessions are burning tokens without leaving the browser.",
++      description: "Session intelligence for Claude Code, inside YABCCF. See why your sessions are burning tokens without leaving the browser.",
+       install: "Install"
+     },
+     sessionManagerPlugin: {
+@@ -77858,7 +77802,7 @@
+   qSe = {
+     title: "Team MCP Configs",
+     description: "Share MCP server configurations across your team. Everyone stays in sync automatically.",
+-    proLink: "Available with CloudCLI Pro"
++    proLink: "Available with YABCCF Pro"
+   },
+   $Se = {
+     loadFailedProvider: "Failed to load {{provider}} MCP servers",
+@@ -77875,16 +77819,16 @@
+     tagline: "Open-source AI coding assistant interface",
+     starOnGitHub: "Star on GitHub",
+     docs: "Docs",
+-    hostedTitle: "Try CloudCLI Hosted",
++    hostedTitle: "Try YABCCF Hosted",
+     hostedDescription: "Team collaboration, shared MCP configs, settings sync across environments, and managed infrastructure.",
+     learnMore: "Learn more",
+-    proFeaturesTitle: "CloudCLI Pro Features",
++    proFeaturesTitle: "YABCCF Pro Features",
+     syncSettingsTitle: "Sync Settings",
+     syncSettingsDescription: "Keep your preferences, MCP configs, and theme in sync across all your environments.",
+     teamManagementTitle: "Team Management",
+     teamManagementDescription: "Multiple users, role-based access, and shared projects for your team.",
+     licensed: "Licensed under AGPL-3.0",
+-    proCta: "Available with CloudCLI Pro"
++    proCta: "Available with YABCCF Pro"
+   },
+   WSe = {
+     title: bSe,
+@@ -77919,7 +77863,7 @@
+   },
+   GSe = {
+     title: "Welcome Back",
+-    description: "Sign in to your CloudCLI self-hosted account",
++    description: "Sign in to your YABCCF self-hosted account",
+     username: "Username",
+     password: "Password",
+     submit: "Sign In",
+@@ -77933,7 +77877,7 @@
+       username: "Enter your username",
+       password: "Enter your password"
+     },
+-    footerText: "Enter your credentials to access CloudCLI"
++    footerText: "Enter your credentials to access YABCCF"
+   },
+   KSe = {
+     title: "Create Account",
+@@ -78002,7 +77946,7 @@
+     hide: "Hide password",
+     show: "Show password",
+     loadingState: "Loading authentication state\u2026",
+-    openSource: "CloudCLI is open source"
++    openSource: "YABCCF is open source"
+   },
+   XSe = {
+     login: GSe,
+@@ -78039,7 +77983,7 @@
+     runClaudeCli: "Run Claude CLI in a project directory to get started"
+   },
+   n3e = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "AI coding assistant interface"
+   },
+   r3e = {
+@@ -79371,7 +79315,7 @@
+     openInEditor: "Ouvrir dans l'\xE9diteur"
+   },
+   Yje = {
+-    loading: "Chargement de CloudCLI",
++    loading: "Chargement de YABCCF",
+     settingUpWorkspace: "Pr\xE9paration de votre espace de travail...",
+     chooseProject: "Choisissez votre projet",
+     selectProjectDescription: "S\xE9lectionnez un projet dans la barre lat\xE9rale pour commencer \xE0 coder avec Claude. Chaque projet contient vos sessions de chat et l'historique des fichiers.",
+@@ -79993,7 +79937,7 @@
+       versionUnavailable: "Impossible de lire la version",
+       updateAvailable: "Mise \xE0 jour disponible : v{{version}}",
+       upToDate: "\xC0 jour",
+-      bundled: "Fournie avec CloudCLI et mise \xE0 jour en m\xEAme temps que lui.",
++      bundled: "Fournie avec YABCCF et mise \xE0 jour en m\xEAme temps que lui.",
+       platform: "G\xE9r\xE9e par la plateforme d'h\xE9bergement.",
+       updateTo: "Mettre \xE0 jour vers v{{version}}",
+       runUpdater: "Lancer la mise \xE0 jour",
+@@ -80181,7 +80125,7 @@
+     docs: "Docs",
+     sections: {
+       officialTitle: "Plugins officiels",
+-      officialDescription: "Maintenus par l'\xE9quipe CloudCLI et pr\xEAts \xE0 \xEAtre install\xE9s directement.",
++      officialDescription: "Maintenus par l'\xE9quipe YABCCF et pr\xEAts \xE0 \xEAtre install\xE9s directement.",
+       unofficialTitle: "Autres plugins",
+       unofficialDescription: "Plugins non officiels et int\xE9grations d'autres utilisateurs. Examinez le code source avant d'installer."
+     },
+@@ -80206,7 +80150,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "non officiel",
+-      description: "Intelligence de session pour Claude Code, dans CloudCLI. Voyez pourquoi vos sessions consomment des tokens sans quitter le navigateur.",
++      description: "Intelligence de session pour Claude Code, dans YABCCF. Voyez pourquoi vos sessions consomment des tokens sans quitter le navigateur.",
+       install: "Installer"
+     },
+     sessionManagerPlugin: {
+@@ -80265,7 +80209,7 @@
+   },
+   jCe = {
+     title: "Bon retour",
+-    description: "Connectez-vous \xE0 votre compte CloudCLI auto-h\xE9berg\xE9",
++    description: "Connectez-vous \xE0 votre compte YABCCF auto-h\xE9berg\xE9",
+     username: "Nom d'utilisateur",
+     password: "Mot de passe",
+     submit: "Se connecter",
+@@ -80324,7 +80268,7 @@
+     runClaudeCli: "Ex\xE9cutez le CLI Claude dans un r\xE9pertoire de projet pour commencer"
+   },
+   ACe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "Interface d'assistant de codage IA"
+   },
+   ECe = {
+@@ -81130,7 +81074,7 @@
+     openInEditor: "Abrir en el editor"
+   },
+   W5e = {
+-    loading: "Cargando CloudCLI",
++    loading: "Cargando YABCCF",
+     settingUpWorkspace: "Preparando tu espacio de trabajo...",
+     chooseProject: "Elige tu proyecto",
+     selectProjectDescription: "Selecciona un proyecto en la barra lateral para empezar a programar con Claude. Cada proyecto contiene tus sesiones de chat e historial de archivos.",
+@@ -81962,7 +81906,7 @@
+       versionUnavailable: "No se pudo leer la versi\xF3n",
+       updateAvailable: "Actualizaci\xF3n disponible: v{{version}}",
+       upToDate: "Actualizada",
+-      bundled: "Se incluye con CloudCLI y se actualiza junto con \xE9l.",
++      bundled: "Se incluye con YABCCF y se actualiza junto con \xE9l.",
+       platform: "La gestiona la plataforma de alojamiento.",
+       updateTo: "Actualizar a v{{version}}",
+       runUpdater: "Ejecutar actualizador",
+@@ -82135,7 +82079,7 @@
+     },
+     managed: {
+       badge: "Gestionado",
+-      hint: "Gestionado por CloudCLI."
++      hint: "Gestionado por YABCCF."
+     },
+     help: {
+       title: "Acerca de MCP en Codex",
+@@ -82167,7 +82111,7 @@
+     docs: "Docs",
+     sections: {
+       officialTitle: "Plugins oficiales",
+-      officialDescription: "Mantenidos por el equipo de CloudCLI y listos para instalar directamente.",
++      officialDescription: "Mantenidos por el equipo de YABCCF y listos para instalar directamente.",
+       unofficialTitle: "Otros plugins",
+       unofficialDescription: "Plugins e integraciones no oficiales de otros usuarios. Revisa el c\xF3digo fuente antes de instalar."
+     },
+@@ -82192,7 +82136,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "no oficial",
+-      description: "Inteligencia de sesiones para Claude Code, dentro de CloudCLI. Descubre por qu\xE9 tus sesiones queman tokens sin salir del navegador.",
++      description: "Inteligencia de sesiones para Claude Code, dentro de YABCCF. Descubre por qu\xE9 tus sesiones queman tokens sin salir del navegador.",
+       install: "Instalar"
+     },
+     sessionManagerPlugin: {
+@@ -82409,7 +82353,7 @@
+   ANe = {
+     title: "Configuraciones MCP del equipo",
+     description: "Comparte la configuraci\xF3n de los servidores MCP con tu equipo. Todos se mantienen sincronizados.",
+-    proLink: "Disponible con CloudCLI Pro"
++    proLink: "Disponible con YABCCF Pro"
+   },
+   ENe = {
+     loadFailedProvider: "No se pudieron cargar los servidores MCP de {{provider}}",
+@@ -82426,16 +82370,16 @@
+     tagline: "Interfaz de c\xF3digo abierto para asistentes de programaci\xF3n con IA",
+     starOnGitHub: "Dar estrella en GitHub",
+     docs: "Docs",
+-    hostedTitle: "Prueba CloudCLI Hosted",
++    hostedTitle: "Prueba YABCCF Hosted",
+     hostedDescription: "Colaboraci\xF3n en equipo, configuraciones MCP compartidas, sincronizaci\xF3n de ajustes entre entornos e infraestructura gestionada.",
+     learnMore: "M\xE1s informaci\xF3n",
+-    proFeaturesTitle: "Funciones de CloudCLI Pro",
++    proFeaturesTitle: "Funciones de YABCCF Pro",
+     syncSettingsTitle: "Sincronizar ajustes",
+     syncSettingsDescription: "Mant\xE9n tus preferencias, configuraciones MCP y el tema sincronizados en todos tus entornos.",
+     teamManagementTitle: "Gesti\xF3n del equipo",
+     teamManagementDescription: "Varios usuarios, acceso por roles y proyectos compartidos para tu equipo.",
+     licensed: "Con licencia AGPL-3.0",
+-    proCta: "Disponible con CloudCLI Pro"
++    proCta: "Disponible con YABCCF Pro"
+   },
+   INe = {
+     title: rNe,
+@@ -82470,7 +82414,7 @@
+   },
+   zNe = {
+     title: "Bienvenido de nuevo",
+-    description: "Inicia sesi\xF3n en tu cuenta autoalojada de CloudCLI",
++    description: "Inicia sesi\xF3n en tu cuenta autoalojada de YABCCF",
+     username: "Usuario",
+     password: "Contrase\xF1a",
+     submit: "Iniciar sesi\xF3n",
+@@ -82484,7 +82428,7 @@
+       username: "Escribe tu usuario",
+       password: "Escribe tu contrase\xF1a"
+     },
+-    footerText: "Escribe tus credenciales para acceder a CloudCLI"
++    footerText: "Escribe tus credenciales para acceder a YABCCF"
+   },
+   DNe = {
+     title: "Crear cuenta",
+@@ -82553,7 +82497,7 @@
+     hide: "Ocultar contrase\xF1a",
+     show: "Mostrar contrase\xF1a",
+     loadingState: "Cargando el estado de autenticaci\xF3n\u2026",
+-    openSource: "CloudCLI es de c\xF3digo abierto"
++    openSource: "YABCCF es de c\xF3digo abierto"
+   },
+   ONe = {
+     login: zNe,
+@@ -82584,7 +82528,7 @@
+     runClaudeCli: "Ejecuta Claude CLI en el directorio de un proyecto para empezar"
+   },
+   UNe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "Interfaz de asistente de programaci\xF3n con IA"
+   },
+   HNe = {
+@@ -83866,7 +83810,7 @@
+     openInEditor: "\uC5D0\uB514\uD130\uC5D0\uC11C \uC5F4\uAE30"
+   },
+   IPe = {
+-    loading: "CloudCLI \uB85C\uB529 \uC911",
++    loading: "YABCCF \uB85C\uB529 \uC911",
+     settingUpWorkspace: "\uC6CC\uD06C\uC2A4\uD398\uC774\uC2A4 \uC124\uC815 \uC911...",
+     chooseProject: "\uD504\uB85C\uC81D\uD2B8 \uC120\uD0DD",
+     selectProjectDescription: "\uC0AC\uC774\uB4DC\uBC14\uC5D0\uC11C \uD504\uB85C\uC81D\uD2B8\uB97C \uC120\uD0DD\uD558\uC5EC Claude\uC640 \uCF54\uB529\uC744 \uC2DC\uC791\uD558\uC138\uC694. \uAC01 \uD504\uB85C\uC81D\uD2B8\uC5D0\uB294 \uCC44\uD305 \uC138\uC158\uACFC \uD30C\uC77C \uD788\uC2A4\uD1A0\uB9AC\uAC00 \uD3EC\uD568\uB429\uB2C8\uB2E4.",
+@@ -84509,7 +84453,7 @@
+       versionUnavailable: "\uBC84\uC804\uC744 \uC77D\uC744 \uC218 \uC5C6\uC2B5\uB2C8\uB2E4",
+       updateAvailable: "\uC5C5\uB370\uC774\uD2B8 \uAC00\uB2A5: v{{version}}",
+       upToDate: "\uCD5C\uC2E0 \uBC84\uC804",
+-      bundled: "CloudCLI\uC5D0 \uD3EC\uD568\uB418\uC5B4 \uC788\uC73C\uBA70 CloudCLI\uC640 \uD568\uAED8 \uC5C5\uB370\uC774\uD2B8\uB429\uB2C8\uB2E4.",
++      bundled: "YABCCF\uC5D0 \uD3EC\uD568\uB418\uC5B4 \uC788\uC73C\uBA70 YABCCF\uC640 \uD568\uAED8 \uC5C5\uB370\uC774\uD2B8\uB429\uB2C8\uB2E4.",
+       platform: "\uD638\uC2A4\uD305 \uD50C\uB7AB\uD3FC\uC5D0\uC11C \uAD00\uB9AC\uD569\uB2C8\uB2E4.",
+       updateTo: "v{{version}}(\uC73C)\uB85C \uC5C5\uB370\uC774\uD2B8",
+       runUpdater: "\uC5C5\uB370\uC774\uD2B8 \uC2E4\uD589",
+@@ -84669,7 +84613,7 @@
+     },
+     managed: {
+       badge: "\uAD00\uB9AC\uB428",
+-      hint: "CloudCLI\uAC00 \uAD00\uB9AC\uD569\uB2C8\uB2E4."
++      hint: "YABCCF\uAC00 \uAD00\uB9AC\uD569\uB2C8\uB2E4."
+     },
+     help: {
+       title: "Codex MCP \uC815\uBCF4",
+@@ -84701,7 +84645,7 @@
+     docs: "\uBB38\uC11C",
+     sections: {
+       officialTitle: "\uACF5\uC2DD \uD50C\uB7EC\uADF8\uC778",
+-      officialDescription: "CloudCLI \uD300\uC774 \uAD00\uB9AC\uD558\uBA70 \uBC14\uB85C \uC124\uCE58\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
++      officialDescription: "YABCCF \uD300\uC774 \uAD00\uB9AC\uD558\uBA70 \uBC14\uB85C \uC124\uCE58\uD560 \uC218 \uC788\uC2B5\uB2C8\uB2E4.",
+       unofficialTitle: "\uAE30\uD0C0 \uD50C\uB7EC\uADF8\uC778",
+       unofficialDescription: "\uB2E4\uB978 \uC0AC\uC6A9\uC790\uAC00 \uB9CC\uB4E0 \uBE44\uACF5\uC2DD \uD50C\uB7EC\uADF8\uC778\uACFC \uD1B5\uD569\uC785\uB2C8\uB2E4. \uC124\uCE58 \uC804\uC5D0 \uC18C\uC2A4 \uCF54\uB4DC\uB97C \uAC80\uD1A0\uD558\uC138\uC694."
+     },
+@@ -84726,7 +84670,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "\uBE44\uACF5\uC2DD",
+-      description: "CloudCLI \uC548\uC5D0\uC11C \uC81C\uACF5\uB418\uB294 Claude Code\uC6A9 \uC138\uC158 \uC778\uD154\uB9AC\uC804\uC2A4\uC785\uB2C8\uB2E4. \uBE0C\uB77C\uC6B0\uC800\uB97C \uBC97\uC5B4\uB098\uC9C0 \uC54A\uACE0\uB3C4 \uC138\uC158\uC5D0\uC11C \uD1A0\uD070\uC774 \uC65C \uC18C\uBAA8\uB418\uB294\uC9C0 \uD655\uC778\uD558\uC138\uC694.",
++      description: "YABCCF \uC548\uC5D0\uC11C \uC81C\uACF5\uB418\uB294 Claude Code\uC6A9 \uC138\uC158 \uC778\uD154\uB9AC\uC804\uC2A4\uC785\uB2C8\uB2E4. \uBE0C\uB77C\uC6B0\uC800\uB97C \uBC97\uC5B4\uB098\uC9C0 \uC54A\uACE0\uB3C4 \uC138\uC158\uC5D0\uC11C \uD1A0\uD070\uC774 \uC65C \uC18C\uBAA8\uB418\uB294\uC9C0 \uD655\uC778\uD558\uC138\uC694.",
+       install: "\uC124\uCE58"
+     },
+     sessionManagerPlugin: {
+@@ -84786,7 +84730,7 @@
+   },
+   iTe = {
+     title: "\uB2E4\uC2DC \uC624\uC2E0 \uAC83\uC744 \uD658\uC601\uD569\uB2C8\uB2E4",
+-    description: "CloudCLI \uACC4\uC815\uC5D0 \uB85C\uADF8\uC778\uD558\uC138\uC694",
++    description: "YABCCF \uACC4\uC815\uC5D0 \uB85C\uADF8\uC778\uD558\uC138\uC694",
+     username: "\uC0AC\uC6A9\uC790\uBA85",
+     password: "\uBE44\uBC00\uBC88\uD638",
+     submit: "\uB85C\uADF8\uC778",
+@@ -84851,7 +84795,7 @@
+     runClaudeCli: "\uD504\uB85C\uC81D\uD2B8 \uB514\uB809\uD1A0\uB9AC\uC5D0\uC11C Claude CLI\uB97C \uC2E4\uD589\uD558\uC5EC \uC2DC\uC791\uD558\uC138\uC694"
+   },
+   pTe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "AI \uCF54\uB529 \uC5B4\uC2DC\uC2A4\uD134\uD2B8 UI"
+   },
+   hTe = {
+@@ -85668,7 +85612,7 @@
+     openInEditor: "\u5728\u7F16\u8F91\u5668\u4E2D\u6253\u5F00"
+   },
+   IAe = {
+-    loading: "\u6B63\u5728\u52A0\u8F7D CloudCLI",
++    loading: "\u6B63\u5728\u52A0\u8F7D YABCCF",
+     settingUpWorkspace: "\u6B63\u5728\u8BBE\u7F6E\u60A8\u7684\u5DE5\u4F5C\u7A7A\u95F4...",
+     chooseProject: "\u9009\u62E9\u60A8\u7684\u9879\u76EE",
+     selectProjectDescription: "\u4ECE\u4FA7\u8FB9\u680F\u9009\u62E9\u4E00\u4E2A\u9879\u76EE\u4EE5\u5F00\u59CB\u4F7F\u7528 Claude \u8FDB\u884C\u7F16\u7A0B\u3002\u6BCF\u4E2A\u9879\u76EE\u5305\u542B\u60A8\u7684\u804A\u5929\u4F1A\u8BDD\u548C\u6587\u4EF6\u5386\u53F2\u3002",
+@@ -86495,7 +86439,7 @@
+       versionUnavailable: "\u65E0\u6CD5\u8BFB\u53D6\u7248\u672C",
+       updateAvailable: "\u6709\u53EF\u7528\u66F4\u65B0\uFF1Av{{version}}",
+       upToDate: "\u5DF2\u662F\u6700\u65B0",
+-      bundled: "\u968F CloudCLI \u4E00\u8D77\u63D0\u4F9B\uFF0C\u5E76\u968F\u5176\u4E00\u8D77\u66F4\u65B0\u3002",
++      bundled: "\u968F YABCCF \u4E00\u8D77\u63D0\u4F9B\uFF0C\u5E76\u968F\u5176\u4E00\u8D77\u66F4\u65B0\u3002",
+       platform: "\u7531\u6258\u7BA1\u5E73\u53F0\u7BA1\u7406\u3002",
+       updateTo: "\u66F4\u65B0\u5230 v{{version}}",
+       runUpdater: "\u8FD0\u884C\u66F4\u65B0\u7A0B\u5E8F",
+@@ -86668,7 +86612,7 @@
+     },
+     managed: {
+       badge: "\u5DF2\u6258\u7BA1",
+-      hint: "\u7531 CloudCLI \u7BA1\u7406\u3002"
++      hint: "\u7531 YABCCF \u7BA1\u7406\u3002"
+     },
+     help: {
+       title: "\u5173\u4E8E Codex MCP",
+@@ -86700,7 +86644,7 @@
+     docs: "\u6587\u6863",
+     sections: {
+       officialTitle: "\u5B98\u65B9\u63D2\u4EF6",
+-      officialDescription: "\u7531 CloudCLI \u56E2\u961F\u7EF4\u62A4\uFF0C\u53EF\u76F4\u63A5\u5B89\u88C5\u3002",
++      officialDescription: "\u7531 YABCCF \u56E2\u961F\u7EF4\u62A4\uFF0C\u53EF\u76F4\u63A5\u5B89\u88C5\u3002",
+       unofficialTitle: "\u5176\u4ED6\u63D2\u4EF6",
+       unofficialDescription: "\u6765\u81EA\u5176\u4ED6\u7528\u6237\u7684\u975E\u5B98\u65B9\u63D2\u4EF6\u548C\u96C6\u6210\u3002\u5B89\u88C5\u524D\u8BF7\u5BA1\u67E5\u6E90\u4EE3\u7801\u3002"
+     },
+@@ -86725,7 +86669,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "\u975E\u5B98\u65B9",
+-      description: "CloudCLI \u5185\u7684 Claude Code \u4F1A\u8BDD\u667A\u80FD\u5206\u6790\u3002\u65E0\u9700\u79BB\u5F00\u6D4F\u89C8\u5668\u5373\u53EF\u4E86\u89E3\u4F1A\u8BDD\u4E3A\u4F55\u6D88\u8017\u5927\u91CF Token\u3002",
++      description: "YABCCF \u5185\u7684 Claude Code \u4F1A\u8BDD\u667A\u80FD\u5206\u6790\u3002\u65E0\u9700\u79BB\u5F00\u6D4F\u89C8\u5668\u5373\u53EF\u4E86\u89E3\u4F1A\u8BDD\u4E3A\u4F55\u6D88\u8017\u5927\u91CF Token\u3002",
+       install: "\u5B89\u88C5"
+     },
+     sessionManagerPlugin: {
+@@ -86946,7 +86890,7 @@
+   gEe = {
+     title: "\u56E2\u961F MCP \u914D\u7F6E",
+     description: "\u4E0E\u56E2\u961F\u5171\u4EAB MCP \u670D\u52A1\u5668\u914D\u7F6E\uFF0C\u6240\u6709\u6210\u5458\u7684\u914D\u7F6E\u90FD\u4F1A\u81EA\u52A8\u540C\u6B65\u3002",
+-    proLink: "CloudCLI Pro \u4E13\u4EAB"
++    proLink: "YABCCF Pro \u4E13\u4EAB"
+   },
+   fEe = {
+     loadFailedProvider: "\u52A0\u8F7D {{provider}} MCP \u670D\u52A1\u5668\u5931\u8D25",
+@@ -86963,16 +86907,16 @@
+     tagline: "\u5F00\u6E90 AI \u7F16\u7A0B\u52A9\u624B\u754C\u9762",
+     starOnGitHub: "\u5728 GitHub \u4E0A\u70B9\u4EAE Star",
+     docs: "\u6587\u6863",
+-    hostedTitle: "\u8BD5\u7528 CloudCLI \u6258\u7BA1\u7248",
++    hostedTitle: "\u8BD5\u7528 YABCCF \u6258\u7BA1\u7248",
+     hostedDescription: "\u56E2\u961F\u534F\u4F5C\u3001\u5171\u4EAB MCP \u914D\u7F6E\u3001\u8DE8\u73AF\u5883\u8BBE\u7F6E\u540C\u6B65\uFF0C\u4EE5\u53CA\u6258\u7BA1\u57FA\u7840\u8BBE\u65BD\u3002",
+     learnMore: "\u4E86\u89E3\u66F4\u591A",
+-    proFeaturesTitle: "CloudCLI Pro \u529F\u80FD",
++    proFeaturesTitle: "YABCCF Pro \u529F\u80FD",
+     syncSettingsTitle: "\u8BBE\u7F6E\u540C\u6B65",
+     syncSettingsDescription: "\u5728\u6240\u6709\u73AF\u5883\u4E2D\u540C\u6B65\u60A8\u7684\u504F\u597D\u8BBE\u7F6E\u3001MCP \u914D\u7F6E\u548C\u4E3B\u9898\u3002",
+     teamManagementTitle: "\u56E2\u961F\u7BA1\u7406",
+     teamManagementDescription: "\u4E3A\u56E2\u961F\u63D0\u4F9B\u591A\u7528\u6237\u652F\u6301\u3001\u57FA\u4E8E\u89D2\u8272\u7684\u8BBF\u95EE\u63A7\u5236\u548C\u5171\u4EAB\u9879\u76EE\u3002",
+     licensed: "\u91C7\u7528 AGPL-3.0 \u8BB8\u53EF\u8BC1",
+-    proCta: "CloudCLI Pro \u4E13\u4EAB"
++    proCta: "YABCCF Pro \u4E13\u4EAB"
+   },
+   vEe = {
+     title: qAe,
+@@ -87007,7 +86951,7 @@
+   },
+   xEe = {
+     title: "\u6B22\u8FCE\u56DE\u6765",
+-    description: "\u767B\u5F55\u60A8\u7684 CloudCLI \u8D26\u6237",
++    description: "\u767B\u5F55\u60A8\u7684 YABCCF \u8D26\u6237",
+     username: "\u7528\u6237\u540D",
+     password: "\u5BC6\u7801",
+     submit: "\u767B\u5F55",
+@@ -87021,7 +86965,7 @@
+       username: "\u8F93\u5165\u60A8\u7684\u7528\u6237\u540D",
+       password: "\u8F93\u5165\u60A8\u7684\u5BC6\u7801"
+     },
+-    footerText: "\u8F93\u5165\u7528\u6237\u540D\u548C\u5BC6\u7801\u4EE5\u8BBF\u95EE CloudCLI"
++    footerText: "\u8F93\u5165\u7528\u6237\u540D\u548C\u5BC6\u7801\u4EE5\u8BBF\u95EE YABCCF"
+   },
+   yEe = {
+     title: "\u521B\u5EFA\u8D26\u6237",
+@@ -87090,7 +87034,7 @@
+     hide: "\u9690\u85CF\u5BC6\u7801",
+     show: "\u663E\u793A\u5BC6\u7801",
+     loadingState: "\u6B63\u5728\u52A0\u8F7D\u767B\u5F55\u72B6\u6001\u2026",
+-    openSource: "CloudCLI \u662F\u5F00\u6E90\u8F6F\u4EF6"
++    openSource: "YABCCF \u662F\u5F00\u6E90\u8F6F\u4EF6"
+   },
+   CEe = {
+     login: xEe,
+@@ -87127,7 +87071,7 @@
+     runClaudeCli: "\u5728\u9879\u76EE\u76EE\u5F55\u4E2D\u8FD0\u884C Claude CLI \u4EE5\u5F00\u59CB\u4F7F\u7528"
+   },
+   TEe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "AI \u7F16\u7A0B\u52A9\u624B"
+   },
+   AEe = {
+@@ -88459,7 +88403,7 @@
+     openInEditor: "\u30A8\u30C7\u30A3\u30BF\u3067\u958B\u304F"
+   },
+   w8e = {
+-    loading: "CloudCLI \u3092\u8AAD\u307F\u8FBC\u3093\u3067\u3044\u307E\u3059",
++    loading: "YABCCF \u3092\u8AAD\u307F\u8FBC\u3093\u3067\u3044\u307E\u3059",
+     settingUpWorkspace: "\u30EF\u30FC\u30AF\u30B9\u30DA\u30FC\u30B9\u3092\u6E96\u5099\u3057\u3066\u3044\u307E\u3059...",
+     chooseProject: "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u9078\u629E",
+     selectProjectDescription: "\u30B5\u30A4\u30C9\u30D0\u30FC\u304B\u3089\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u3092\u9078\u629E\u3057\u3066\u3001Claude\u3068\u30B3\u30FC\u30C7\u30A3\u30F3\u30B0\u3092\u59CB\u3081\u307E\u3057\u3087\u3046\u3002\u5404\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u306B\u306F\u30C1\u30E3\u30C3\u30C8\u30BB\u30C3\u30B7\u30E7\u30F3\u3068\u30D5\u30A1\u30A4\u30EB\u5C65\u6B74\u304C\u542B\u307E\u308C\u3066\u3044\u307E\u3059\u3002",
+@@ -89073,7 +89017,7 @@
+       versionUnavailable: "\u30D0\u30FC\u30B8\u30E7\u30F3\u3092\u53D6\u5F97\u3067\u304D\u307E\u305B\u3093\u3067\u3057\u305F",
+       updateAvailable: "\u30A2\u30C3\u30D7\u30C7\u30FC\u30C8\u3042\u308A: v{{version}}",
+       upToDate: "\u6700\u65B0\u3067\u3059",
+-      bundled: "CloudCLI \u306B\u540C\u68B1\u3055\u308C\u3066\u304A\u308A\u3001CloudCLI \u3068\u4E00\u7DD2\u306B\u66F4\u65B0\u3055\u308C\u307E\u3059\u3002",
++      bundled: "YABCCF \u306B\u540C\u68B1\u3055\u308C\u3066\u304A\u308A\u3001YABCCF \u3068\u4E00\u7DD2\u306B\u66F4\u65B0\u3055\u308C\u307E\u3059\u3002",
+       platform: "\u30DB\u30B9\u30C6\u30A3\u30F3\u30B0\u30D7\u30E9\u30C3\u30C8\u30D5\u30A9\u30FC\u30E0\u304C\u7BA1\u7406\u3057\u3066\u3044\u307E\u3059\u3002",
+       updateTo: "v{{version}} \u306B\u66F4\u65B0",
+       runUpdater: "\u30A2\u30C3\u30D7\u30C7\u30FC\u30BF\u30FC\u3092\u5B9F\u884C",
+@@ -89296,7 +89240,7 @@
+   },
+   Y8e = {
+     title: "\u304A\u304B\u3048\u308A\u306A\u3055\u3044",
+-    description: "CloudCLI\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u30B5\u30A4\u30F3\u30A4\u30F3",
++    description: "YABCCF\u30A2\u30AB\u30A6\u30F3\u30C8\u306B\u30B5\u30A4\u30F3\u30A4\u30F3",
+     username: "\u30E6\u30FC\u30B6\u30FC\u540D",
+     password: "\u30D1\u30B9\u30EF\u30FC\u30C9",
+     submit: "\u30B5\u30A4\u30F3\u30A4\u30F3",
+@@ -89355,7 +89299,7 @@
+     runClaudeCli: "\u30D7\u30ED\u30B8\u30A7\u30AF\u30C8\u30C7\u30A3\u30EC\u30AF\u30C8\u30EA\u3067Claude CLI\u3092\u5B9F\u884C\u3057\u3066\u59CB\u3081\u307E\u3057\u3087\u3046"
+   },
+   tMe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "AI\u30B3\u30FC\u30C7\u30A3\u30F3\u30B0\u30A2\u30B7\u30B9\u30BF\u30F3\u30C8"
+   },
+   nMe = {
+@@ -90106,7 +90050,7 @@
+     openInEditor: "\u041E\u0442\u043A\u0440\u044B\u0442\u044C \u0432 \u0440\u0435\u0434\u0430\u043A\u0442\u043E\u0440\u0435"
+   },
+   f9e = {
+-    loading: "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 CloudCLI",
++    loading: "\u0417\u0430\u0433\u0440\u0443\u0437\u043A\u0430 YABCCF",
+     settingUpWorkspace: "\u041D\u0430\u0441\u0442\u0440\u043E\u0439\u043A\u0430 \u0440\u0430\u0431\u043E\u0447\u0435\u0433\u043E \u043F\u0440\u043E\u0441\u0442\u0440\u0430\u043D\u0441\u0442\u0432\u0430...",
+     chooseProject: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u043F\u0440\u043E\u0435\u043A\u0442",
+     selectProjectDescription: "\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u043F\u0440\u043E\u0435\u043A\u0442 \u043D\u0430 \u0431\u043E\u043A\u043E\u0432\u043E\u0439 \u043F\u0430\u043D\u0435\u043B\u0438, \u0447\u0442\u043E\u0431\u044B \u043D\u0430\u0447\u0430\u0442\u044C \u0440\u0430\u0431\u043E\u0442\u0443 \u0441 Claude. \u041A\u0430\u0436\u0434\u044B\u0439 \u043F\u0440\u043E\u0435\u043A\u0442 \u0441\u043E\u0434\u0435\u0440\u0436\u0438\u0442 \u0432\u0430\u0448\u0438 \u0441\u0435\u0430\u043D\u0441\u044B \u0447\u0430\u0442\u0430 \u0438 \u0438\u0441\u0442\u043E\u0440\u0438\u044E \u0444\u0430\u0439\u043B\u043E\u0432.",
+@@ -90689,7 +90633,7 @@
+       versionUnavailable: "\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043E\u043F\u0440\u0435\u0434\u0435\u043B\u0438\u0442\u044C \u0432\u0435\u0440\u0441\u0438\u044E",
+       updateAvailable: "\u0414\u043E\u0441\u0442\u0443\u043F\u043D\u043E \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0435: v{{version}}",
+       upToDate: "\u0410\u043A\u0442\u0443\u0430\u043B\u044C\u043D\u0430\u044F \u0432\u0435\u0440\u0441\u0438\u044F",
+-      bundled: "\u041F\u043E\u0441\u0442\u0430\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u0432\u043C\u0435\u0441\u0442\u0435 \u0441 CloudCLI \u0438 \u043E\u0431\u043D\u043E\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u0432\u043C\u0435\u0441\u0442\u0435 \u0441 \u043D\u0438\u043C.",
++      bundled: "\u041F\u043E\u0441\u0442\u0430\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u0432\u043C\u0435\u0441\u0442\u0435 \u0441 YABCCF \u0438 \u043E\u0431\u043D\u043E\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u0432\u043C\u0435\u0441\u0442\u0435 \u0441 \u043D\u0438\u043C.",
+       platform: "\u0423\u043F\u0440\u0430\u0432\u043B\u044F\u0435\u0442\u0441\u044F \u043F\u043B\u0430\u0442\u0444\u043E\u0440\u043C\u043E\u0439 \u0445\u043E\u0441\u0442\u0438\u043D\u0433\u0430.",
+       updateTo: "\u041E\u0431\u043D\u043E\u0432\u0438\u0442\u044C \u0434\u043E v{{version}}",
+       runUpdater: "\u0417\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u044C \u043E\u0431\u043D\u043E\u0432\u043B\u0435\u043D\u0438\u0435",
+@@ -90912,7 +90856,7 @@
+   },
+   q9e = {
+     title: "\u0414\u043E\u0431\u0440\u043E \u043F\u043E\u0436\u0430\u043B\u043E\u0432\u0430\u0442\u044C",
+-    description: "\u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0432\u043E\u0439 \u0430\u043A\u043A\u0430\u0443\u043D\u0442 CloudCLI",
++    description: "\u0412\u043E\u0439\u0434\u0438\u0442\u0435 \u0432 \u0441\u0432\u043E\u0439 \u0430\u043A\u043A\u0430\u0443\u043D\u0442 YABCCF",
+     username: "\u0418\u043C\u044F \u043F\u043E\u043B\u044C\u0437\u043E\u0432\u0430\u0442\u0435\u043B\u044F",
+     password: "\u041F\u0430\u0440\u043E\u043B\u044C",
+     submit: "\u0412\u043E\u0439\u0442\u0438",
+@@ -90971,7 +90915,7 @@
+     runClaudeCli: "\u0417\u0430\u043F\u0443\u0441\u0442\u0438\u0442\u0435 Claude CLI \u0432 \u043A\u0430\u0442\u0430\u043B\u043E\u0433\u0435 \u043F\u0440\u043E\u0435\u043A\u0442\u0430 \u0434\u043B\u044F \u043D\u0430\u0447\u0430\u043B\u0430 \u0440\u0430\u0431\u043E\u0442\u044B"
+   },
+   K9e = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "\u0418\u043D\u0442\u0435\u0440\u0444\u0435\u0439\u0441 AI \u043F\u043E\u043C\u043E\u0449\u043D\u0438\u043A\u0430 \u0434\u043B\u044F \u043F\u0440\u043E\u0433\u0440\u0430\u043C\u043C\u0438\u0440\u043E\u0432\u0430\u043D\u0438\u044F"
+   },
+   Z9e = {
+@@ -91793,7 +91737,7 @@
+     openInEditor: "Im Editor \xF6ffnen"
+   },
+   uze = {
+-    loading: "CloudCLI wird geladen",
++    loading: "YABCCF wird geladen",
+     settingUpWorkspace: "Arbeitsbereich wird eingerichtet...",
+     chooseProject: "Projekt ausw\xE4hlen",
+     selectProjectDescription: "W\xE4hl ein Projekt aus der Seitenleiste, um mit Claude zu programmieren. Jedes Projekt enth\xE4lt deine Chat-Sitzungen und den Dateiverlauf.",
+@@ -92376,7 +92320,7 @@
+       versionUnavailable: "Version konnte nicht gelesen werden",
+       updateAvailable: "Update verf\xFCgbar: v{{version}}",
+       upToDate: "Aktuell",
+-      bundled: "Wird mit CloudCLI ausgeliefert und zusammen damit aktualisiert.",
++      bundled: "Wird mit YABCCF ausgeliefert und zusammen damit aktualisiert.",
+       platform: "Wird von der Hosting-Plattform verwaltet.",
+       updateTo: "Auf v{{version}} aktualisieren",
+       runUpdater: "Updater ausf\xFChren",
+@@ -92599,7 +92543,7 @@
+   },
+   Rze = {
+     title: "Willkommen zur\xFCck",
+-    description: "Meld dich bei deinem CloudCLI-Konto an",
++    description: "Meld dich bei deinem YABCCF-Konto an",
+     username: "Benutzername",
+     password: "Passwort",
+     submit: "Anmelden",
+@@ -92658,7 +92602,7 @@
+     runClaudeCli: "F\xFChr Claude CLI in einem Projektverzeichnis aus, um zu beginnen"
+   },
+   qze = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "KI-Programmierassistent-Oberfl\xE4che"
+   },
+   $ze = {
+@@ -93502,7 +93446,7 @@
+     openInEditor: "Edit\xF6rde A\xE7"
+   },
+   l_e = {
+-    loading: "CloudCLI Y\xFCkleniyor",
++    loading: "YABCCF Y\xFCkleniyor",
+     settingUpWorkspace: "\xC7al\u0131\u015Fma alan\u0131n haz\u0131rlan\u0131yor...",
+     chooseProject: "Projeni Se\xE7",
+     selectProjectDescription: "Claude ile kodlamaya ba\u015Flamak i\xE7in kenar \xE7ubu\u011Fundan bir proje se\xE7. Her proje kendi sohbet oturumlar\u0131n\u0131 ve dosya ge\xE7mi\u015Fini i\xE7erir.",
+@@ -94298,7 +94242,7 @@
+       versionUnavailable: "S\xFCr\xFCm okunamad\u0131",
+       updateAvailable: "G\xFCncelleme var: v{{version}}",
+       upToDate: "G\xFCncel",
+-      bundled: "CloudCLI ile birlikte gelir ve onunla birlikte g\xFCncellenir.",
++      bundled: "YABCCF ile birlikte gelir ve onunla birlikte g\xFCncellenir.",
+       platform: "Bar\u0131nd\u0131rma platformu taraf\u0131ndan y\xF6netilir.",
+       updateTo: "v{{version}} s\xFCr\xFCm\xFCne g\xFCncelle",
+       runUpdater: "G\xFCncelleyiciyi \xE7al\u0131\u015Ft\u0131r",
+@@ -94471,7 +94415,7 @@
+     },
+     managed: {
+       badge: "Y\xF6netilen",
+-      hint: "CloudCLI taraf\u0131ndan y\xF6netiliyor."
++      hint: "YABCCF taraf\u0131ndan y\xF6netiliyor."
+     },
+     help: {
+       title: "Codex MCP Hakk\u0131nda",
+@@ -94503,7 +94447,7 @@
+     docs: "Dok\xFCmanlar",
+     sections: {
+       officialTitle: "Resm\xEE Eklentiler",
+-      officialDescription: "CloudCLI ekibi taraf\u0131ndan geli\u015Ftirilir, do\u011Frudan kurulmaya haz\u0131rd\u0131r.",
++      officialDescription: "YABCCF ekibi taraf\u0131ndan geli\u015Ftirilir, do\u011Frudan kurulmaya haz\u0131rd\u0131r.",
+       unofficialTitle: "Di\u011Fer Eklentiler",
+       unofficialDescription: "Di\u011Fer kullan\u0131c\u0131lar\u0131n resm\xEE olmayan eklenti ve entegrasyonlar\u0131. Kurmadan \xF6nce kaynak kodunu inceleyin."
+     },
+@@ -94528,7 +94472,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "resm\xEE de\u011Fil",
+-      description: "CloudCLI i\xE7inde Claude Code i\xE7in oturum analizi. Oturumlar\u0131n\u0131z\u0131n neden \xE7ok token harcad\u0131\u011F\u0131n\u0131 taray\u0131c\u0131dan \xE7\u0131kmadan g\xF6r\xFCn.",
++      description: "YABCCF i\xE7inde Claude Code i\xE7in oturum analizi. Oturumlar\u0131n\u0131z\u0131n neden \xE7ok token harcad\u0131\u011F\u0131n\u0131 taray\u0131c\u0131dan \xE7\u0131kmadan g\xF6r\xFCn.",
+       install: "Kur"
+     },
+     sessionManagerPlugin: {
+@@ -94749,7 +94693,7 @@
+   V_e = {
+     title: "Ekip MCP Ayarlar\u0131",
+     description: "MCP sunucu ayarlar\u0131n\u0131 ekibinizle payla\u015F\u0131n. Herkes otomatik olarak e\u015Fitlenir.",
+-    proLink: "CloudCLI Pro ile kullan\u0131labilir"
++    proLink: "YABCCF Pro ile kullan\u0131labilir"
+   },
+   W_e = {
+     loadFailedProvider: "{{provider}} MCP sunucular\u0131 y\xFCklenemedi",
+@@ -94766,16 +94710,16 @@
+     tagline: "A\xE7\u0131k kaynakl\u0131 yapay zek\xE2 kodlama asistan\u0131 aray\xFCz\xFC",
+     starOnGitHub: "GitHub'da y\u0131ld\u0131z ver",
+     docs: "Belgeler",
+-    hostedTitle: "CloudCLI Hosted'\u0131 deneyin",
++    hostedTitle: "YABCCF Hosted'\u0131 deneyin",
+     hostedDescription: "Ekip \xE7al\u0131\u015Fmas\u0131, payla\u015F\u0131lan MCP ayarlar\u0131, ortamlar aras\u0131 ayar e\u015Fitleme ve y\xF6netilen altyap\u0131.",
+     learnMore: "Daha fazla bilgi",
+-    proFeaturesTitle: "CloudCLI Pro \xD6zellikleri",
++    proFeaturesTitle: "YABCCF Pro \xD6zellikleri",
+     syncSettingsTitle: "Ayar E\u015Fitleme",
+     syncSettingsDescription: "Tercihlerinizi, MCP ayarlar\u0131n\u0131z\u0131 ve teman\u0131z\u0131 t\xFCm ortamlar\u0131n\u0131zda e\u015Fit tutun.",
+     teamManagementTitle: "Ekip Y\xF6netimi",
+     teamManagementDescription: "Ekibiniz i\xE7in birden fazla kullan\u0131c\u0131, rol tabanl\u0131 eri\u015Fim ve payla\u015F\u0131lan projeler.",
+     licensed: "AGPL-3.0 lisansl\u0131d\u0131r",
+-    proCta: "CloudCLI Pro ile kullan\u0131labilir"
++    proCta: "YABCCF Pro ile kullan\u0131labilir"
+   },
+   K_e = {
+     title: x_e,
+@@ -94810,7 +94754,7 @@
+   },
+   Z_e = {
+     title: "Tekrar Ho\u015F Geldin",
+-    description: "Kendi CloudCLI hesab\u0131na giri\u015F yap",
++    description: "Kendi YABCCF hesab\u0131na giri\u015F yap",
+     username: "Kullan\u0131c\u0131 Ad\u0131",
+     password: "\u015Eifre",
+     submit: "Giri\u015F Yap",
+@@ -94824,7 +94768,7 @@
+       username: "Kullan\u0131c\u0131 ad\u0131n\u0131 gir",
+       password: "\u015Eifreni gir"
+     },
+-    footerText: "CloudCLI'ye eri\u015Fmek i\xE7in bilgilerinizi girin"
++    footerText: "YABCCF'ye eri\u015Fmek i\xE7in bilgilerinizi girin"
+   },
+   Y_e = {
+     title: "Hesap Olu\u015Ftur",
+@@ -94893,7 +94837,7 @@
+     hide: "\u015Eifreyi gizle",
+     show: "\u015Eifreyi g\xF6ster",
+     loadingState: "Oturum bilgisi y\xFCkleniyor\u2026",
+-    openSource: "CloudCLI a\xE7\u0131k kaynakl\u0131d\u0131r"
++    openSource: "YABCCF a\xE7\u0131k kaynakl\u0131d\u0131r"
+   },
+   tFe = {
+     login: Z_e,
+@@ -94924,7 +94868,7 @@
+     runClaudeCli: "Ba\u015Flamak i\xE7in bir proje dizininde Claude CLI \xE7al\u0131\u015Ft\u0131r"
+   },
+   rFe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "AI kodlama asistan\u0131 aray\xFCz\xFC"
+   },
+   aFe = {
+@@ -96203,7 +96147,7 @@
+     openInEditor: "Apri nell'editor"
+   },
+   ZLe = {
+-    loading: "Caricamento CloudCLI",
++    loading: "Caricamento YABCCF",
+     settingUpWorkspace: "Preparazione dell'area di lavoro...",
+     chooseProject: "Scegli il tuo progetto",
+     selectProjectDescription: "Seleziona un progetto dalla barra laterale per iniziare a programmare con Claude. Ogni progetto contiene le tue sessioni di chat e la cronologia dei file.",
+@@ -96817,7 +96761,7 @@
+       versionUnavailable: "Impossibile leggere la versione",
+       updateAvailable: "Aggiornamento disponibile: v{{version}}",
+       upToDate: "Aggiornata",
+-      bundled: "Inclusa in CloudCLI e aggiornata insieme a esso.",
++      bundled: "Inclusa in YABCCF e aggiornata insieme a esso.",
+       platform: "Gestita dalla piattaforma di hosting.",
+       updateTo: "Aggiorna a v{{version}}",
+       runUpdater: "Esegui aggiornamento",
+@@ -97046,7 +96990,7 @@
+   },
+   SRe = {
+     title: "Bentornato",
+-    description: "Accedi al tuo account CloudCLI self-hosted",
++    description: "Accedi al tuo account YABCCF self-hosted",
+     username: "Nome utente",
+     password: "Password",
+     submit: "Accedi",
+@@ -97105,7 +97049,7 @@
+     runClaudeCli: "Esegui Claude CLI in una directory di progetto per iniziare"
+   },
+   TRe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "Interfaccia assistente di programmazione AI"
+   },
+   ARe = {
+@@ -97897,7 +97841,7 @@
+     openInEditor: "Buka di Editor"
+   },
+   VOe = {
+-    loading: "Memuat CloudCLI",
++    loading: "Memuat YABCCF",
+     settingUpWorkspace: "Menyiapkan workspace...",
+     chooseProject: "Pilih Proyek",
+     selectProjectDescription: "Pilih proyek dari sidebar untuk mulai coding dengan Claude. Setiap proyek berisi sesi chat dan riwayat file.",
+@@ -98643,7 +98587,7 @@
+       versionUnavailable: "Versi tidak dapat dibaca",
+       updateAvailable: "Pembaruan tersedia: v{{version}}",
+       upToDate: "Sudah terbaru",
+-      bundled: "Disertakan bersama CloudCLI dan diperbarui bersamanya.",
++      bundled: "Disertakan bersama YABCCF dan diperbarui bersamanya.",
+       platform: "Dikelola oleh platform hosting.",
+       updateTo: "Perbarui ke v{{version}}",
+       runUpdater: "Jalankan pembaru",
+@@ -98803,7 +98747,7 @@
+     },
+     managed: {
+       badge: "Dikelola",
+-      hint: "Dikelola oleh CloudCLI."
++      hint: "Dikelola oleh YABCCF."
+     },
+     help: {
+       title: "Tentang MCP Codex",
+@@ -98835,7 +98779,7 @@
+     docs: "Dokumentasi",
+     sections: {
+       officialTitle: "Plugin Resmi",
+-      officialDescription: "Dikelola oleh tim CloudCLI dan siap langsung diinstal.",
++      officialDescription: "Dikelola oleh tim YABCCF dan siap langsung diinstal.",
+       unofficialTitle: "Plugin Lainnya",
+       unofficialDescription: "Plugin dan integrasi tidak resmi dari pengguna lain. Tinjau kode sumber sebelum menginstal."
+     },
+@@ -98860,7 +98804,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "tidak resmi",
+-      description: "Intelijen sesi untuk Claude Code di dalam CloudCLI. Lihat penyebab penggunaan token tinggi tanpa meninggalkan browser.",
++      description: "Intelijen sesi untuk Claude Code di dalam YABCCF. Lihat penyebab penggunaan token tinggi tanpa meninggalkan browser.",
+       install: "Instal"
+     },
+     sessionManagerPlugin: {
+@@ -99062,7 +99006,7 @@
+   PBe = {
+     title: "Konfigurasi MCP Tim",
+     description: "Bagikan konfigurasi server MCP di seluruh tim. Semua anggota tetap tersinkron otomatis.",
+-    proLink: "Tersedia dengan CloudCLI Pro"
++    proLink: "Tersedia dengan YABCCF Pro"
+   },
+   TBe = {
+     loadFailedProvider: "Gagal memuat server MCP {{provider}}",
+@@ -99079,16 +99023,16 @@
+     tagline: "Antarmuka asisten coding AI open source",
+     starOnGitHub: "Beri Bintang di GitHub",
+     docs: "Dokumentasi",
+-    hostedTitle: "Coba CloudCLI Hosted",
++    hostedTitle: "Coba YABCCF Hosted",
+     hostedDescription: "Kolaborasi tim, konfigurasi MCP bersama, sinkronisasi pengaturan antar-environment, dan infrastruktur terkelola.",
+     learnMore: "Pelajari lebih lanjut",
+-    proFeaturesTitle: "Fitur CloudCLI Pro",
++    proFeaturesTitle: "Fitur YABCCF Pro",
+     syncSettingsTitle: "Sinkronkan Pengaturan",
+     syncSettingsDescription: "Jaga preferensi, konfigurasi MCP, dan tema tetap sinkron di semua environment.",
+     teamManagementTitle: "Manajemen Tim",
+     teamManagementDescription: "Banyak pengguna, akses berbasis peran, dan proyek bersama untuk tim.",
+     licensed: "Dilisensikan di bawah AGPL-3.0",
+-    proCta: "Tersedia dengan CloudCLI Pro"
++    proCta: "Tersedia dengan YABCCF Pro"
+   },
+   EBe = {
+     title: tBe,
+@@ -99123,7 +99067,7 @@
+   },
+   MBe = {
+     title: "Selamat Datang Kembali",
+-    description: "Masuk ke akun CloudCLI self-hosted",
++    description: "Masuk ke akun YABCCF self-hosted",
+     username: "Nama Pengguna",
+     password: "Kata Sandi",
+     submit: "Masuk",
+@@ -99137,7 +99081,7 @@
+       username: "Masukkan nama pengguna",
+       password: "Masukkan kata sandi"
+     },
+-    footerText: "Masukkan kredensial untuk mengakses CloudCLI"
++    footerText: "Masukkan kredensial untuk mengakses YABCCF"
+   },
+   IBe = {
+     title: "Buat Akun",
+@@ -99206,7 +99150,7 @@
+     hide: "Sembunyikan kata sandi",
+     show: "Tampilkan kata sandi",
+     loadingState: "Memuat status autentikasi\u2026",
+-    openSource: "CloudCLI bersifat open source"
++    openSource: "YABCCF bersifat open source"
+   },
+   LBe = {
+     login: MBe,
+@@ -99237,7 +99181,7 @@
+     runClaudeCli: "Jalankan Claude CLI di direktori proyek untuk memulai"
+   },
+   OBe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "Antarmuka asisten coding AI"
+   },
+   BBe = {
+@@ -100432,7 +100376,7 @@
+     openInEditor: "Otev\u0159\xEDt v editoru"
+   },
+   THe = {
+-    loading: "Na\u010D\xEDt\xE1n\xED CloudCLI",
++    loading: "Na\u010D\xEDt\xE1n\xED YABCCF",
+     settingUpWorkspace: "P\u0159ipravuje se v\xE1\u0161 pracovn\xED prostor...",
+     chooseProject: "Vyberte projekt",
+     selectProjectDescription: "Vyberte projekt v postrann\xEDm panelu a za\u010Dn\u011Bte programovat s asistentem Claude. Ka\u017Ed\xFD projekt obsahuje va\u0161e relace chatu a historii soubor\u016F.",
+@@ -101256,7 +101200,7 @@
+       versionUnavailable: "Verzi se nepoda\u0159ilo zjistit",
+       updateAvailable: "K dispozici je aktualizace: v{{version}}",
+       upToDate: "Aktu\xE1ln\xED",
+-      bundled: "Dod\xE1v\xE1 se s CloudCLI a aktualizuje se spolu s n\xEDm.",
++      bundled: "Dod\xE1v\xE1 se s YABCCF a aktualizuje se spolu s n\xEDm.",
+       platform: "Spravov\xE1no hostingovou platformou.",
+       updateTo: "Aktualizovat na v{{version}}",
+       runUpdater: "Spustit aktualizaci",
+@@ -101422,7 +101366,7 @@
+     },
+     managed: {
+       badge: "Spravov\xE1no",
+-      hint: "Spravuje CloudCLI."
++      hint: "Spravuje YABCCF."
+     },
+     help: {
+       title: "O MCP pro Codex",
+@@ -101454,7 +101398,7 @@
+     docs: "Dokumentace",
+     sections: {
+       officialTitle: "Ofici\xE1ln\xED pluginy",
+-      officialDescription: "Spravuje je t\xFDm CloudCLI a jsou p\u0159ipraven\xE9 k p\u0159\xEDm\xE9 instalaci.",
++      officialDescription: "Spravuje je t\xFDm YABCCF a jsou p\u0159ipraven\xE9 k p\u0159\xEDm\xE9 instalaci.",
+       unofficialTitle: "Dal\u0161\xED pluginy",
+       unofficialDescription: "Neofici\xE1ln\xED pluginy a integrace od jin\xFDch u\u017Eivatel\u016F. P\u0159ed instalac\xED zkontrolujte zdrojov\xFD k\xF3d."
+     },
+@@ -101479,7 +101423,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "neofici\xE1ln\xED",
+-      description: "Anal\xFDza relac\xED Claude Code p\u0159\xEDmo v CloudCLI. Zjist\u011Bte, pro\u010D va\u0161e relace spaluj\xED tokeny, ani\u017E byste opustili prohl\xED\u017Ee\u010D.",
++      description: "Anal\xFDza relac\xED Claude Code p\u0159\xEDmo v YABCCF. Zjist\u011Bte, pro\u010D va\u0161e relace spaluj\xED tokeny, ani\u017E byste opustili prohl\xED\u017Ee\u010D.",
+       install: "Instalovat"
+     },
+     sessionManagerPlugin: {
+@@ -101693,7 +101637,7 @@
+   uqe = {
+     title: "T\xFDmov\xE9 konfigurace MCP",
+     description: "Sd\xEDlejte konfigurace MCP server\u016F v r\xE1mci t\xFDmu. V\u0161ichni budou m\xEDt v\u0161e automaticky synchronizovan\xE9.",
+-    proLink: "K dispozici v CloudCLI Pro"
++    proLink: "K dispozici v YABCCF Pro"
+   },
+   mqe = {
+     loadFailedProvider: "Nepoda\u0159ilo se na\u010D\xEDst MCP servery pro {{provider}}",
+@@ -101710,16 +101654,16 @@
+     tagline: "Open-source rozhran\xED pro AI asistenty programov\xE1n\xED",
+     starOnGitHub: "D\xE1t hv\u011Bzdi\u010Dku na GitHubu",
+     docs: "Dokumentace",
+-    hostedTitle: "Vyzkou\u0161ejte CloudCLI Hosted",
++    hostedTitle: "Vyzkou\u0161ejte YABCCF Hosted",
+     hostedDescription: "T\xFDmov\xE1 spolupr\xE1ce, sd\xEDlen\xE9 konfigurace MCP, synchronizace nastaven\xED nap\u0159\xED\u010D prost\u0159ed\xEDmi a spravovan\xE1 infrastruktura.",
+     learnMore: "Dal\u0161\xED informace",
+-    proFeaturesTitle: "Funkce CloudCLI Pro",
++    proFeaturesTitle: "Funkce YABCCF Pro",
+     syncSettingsTitle: "Synchronizace nastaven\xED",
+     syncSettingsDescription: "M\u011Bjte p\u0159edvolby, konfigurace MCP a motiv synchronizovan\xE9 ve v\u0161ech sv\xFDch prost\u0159ed\xEDch.",
+     teamManagementTitle: "Spr\xE1va t\xFDmu",
+     teamManagementDescription: "V\xEDce u\u017Eivatel\u016F, p\u0159\xEDstup podle rol\xED a sd\xEDlen\xE9 projekty pro v\xE1\u0161 t\xFDm.",
+     licensed: "\u0160\xED\u0159eno pod licenc\xED AGPL-3.0",
+-    proCta: "K dispozici v CloudCLI Pro"
++    proCta: "K dispozici v YABCCF Pro"
+   },
+   hqe = {
+     title: OHe,
+@@ -101754,7 +101698,7 @@
+   },
+   gqe = {
+     title: "V\xEDtejte zp\u011Bt",
+-    description: "P\u0159ihlaste se ke sv\xE9mu \xFA\u010Dtu CloudCLI na vlastn\xEDm serveru",
++    description: "P\u0159ihlaste se ke sv\xE9mu \xFA\u010Dtu YABCCF na vlastn\xEDm serveru",
+     username: "U\u017Eivatelsk\xE9 jm\xE9no",
+     password: "Heslo",
+     submit: "P\u0159ihl\xE1sit se",
+@@ -101768,7 +101712,7 @@
+       username: "Zadejte u\u017Eivatelsk\xE9 jm\xE9no",
+       password: "Zadejte heslo"
+     },
+-    footerText: "Pro p\u0159\xEDstup do CloudCLI zadejte p\u0159ihla\u0161ovac\xED \xFAdaje"
++    footerText: "Pro p\u0159\xEDstup do YABCCF zadejte p\u0159ihla\u0161ovac\xED \xFAdaje"
+   },
+   fqe = {
+     title: "Vytvo\u0159en\xED \xFA\u010Dtu",
+@@ -101837,7 +101781,7 @@
+     hide: "Skr\xFDt heslo",
+     show: "Zobrazit heslo",
+     loadingState: "Na\u010D\xEDt\xE1n\xED stavu p\u0159ihl\xE1\u0161en\xED\u2026",
+-    openSource: "CloudCLI je open source"
++    openSource: "YABCCF je open source"
+   },
+   kqe = {
+     login: gqe,
+@@ -101868,7 +101812,7 @@
+     runClaudeCli: "Za\u010Dn\u011Bte spu\u0161t\u011Bn\xEDm Claude CLI v adres\xE1\u0159i projektu"
+   },
+   Sqe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "Rozhran\xED AI asistenta pro programov\xE1n\xED"
+   },
+   jqe = {
+@@ -103128,7 +103072,7 @@
+     openInEditor: "\u05E4\u05EA\u05D9\u05D7\u05D4 \u05D1\u05E2\u05D5\u05E8\u05DA"
+   },
+   mVe = {
+-    loading: "\u05D8\u05D5\u05E2\u05DF \u05D0\u05EA CloudCLI",
++    loading: "\u05D8\u05D5\u05E2\u05DF \u05D0\u05EA YABCCF",
+     settingUpWorkspace: "\u05DE\u05DB\u05D9\u05DF \u05D0\u05EA \u05E1\u05D1\u05D9\u05D1\u05EA \u05D4\u05E2\u05D1\u05D5\u05D3\u05D4\u2026",
+     chooseProject: "\u05D1\u05D7\u05D9\u05E8\u05EA \u05E4\u05E8\u05D5\u05D9\u05E7\u05D8",
+     selectProjectDescription: "\u05D9\u05E9 \u05DC\u05D1\u05D7\u05D5\u05E8 \u05E4\u05E8\u05D5\u05D9\u05E7\u05D8 \u05D1\u05E1\u05E8\u05D2\u05DC \u05D4\u05E6\u05D3 \u05DB\u05D3\u05D9 \u05DC\u05D4\u05EA\u05D7\u05D9\u05DC \u05DC\u05DB\u05EA\u05D5\u05D1 \u05E7\u05D5\u05D3 \u05E2\u05DD Claude. \u05DB\u05DC \u05E4\u05E8\u05D5\u05D9\u05E7\u05D8 \u05DE\u05DB\u05D9\u05DC \u05D0\u05EA \u05E1\u05E9\u05E0\u05D9 \u05D4\u05E6'\u05D0\u05D8 \u05D5\u05D0\u05EA \u05D4\u05D9\u05E1\u05D8\u05D5\u05E8\u05D9\u05D9\u05EA \u05D4\u05E7\u05D1\u05E6\u05D9\u05DD \u05E9\u05DC\u05D5.",
+@@ -103970,7 +103914,7 @@
+       versionUnavailable: "\u05DC\u05D0 \u05E0\u05D9\u05EA\u05DF \u05DC\u05E7\u05E8\u05D5\u05D0 \u05D0\u05EA \u05D4\u05D2\u05E8\u05E1\u05D4",
+       updateAvailable: "\u05E2\u05D3\u05DB\u05D5\u05DF \u05D6\u05DE\u05D9\u05DF: v{{version}}",
+       upToDate: "\u05DE\u05E2\u05D5\u05D3\u05DB\u05E0\u05EA",
+-      bundled: "\u05DE\u05D2\u05D9\u05E2\u05D4 \u05E2\u05DD CloudCLI \u05D5\u05DE\u05EA\u05E2\u05D3\u05DB\u05E0\u05EA \u05D9\u05D7\u05D3 \u05D0\u05D9\u05EA\u05D5.",
++      bundled: "\u05DE\u05D2\u05D9\u05E2\u05D4 \u05E2\u05DD YABCCF \u05D5\u05DE\u05EA\u05E2\u05D3\u05DB\u05E0\u05EA \u05D9\u05D7\u05D3 \u05D0\u05D9\u05EA\u05D5.",
+       platform: "\u05DE\u05E0\u05D5\u05D4\u05DC\u05EA \u05E2\u05DC \u05D9\u05D3\u05D9 \u05E4\u05DC\u05D8\u05E4\u05D5\u05E8\u05DE\u05EA \u05D4\u05D0\u05D9\u05E8\u05D5\u05D7.",
+       updateTo: "\u05E2\u05D3\u05DB\u05D5\u05DF \u05DC-v{{version}}",
+       runUpdater: "\u05D4\u05E4\u05E2\u05DC\u05EA \u05D4\u05E2\u05D3\u05DB\u05D5\u05DF",
+@@ -104128,7 +104072,7 @@
+     },
+     managed: {
+       badge: "\u05DE\u05E0\u05D5\u05D4\u05DC",
+-      hint: "\u05DE\u05E0\u05D5\u05D4\u05DC \u05E2\u05DC \u05D9\u05D3\u05D9 CloudCLI."
++      hint: "\u05DE\u05E0\u05D5\u05D4\u05DC \u05E2\u05DC \u05D9\u05D3\u05D9 YABCCF."
+     },
+     help: {
+       title: "\u05E2\u05DC Codex MCP",
+@@ -104160,7 +104104,7 @@
+     docs: "\u05EA\u05D9\u05E2\u05D5\u05D3",
+     sections: {
+       officialTitle: "\u05EA\u05D5\u05E1\u05E4\u05D9\u05DD \u05E8\u05E9\u05DE\u05D9\u05D9\u05DD",
+-      officialDescription: "\u05DE\u05EA\u05D5\u05D7\u05D6\u05E7\u05D9\u05DD \u05E2\u05DC \u05D9\u05D3\u05D9 \u05E6\u05D5\u05D5\u05EA CloudCLI \u05D5\u05DE\u05D5\u05DB\u05E0\u05D9\u05DD \u05DC\u05D4\u05EA\u05E7\u05E0\u05D4 \u05D9\u05E9\u05D9\u05E8\u05D4.",
++      officialDescription: "\u05DE\u05EA\u05D5\u05D7\u05D6\u05E7\u05D9\u05DD \u05E2\u05DC \u05D9\u05D3\u05D9 \u05E6\u05D5\u05D5\u05EA YABCCF \u05D5\u05DE\u05D5\u05DB\u05E0\u05D9\u05DD \u05DC\u05D4\u05EA\u05E7\u05E0\u05D4 \u05D9\u05E9\u05D9\u05E8\u05D4.",
+       unofficialTitle: "\u05EA\u05D5\u05E1\u05E4\u05D9\u05DD \u05E0\u05D5\u05E1\u05E4\u05D9\u05DD",
+       unofficialDescription: "\u05EA\u05D5\u05E1\u05E4\u05D9\u05DD \u05D5\u05E9\u05D9\u05DC\u05D5\u05D1\u05D9\u05DD \u05DC\u05D0 \u05E8\u05E9\u05DE\u05D9\u05D9\u05DD \u05DE\u05DE\u05E9\u05EA\u05DE\u05E9\u05D9\u05DD \u05D0\u05D7\u05E8\u05D9\u05DD. \u05DB\u05D3\u05D0\u05D9 \u05DC\u05D1\u05D3\u05D5\u05E7 \u05D0\u05EA \u05E7\u05D5\u05D3 \u05D4\u05DE\u05E7\u05D5\u05E8 \u05DC\u05E4\u05E0\u05D9 \u05D4\u05D4\u05EA\u05E7\u05E0\u05D4."
+     },
+@@ -104185,7 +104129,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "\u05DC\u05D0 \u05E8\u05E9\u05DE\u05D9",
+-      description: "\u05E0\u05D9\u05EA\u05D5\u05D7 \u05E1\u05E9\u05E0\u05D9\u05DD \u05E9\u05DC Claude Code \u05D1\u05EA\u05D5\u05DA CloudCLI. \u05D0\u05E4\u05E9\u05E8 \u05DC\u05E8\u05D0\u05D5\u05EA \u05DC\u05DE\u05D4 \u05D4\u05E1\u05E9\u05E0\u05D9\u05DD \u05E6\u05D5\u05E8\u05DB\u05D9\u05DD \u05D8\u05D5\u05E7\u05E0\u05D9\u05DD \u05D1\u05DC\u05D9 \u05DC\u05E6\u05D0\u05EA \u05DE\u05D4\u05D3\u05E4\u05D3\u05E4\u05DF.",
++      description: "\u05E0\u05D9\u05EA\u05D5\u05D7 \u05E1\u05E9\u05E0\u05D9\u05DD \u05E9\u05DC Claude Code \u05D1\u05EA\u05D5\u05DA YABCCF. \u05D0\u05E4\u05E9\u05E8 \u05DC\u05E8\u05D0\u05D5\u05EA \u05DC\u05DE\u05D4 \u05D4\u05E1\u05E9\u05E0\u05D9\u05DD \u05E6\u05D5\u05E8\u05DB\u05D9\u05DD \u05D8\u05D5\u05E7\u05E0\u05D9\u05DD \u05D1\u05DC\u05D9 \u05DC\u05E6\u05D0\u05EA \u05DE\u05D4\u05D3\u05E4\u05D3\u05E4\u05DF.",
+       install: "\u05D4\u05EA\u05E7\u05E0\u05D4"
+     },
+     sessionManagerPlugin: {
+@@ -104396,7 +104340,7 @@
+   ZVe = {
+     title: "\u05EA\u05E6\u05D5\u05E8\u05D5\u05EA MCP \u05DC\u05E6\u05D5\u05D5\u05EA",
+     description: "\u05E9\u05D9\u05EA\u05D5\u05E3 \u05EA\u05E6\u05D5\u05E8\u05D5\u05EA \u05E9\u05E8\u05EA\u05D9 MCP \u05E2\u05DD \u05DB\u05DC \u05D4\u05E6\u05D5\u05D5\u05EA. \u05DB\u05D5\u05DC\u05DD \u05E0\u05E9\u05D0\u05E8\u05D9\u05DD \u05DE\u05E1\u05D5\u05E0\u05DB\u05E8\u05E0\u05D9\u05DD \u05D0\u05D5\u05D8\u05D5\u05DE\u05D8\u05D9\u05EA.",
+-    proLink: "\u05D6\u05DE\u05D9\u05DF \u05D1-CloudCLI Pro"
++    proLink: "\u05D6\u05DE\u05D9\u05DF \u05D1-YABCCF Pro"
+   },
+   YVe = {
+     loadFailedProvider: "\u05D8\u05E2\u05D9\u05E0\u05EA \u05E9\u05E8\u05EA\u05D9 \u05D4-MCP \u05E9\u05DC {{provider}} \u05E0\u05DB\u05E9\u05DC\u05D4",
+@@ -104413,16 +104357,16 @@
+     tagline: "\u05DE\u05DE\u05E9\u05E7 \u05E7\u05D5\u05D3 \u05E4\u05EA\u05D5\u05D7 \u05DC\u05E2\u05D5\u05D6\u05E8 \u05EA\u05DB\u05E0\u05D5\u05EA \u05DE\u05D1\u05D5\u05E1\u05E1 AI",
+     starOnGitHub: "\u05DB\u05D5\u05DB\u05D1 \u05D1-GitHub",
+     docs: "\u05EA\u05D9\u05E2\u05D5\u05D3",
+-    hostedTitle: "\u05DC\u05E0\u05E1\u05D5\u05EA \u05D0\u05EA CloudCLI Hosted",
++    hostedTitle: "\u05DC\u05E0\u05E1\u05D5\u05EA \u05D0\u05EA YABCCF Hosted",
+     hostedDescription: "\u05E9\u05D9\u05EA\u05D5\u05E3 \u05E4\u05E2\u05D5\u05DC\u05D4 \u05D1\u05E6\u05D5\u05D5\u05EA, \u05EA\u05E6\u05D5\u05E8\u05D5\u05EA MCP \u05DE\u05E9\u05D5\u05EA\u05E4\u05D5\u05EA, \u05E1\u05E0\u05DB\u05E8\u05D5\u05DF \u05D4\u05D2\u05D3\u05E8\u05D5\u05EA \u05D1\u05D9\u05DF \u05E1\u05D1\u05D9\u05D1\u05D5\u05EA \u05D5\u05EA\u05E9\u05EA\u05D9\u05EA \u05DE\u05E0\u05D5\u05D4\u05DC\u05EA.",
+     learnMore: "\u05DE\u05D9\u05D3\u05E2 \u05E0\u05D5\u05E1\u05E3",
+-    proFeaturesTitle: "\u05D9\u05DB\u05D5\u05DC\u05D5\u05EA CloudCLI Pro",
++    proFeaturesTitle: "\u05D9\u05DB\u05D5\u05DC\u05D5\u05EA YABCCF Pro",
+     syncSettingsTitle: "\u05E1\u05E0\u05DB\u05E8\u05D5\u05DF \u05D4\u05D2\u05D3\u05E8\u05D5\u05EA",
+     syncSettingsDescription: "\u05D4\u05D4\u05E2\u05D3\u05E4\u05D5\u05EA, \u05EA\u05E6\u05D5\u05E8\u05D5\u05EA \u05D4-MCP \u05D5\u05E2\u05E8\u05DB\u05EA \u05D4\u05E0\u05D5\u05E9\u05D0 \u05E0\u05E9\u05D0\u05E8\u05D9\u05DD \u05DE\u05E1\u05D5\u05E0\u05DB\u05E8\u05E0\u05D9\u05DD \u05D1\u05DB\u05DC \u05D4\u05E1\u05D1\u05D9\u05D1\u05D5\u05EA.",
+     teamManagementTitle: "\u05E0\u05D9\u05D4\u05D5\u05DC \u05E6\u05D5\u05D5\u05EA",
+     teamManagementDescription: "\u05DE\u05E9\u05EA\u05DE\u05E9\u05D9\u05DD \u05DE\u05E8\u05D5\u05D1\u05D9\u05DD, \u05D2\u05D9\u05E9\u05D4 \u05DE\u05D1\u05D5\u05E1\u05E1\u05EA \u05EA\u05E4\u05E7\u05D9\u05D3\u05D9\u05DD \u05D5\u05E4\u05E8\u05D5\u05D9\u05E7\u05D8\u05D9\u05DD \u05DE\u05E9\u05D5\u05EA\u05E4\u05D9\u05DD \u05DC\u05E6\u05D5\u05D5\u05EA.",
+     licensed: "\u05D1\u05E8\u05D9\u05E9\u05D9\u05D5\u05DF AGPL-3.0",
+-    proCta: "\u05D6\u05DE\u05D9\u05DF \u05D1-CloudCLI Pro"
++    proCta: "\u05D6\u05DE\u05D9\u05DF \u05D1-YABCCF Pro"
+   },
+   QVe = {
+     title: SVe,
+@@ -104457,7 +104401,7 @@
+   },
+   XVe = {
+     title: "\u05D1\u05E8\u05D5\u05DB\u05D9\u05DD \u05D4\u05E9\u05D1\u05D9\u05DD",
+-    description: "\u05D4\u05EA\u05D7\u05D1\u05E8\u05D5\u05EA \u05DC\u05D7\u05E9\u05D1\u05D5\u05DF CloudCLI \u05D1\u05D0\u05D9\u05E8\u05D5\u05D7 \u05E2\u05E6\u05DE\u05D9",
++    description: "\u05D4\u05EA\u05D7\u05D1\u05E8\u05D5\u05EA \u05DC\u05D7\u05E9\u05D1\u05D5\u05DF YABCCF \u05D1\u05D0\u05D9\u05E8\u05D5\u05D7 \u05E2\u05E6\u05DE\u05D9",
+     username: "\u05E9\u05DD \u05DE\u05E9\u05EA\u05DE\u05E9",
+     password: "\u05E1\u05D9\u05E1\u05DE\u05D4",
+     submit: "\u05D4\u05EA\u05D7\u05D1\u05E8\u05D5\u05EA",
+@@ -104471,7 +104415,7 @@
+       username: "\u05D4\u05D6\u05E0\u05EA \u05E9\u05DD \u05DE\u05E9\u05EA\u05DE\u05E9",
+       password: "\u05D4\u05D6\u05E0\u05EA \u05E1\u05D9\u05E1\u05DE\u05D4"
+     },
+-    footerText: "\u05D9\u05E9 \u05DC\u05D4\u05D6\u05D9\u05DF \u05E4\u05E8\u05D8\u05D9 \u05D4\u05EA\u05D7\u05D1\u05E8\u05D5\u05EA \u05DB\u05D3\u05D9 \u05DC\u05D2\u05E9\u05EA \u05DC-CloudCLI"
++    footerText: "\u05D9\u05E9 \u05DC\u05D4\u05D6\u05D9\u05DF \u05E4\u05E8\u05D8\u05D9 \u05D4\u05EA\u05D7\u05D1\u05E8\u05D5\u05EA \u05DB\u05D3\u05D9 \u05DC\u05D2\u05E9\u05EA \u05DC-YABCCF"
+   },
+   eWe = {
+     title: "\u05D9\u05E6\u05D9\u05E8\u05EA \u05D7\u05E9\u05D1\u05D5\u05DF",
+@@ -104540,7 +104484,7 @@
+     hide: "\u05D4\u05E1\u05EA\u05E8\u05EA \u05D4\u05E1\u05D9\u05E1\u05DE\u05D4",
+     show: "\u05D4\u05E6\u05D2\u05EA \u05D4\u05E1\u05D9\u05E1\u05DE\u05D4",
+     loadingState: "\u05D8\u05D5\u05E2\u05DF \u05D0\u05EA \u05DE\u05E6\u05D1 \u05D4\u05D0\u05D9\u05DE\u05D5\u05EA\u2026",
+-    openSource: "CloudCLI \u05D4\u05D5\u05D0 \u05E7\u05D5\u05D3 \u05E4\u05EA\u05D5\u05D7"
++    openSource: "YABCCF \u05D4\u05D5\u05D0 \u05E7\u05D5\u05D3 \u05E4\u05EA\u05D5\u05D7"
+   },
+   oWe = {
+     login: XVe,
+@@ -104571,7 +104515,7 @@
+     runClaudeCli: "\u05DB\u05D3\u05D9 \u05DC\u05D4\u05EA\u05D7\u05D9\u05DC, \u05D9\u05E9 \u05DC\u05D4\u05E8\u05D9\u05E5 \u05D0\u05EA Claude CLI \u05D1\u05EA\u05D9\u05E7\u05D9\u05D9\u05EA \u05E4\u05E8\u05D5\u05D9\u05E7\u05D8"
+   },
+   iWe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "\u05DE\u05DE\u05E9\u05E7 \u05DC\u05E2\u05D5\u05D6\u05E8 \u05EA\u05DB\u05E0\u05D5\u05EA AI"
+   },
+   lWe = {
+@@ -105811,7 +105755,7 @@
+     openInEditor: "\u5728\u7DE8\u8F2F\u5668\u4E2D\u958B\u555F"
+   },
+   JGe = {
+-    loading: "\u6B63\u5728\u8F09\u5165 CloudCLI",
++    loading: "\u6B63\u5728\u8F09\u5165 YABCCF",
+     settingUpWorkspace: "\u6B63\u5728\u8A2D\u5B9A\u60A8\u7684\u5DE5\u4F5C\u5340...",
+     chooseProject: "\u9078\u64C7\u60A8\u7684\u5C08\u6848",
+     selectProjectDescription: "\u5F9E\u5074\u908A\u6B04\u9078\u64C7\u4E00\u500B\u5C08\u6848\u4EE5\u958B\u59CB\u4F7F\u7528 Claude \u9032\u884C\u7A0B\u5F0F\u958B\u767C\u3002\u6BCF\u500B\u5C08\u6848\u5305\u542B\u60A8\u7684\u804A\u5929\u7D00\u9304\u548C\u6A94\u6848\u6B77\u53F2\u3002",
+@@ -106426,7 +106370,7 @@
+       versionUnavailable: "\u7121\u6CD5\u8B80\u53D6\u7248\u672C",
+       updateAvailable: "\u6709\u53EF\u7528\u66F4\u65B0\uFF1Av{{version}}",
+       upToDate: "\u5DF2\u662F\u6700\u65B0",
+-      bundled: "\u96A8 CloudCLI \u4E00\u8D77\u63D0\u4F9B\uFF0C\u4E26\u8207\u5176\u4E00\u540C\u66F4\u65B0\u3002",
++      bundled: "\u96A8 YABCCF \u4E00\u8D77\u63D0\u4F9B\uFF0C\u4E26\u8207\u5176\u4E00\u540C\u66F4\u65B0\u3002",
+       platform: "\u7531\u4EE3\u7BA1\u5E73\u53F0\u7BA1\u7406\u3002",
+       updateTo: "\u66F4\u65B0\u81F3 v{{version}}",
+       runUpdater: "\u57F7\u884C\u66F4\u65B0\u7A0B\u5F0F",
+@@ -106649,7 +106593,7 @@
+   },
+   CKe = {
+     title: "\u6B61\u8FCE\u56DE\u4F86",
+-    description: "\u767B\u5165\u60A8\u7684 CloudCLI \u5E33\u6236",
++    description: "\u767B\u5165\u60A8\u7684 YABCCF \u5E33\u6236",
+     username: "\u4F7F\u7528\u8005\u540D\u7A31",
+     password: "\u5BC6\u78BC",
+     submit: "\u767B\u5165",
+@@ -106708,7 +106652,7 @@
+     runClaudeCli: "\u5728\u5C08\u6848\u76EE\u9304\u4E2D\u57F7\u884C Claude CLI \u4EE5\u958B\u59CB\u4F7F\u7528"
+   },
+   EKe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "AI \u7A0B\u5F0F\u958B\u767C\u52A9\u624B"
+   },
+   MKe = {
+@@ -107794,7 +107738,7 @@
+     openInEditor: "Abrir no editor"
+   },
+   hYe = {
+-    loading: "Carregando CloudCLI",
++    loading: "Carregando YABCCF",
+     settingUpWorkspace: "Configurando seu espa\xE7o de trabalho...",
+     chooseProject: "Escolha seu projeto",
+     selectProjectDescription: "Selecione um projeto na barra lateral para come\xE7ar a codar com o Claude. Cada projeto cont\xE9m suas sess\xF5es de chat e hist\xF3rico de arquivos.",
+@@ -108589,7 +108533,7 @@
+       versionUnavailable: "N\xE3o foi poss\xEDvel ler a vers\xE3o",
+       updateAvailable: "Atualiza\xE7\xE3o dispon\xEDvel: v{{version}}",
+       upToDate: "Atualizada",
+-      bundled: "Vem com o CloudCLI e \xE9 atualizada junto com ele.",
++      bundled: "Vem com o YABCCF e \xE9 atualizada junto com ele.",
+       platform: "Gerenciada pela plataforma de hospedagem.",
+       updateTo: "Atualizar para v{{version}}",
+       runUpdater: "Executar atualizador",
+@@ -108762,7 +108706,7 @@
+     },
+     managed: {
+       badge: "Gerenciado",
+-      hint: "Gerenciado pelo CloudCLI."
++      hint: "Gerenciado pelo YABCCF."
+     },
+     help: {
+       title: "Sobre MCP do Codex",
+@@ -108794,7 +108738,7 @@
+     docs: "Docs",
+     sections: {
+       officialTitle: "Plugins oficiais",
+-      officialDescription: "Mantidos pela equipe do CloudCLI e prontos para instala\xE7\xE3o direta.",
++      officialDescription: "Mantidos pela equipe do YABCCF e prontos para instala\xE7\xE3o direta.",
+       unofficialTitle: "Outros plugins",
+       unofficialDescription: "Plugins e integra\xE7\xF5es n\xE3o oficiais de outros usu\xE1rios. Revise o c\xF3digo-fonte antes de instalar."
+     },
+@@ -108819,7 +108763,7 @@
+     prismCloudCLI: {
+       name: "PRISM CloudCLI",
+       badge: "n\xE3o oficial",
+-      description: "Intelig\xEAncia de sess\xE3o para o Claude Code, dentro do CloudCLI. Veja por que suas sess\xF5es est\xE3o queimando tokens sem sair do navegador.",
++      description: "Intelig\xEAncia de sess\xE3o para o Claude Code, dentro do YABCCF. Veja por que suas sess\xF5es est\xE3o queimando tokens sem sair do navegador.",
+       install: "Instalar"
+     },
+     sessionManagerPlugin: {
+@@ -109036,7 +108980,7 @@
+   JYe = {
+     title: "Configs MCP da equipe",
+     description: "Compartilhe configura\xE7\xF5es de servidores MCP com sua equipe. Todos ficam em sincronia automaticamente.",
+-    proLink: "Dispon\xEDvel com CloudCLI Pro"
++    proLink: "Dispon\xEDvel com YABCCF Pro"
+   },
+   QYe = {
+     loadFailedProvider: "Falha ao carregar servidores MCP do {{provider}}",
+@@ -109053,16 +108997,16 @@
+     tagline: "Interface de assistente de codifica\xE7\xE3o com IA de c\xF3digo aberto",
+     starOnGitHub: "Dar estrela no GitHub",
+     docs: "Docs",
+-    hostedTitle: "Experimente o CloudCLI hospedado",
++    hostedTitle: "Experimente o YABCCF hospedado",
+     hostedDescription: "Colabora\xE7\xE3o em equipe, configs MCP compartilhados, sincroniza\xE7\xE3o de configura\xE7\xF5es entre ambientes e infraestrutura gerenciada.",
+     learnMore: "Saiba mais",
+-    proFeaturesTitle: "Recursos do CloudCLI Pro",
++    proFeaturesTitle: "Recursos do YABCCF Pro",
+     syncSettingsTitle: "Sincronizar configura\xE7\xF5es",
+     syncSettingsDescription: "Mantenha suas prefer\xEAncias, configs MCP e tema em sincronia em todos os seus ambientes.",
+     teamManagementTitle: "Gerenciamento de equipe",
+     teamManagementDescription: "M\xFAltiplos usu\xE1rios, acesso baseado em fun\xE7\xF5es e projetos compartilhados para sua equipe.",
+     licensed: "Licenciado sob AGPL-3.0",
+-    proCta: "Dispon\xEDvel com CloudCLI Pro"
++    proCta: "Dispon\xEDvel com YABCCF Pro"
+   },
+   eJe = {
+     title: CYe,
+@@ -109097,7 +109041,7 @@
+   },
+   tJe = {
+     title: "Bem-vindo de volta",
+-    description: "Entre na sua conta auto-hospedada do CloudCLI",
++    description: "Entre na sua conta auto-hospedada do YABCCF",
+     username: "Nome de usu\xE1rio",
+     password: "Senha",
+     submit: "Entrar",
+@@ -109111,7 +109055,7 @@
+       username: "Digite seu nome de usu\xE1rio",
+       password: "Digite sua senha"
+     },
+-    footerText: "Digite suas credenciais para acessar o CloudCLI"
++    footerText: "Digite suas credenciais para acessar o YABCCF"
+   },
+   nJe = {
+     title: "Criar conta",
+@@ -109180,7 +109124,7 @@
+     hide: "Ocultar senha",
+     show: "Mostrar senha",
+     loadingState: "Carregando estado de autentica\xE7\xE3o\u2026",
+-    openSource: "CloudCLI \xE9 de c\xF3digo aberto"
++    openSource: "YABCCF \xE9 de c\xF3digo aberto"
+   },
+   iJe = {
+     login: tJe,
+@@ -109211,7 +109155,7 @@
+     runClaudeCli: "Execute o Claude CLI em um diret\xF3rio de projeto para come\xE7ar"
+   },
+   cJe = {
+-    title: "CloudCLI",
++    title: "YABCCF",
+     subtitle: "Interface de assistente de c\xF3digo com IA"
+   },
+   dJe = {
+@@ -110471,7 +110415,7 @@
+       codeEditor: WMe,
+       tasks: i9e
+     },
+-    ru: {
++    ru: yabRu({
+       common: y9e,
+       settings: H9e,
+       auth: W9e,
+@@ -110479,7 +110423,7 @@
+       chat: zIe,
+       codeEditor: UIe,
+       tasks: nze
+-    },
++    }),
+     de: {
+       common: gze,
+       settings: Lze,
+@@ -114029,7 +113973,7 @@
+       defaultValue: "Send when the background work ends"
+     }),
+     S = e === "responding" ? i || a ? u4 ? "\u2318\u21B5" : "Ctrl+\u21B5" : "\u21B5" : null,
+-    C = e === "responding" && a && !i ? "\u21B5" : null,
++    C = a && !i ? "\u21B5" : null,
+     M = e === "responding" ? "esc" : null;
+   return s.jsxs(s.Fragment, {
+     children: [s.jsx(Ye, {
+@@ -114064,15 +114008,17 @@
+           children: S
+         }) : void 0,
+         onSelect: () => y("queue")
+-      }), e === "responding" && a && s.jsx(_o, {
++      }), a && s.jsx(_o, {
+         disabled: !t,
+         isSelected: !1,
+         role: "menuitem",
+         label: c("sendMenu.steer.label", {
+           defaultValue: "Steer"
+         }),
+-        description: c("sendMenu.steer.description", {
++        description: e === "responding" ? c("sendMenu.steer.description", {
+           defaultValue: "Send into this turn; read at the next tool call"
++        }) : c("sendMenu.steer.descriptionBackground", {
++          defaultValue: "Send now; the background work keeps running"
+         }),
+         trailing: C ? s.jsx(Fg, {
+           children: C
+@@ -117134,7 +117080,7 @@
+         onClick: () => fn("claude")
+       });
+     }
+-    const Nt = [["This fork (YABCCF)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"], ["Official CloudCLI", "The project this UI is built on", "https://github.com/siteboon/claudecodeui"]];
++    const Nt = [["This fork (YABCCF)", "Steering, queue, usage, plugins and the other changes in this UI", "https://github.com/yet-another-boring-scripts/YABCCF"], ["Official YABCCF", "The project this UI is built on", "https://github.com/siteboon/claudecodeui"]];
+     function Wt({
+       onClose: K
+     }) {
+@@ -121376,7 +121322,7 @@
+           className: "flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary/80 shadow-lg shadow-primary/25 ring-1 ring-inset ring-white/20",
+           children: s.jsx("img", {
+             src: "/logo.svg",
+-            alt: "CloudCLI",
++            alt: "YABCCF",
+             className: "h-9 w-9"
+           })
+         })
+@@ -121385,7 +121331,7 @@
+         style: {
+           fontFamily: Tv
+         },
+-        children: "CloudCLI"
++        children: "YABCCF"
+       }), s.jsx("p", {
+         className: "sr-only",
+         children: e("misc.loadingState")
+@@ -121503,7 +121449,7 @@
+               className: "flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary/80 shadow-lg shadow-primary/25 ring-1 ring-inset ring-white/20",
+               children: s.jsx("img", {
+                 src: "/logo.svg",
+-                alt: "CloudCLI",
++                alt: "YABCCF",
+                 className: "h-9 w-9"
+               })
+             })
+@@ -135265,6 +135211,11 @@
+     }), s.jsx("div", {
+       className: "nav-divider"
+     }), s.jsx(jet, {}), s.jsx(KD, {}), s.jsx(GD, {}), s.jsx("div", {
++      className: "hidden px-2 md:block",
++      children: s.jsx(YabPcLink, {
++        cls: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground"
++      })
++    }), s.jsx("div", {
+       className: "hidden px-2 pb-1.5 md:block",
+       children: s.jsxs("button", {
+         className: "flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-muted-foreground transition-colors hover:bg-accent/60 hover:text-foreground",
+@@ -135278,7 +135229,12 @@
+       })
+     }), !ir && s.jsx("div", {
+       className: "hidden px-3 pb-2 text-center text-[10px] text-muted-foreground/70 md:block",
+-      children: `CloudCLI v${a}`
++      children: `YABCCF v${a}`
++    }), s.jsx("div", {
++      className: "px-3 pt-2 md:hidden",
++      children: s.jsx(YabPcLink, {
++        cls: "flex h-10 w-full items-center gap-3 rounded-xl bg-muted/40 px-3.5 text-sm text-foreground"
++      })
+     }), s.jsx("div", {
+       className: "px-3 pb-3 pt-2 md:hidden",
+       children: s.jsxs("button", {
+@@ -139436,7 +139392,7 @@
+                 }), M && s.jsx("div", {
+                   className: "text-xs text-muted-foreground",
+                   children: n("mcpServers.managed.hint", {
+-                    defaultValue: "Managed by CloudCLI."
++                    defaultValue: "Managed by YABCCF."
+                   })
+                 })]
+               })]
+@@ -142739,11 +142695,1329 @@
+             className: "rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-200",
+             children: g
+           })]
+-        })]
++        }), s.jsx(YabPcBrowser, {})]
+       })
+     })
+   });
+ }
++function yabRu(e) {
++  const t = (n, r) => {
++    for (const a in r) {
++      const o = r[a];
++      o && typeof o == "object" ? t(n[a] && typeof n[a] == "object" ? n[a] : n[a] = {}, o) : n[a] === void 0 && (n[a] = o);
++    }
++  };
++  return t(e, {
++    "common": {
++      "tabs": {
++        "views": "Представления рабочей области"
++      },
++      "navigation": {
++        "scrollTabsLeft": "Прокрутить вкладки влево",
++        "scrollTabsRight": "Прокрутить вкладки вправо"
++      },
++      "common": {
++        "cancel": "Отмена",
++        "done": "Готово",
++        "failed": "Ошибка"
++      },
++      "mainContent": {
++        "renameSessionHint": "{{title}} (дважды щёлкните, чтобы переименовать)",
++        "renameSessionLabel": "Название сессии"
++      },
++      "fileTree": {
++        "loadFailed": "Не удалось загрузить файлы",
++        "uploadToFolder": "Загрузить файлы в «{{folder}}»",
++        "dropToUploadTo": "Перетащите файлы, чтобы загрузить в «{{folder}}»",
++        "dropToUpload": "Перетащите файлы для загрузки",
++        "delete": {
++          "title": "Удалить {{type}}",
++          "folderWarning": "Эта папка и всё её содержимое будут удалены безвозвратно.",
++          "fileWarning": "Этот файл будет удалён безвозвратно.",
++          "confirm": "Удалить"
++        },
++        "uploadingFiles": "Загрузка файлов",
++        "uploadComplete": "Загрузка завершена",
++        "uploadFailed": "Ошибка загрузки",
++        "uploadedCount": "Загружено {{uploaded}} из {{total}} {{label}}",
++        "validation": {
++          "emptyName": "Имя файла не может быть пустым",
++          "invalidChars": "Имя файла содержит недопустимые символы",
++          "reserved": "Это зарезервированное имя файла",
++          "dotsOnly": "Имя файла не может состоять только из точек"
++        },
++        "toast": {
++          "renamed": "Переименовано",
++          "folderDeleted": "Папка удалена",
++          "fileDeleted": "Файл удалён",
++          "fileCreated": "Файл создан",
++          "folderCreated": "Папка создана",
++          "pathCopied": "Путь скопирован в буфер обмена",
++          "copyFailed": "Не удалось скопировать путь",
++          "folderDownloaded": "Папка скачана как ZIP"
++        },
++        "uploadFiles": "Загрузить файлы (макс. {{size}} каждый)"
++      },
++      "notifications": {
++        "genericTool": "инструмент",
++        "codes": {
++          "generic": {
++            "info": {
++              "title": "Уведомление"
++            }
++          },
++          "permission": {
++            "required": {
++              "title": "Требуется действие",
++              "body": "{{toolName}} ожидает вашего решения."
++            }
++          },
++          "run": {
++            "stopped": {
++              "title": "Запуск остановлен",
++              "body": "Причина: {{reason}}"
++            },
++            "failed": {
++              "title": "Запуск завершился ошибкой"
++            }
++          },
++          "agent": {
++            "notification": {
++              "title": "Уведомление агента"
++            }
++          }
++        }
++      },
++      "versionUpdate": {
++        "startingUpdate": "Запуск обновления...",
++        "updateStartedRestarting": "Обновление запущено. Похоже, сервер перезапускается, чтобы его применить.",
++        "unexpectedResponse": "Конечная точка обновления вернула неожиданный ответ (HTTP {{status}}). Обновите вручную командой ниже.",
++        "connectionInterrupted": "Соединение с сервером прервано — вероятно, он перезапускается, чтобы применить обновление.",
++        "unknownError": "Неизвестная ошибка",
++        "refreshNow": "Обновляем окно...",
++        "refreshIn_one": "Окно обновится через {{count}} секунду. Если обновление не применилось, ПЕРЕЗАПУСТИТЕ окружение.",
++        "refreshIn_other": "Окно обновится через {{count}} секунд. Если обновление не применилось, ПЕРЕЗАПУСТИТЕ окружение.",
++        "refreshIn_few": "Окно обновится через {{count}} секунды. Если обновление не применилось, ПЕРЕЗАПУСТИТЕ окружение.",
++        "refreshIn_many": "Окно обновится через {{count}} секунд. Если обновление не применилось, ПЕРЕЗАПУСТИТЕ окружение."
++      },
++      "commandPalette": {
++        "title": "Палитра команд",
++        "pages": {
++          "actions": "Действия",
++          "files": "Файлы",
++          "sessions": "Сессии",
++          "commits": "Коммиты",
++          "branches": "Ветки"
++        },
++        "backToAll": "Назад ко всему",
++        "backspaceHint": "Backspace — назад",
++        "searchPage": "Поиск: {{page}}…",
++        "searchAnything": "Начните вводить для поиска…",
++        "noResults": "Ничего не найдено.",
++        "groupActions": "Действия",
++        "groupNavigate": "Навигация",
++        "groupGit": "Git",
++        "groupSettings": "Настройки",
++        "groupSessions": "Сессии",
++        "groupFiles": "Файлы",
++        "groupCommits": "Коммиты",
++        "groupBranches": "Ветки",
++        "startNewChat": "Начать новый чат",
++        "selectProjectFirst": "Сначала выберите проект",
++        "openSettings": "Открыть настройки",
++        "toggleTheme": "Переключить тему",
++        "navChat": "Перейти к чату",
++        "navFiles": "Перейти к файлам",
++        "navShell": "Перейти к терминалу",
++        "navGit": "Перейти к Git",
++        "navTasks": "Перейти к задачам",
++        "gitFetch": "Git: Fetch",
++        "gitPull": "Git: Pull",
++        "gitPush": "Git: Push",
++        "settingsItem": "Настройки: {{label}}",
++        "browseAllSessions": "Все сессии ({{count}})",
++        "browseAllFiles": "Все файлы ({{count}})",
++        "browseAllCommits": "Все коммиты ({{count}})",
++        "browseAllBranches": "Все ветки ({{count}})",
++        "switchTo": "Переключиться на: {{name}}"
++      },
++      "folderBrowser": {
++        "title": "Выберите папку",
++        "hideHidden": "Скрыть скрытые папки",
++        "showHidden": "Показать скрытые папки",
++        "createNew": "Создать новую папку",
++        "newFolderPlaceholder": "Имя новой папки",
++        "create": "Создать",
++        "loadFailed": "Не удалось загрузить папки",
++        "createFailed": "Не удалось создать папку",
++        "noSubfolders": "Подпапки не найдены",
++        "select": "Выбрать",
++        "pathLabel": "Путь:",
++        "useThisFolder": "Использовать эту папку"
++      },
++      "misc": {
++        "errorTitle": "Что-то пошло не так",
++        "errorDescription": "При загрузке интерфейса чата произошла ошибка.",
++        "errorDetails": "Подробности ошибки",
++        "tryAgain": "Попробовать снова",
++        "projectFallback": "Проект",
++        "openMenu": "Открыть меню",
++        "noProjectSelected": "Проект не выбран",
++        "projectRequiredForShell": "Чтобы открыть терминал, нужен проект",
++        "completedBadge": "(Завершено)",
++        "close": "Закрыть",
++        "hideToken": "Скрыть токен",
++        "showToken": "Показать токен",
++        "unknownProvider": "Неизвестно",
++        "browseFolders": "Обзор папок",
++        "closeLoginModal": "Закрыть окно входа",
++        "pluginLoadFailed": "Не удалось загрузить плагин: {{error}}"
++      },
++      "workflow": {
++        "title": "Воркфлоу",
++        "status": {
++          "running": "выполняется",
++          "completed": "готово",
++          "failed": "ошибка",
++          "stopped": "нет результата"
++        },
++        "stoppedHint": "Запуск завершился раньше, чем этот воркфлоу передал результат",
++        "phases": "Фазы",
++        "agents": "Агенты",
++        "agentsFinished_one": "{{finished}} из {{count}} агент завершил",
++        "agentsFinished_other": "{{finished}} из {{count}} агентов завершили",
++        "agentsFailed": "ошибок: {{count}}",
++        "agentsProgress_one": "{{finished}}/{{count}} агент",
++        "agentsProgress_other": "{{finished}}/{{count}} агентов",
++        "agentStatus": {
++          "queued": "в очереди",
++          "running": "выполняется",
++          "completed": "готово",
++          "failed": "ошибка",
++          "stopped": "нет результата"
++        },
++        "agentTokens": "{{tokens}} токенов",
++        "agentToolCalls_one": "{{count}} вызов инструмента",
++        "agentToolCalls_other": "{{count}} вызовов инструментов",
++        "agentTimelineLoading": "Читаем шаги агента…",
++        "agentTimelineEmpty": "Пока ничего не записано",
++        "agentTimelineUnavailable": "Шаги недоступны: {{reason}}",
++        "usage": "{{toolUses}} вызовов инструментов · {{elapsed}}",
++        "currentAgent": "текущий: {{label}}",
++        "result": "Результат",
++        "script": "Скрипт",
++        "backgroundTasks": "Фоновые задачи",
++        "backgroundAgent": "Агент",
++        "backgroundCommand": "Команда",
++        "backgroundMonitor": "Монитор",
++        "stopTask": "Остановить",
++        "taskRowNotLoaded": "Запущено ранее в этом разговоре; нажмите, чтобы загрузить",
++        "taskOfAgent": "Запущено одним из агентов этой сессии",
++        "agentsFinished_few": "{{finished}} из {{count}} агента завершили",
++        "agentsFinished_many": "{{finished}} из {{count}} агентов завершили",
++        "agentsProgress_few": "{{finished}}/{{count}} агента",
++        "agentsProgress_many": "{{finished}}/{{count}} агентов",
++        "agentToolCalls_few": "{{count}} вызова инструментов",
++        "agentToolCalls_many": "{{count}} вызовов инструментов"
++      },
++      "cancel": "Отмена"
++    },
++    "settings": {
++      "tabs": {
++        "skills": "Навыки"
++      },
++      "voiceSettings": {
++        "title": "Голос",
++        "description": "Ввод речи в текст и озвучивание через аудио-бэкенд, совместимый с OpenAI.",
++        "enable": "Включить голос",
++        "enableDescription": "Показывать кнопку микрофона и кнопку озвучивания у сообщений.",
++        "backendTitle": "Бэкенд",
++        "backendDescription": "Укажите OpenAI, Groq или локальный сервер (LocalAI, Speaches, Kokoro-FastAPI). Оставьте пустым, чтобы использовать сервер по умолчанию.",
++        "baseUrl": "Базовый URL",
++        "apiKey": "API-ключ",
++        "sttModel": "Модель распознавания речи",
++        "ttsModel": "Модель синтеза речи",
++        "voice": "Голос",
++        "format": "Формат аудио",
++        "note": "Пользовательский базовый URL вызывается напрямую из браузера и должен разрешать CORS-запросы. Оставьте пустым, чтобы использовать бэкенд, настроенный на сервере."
++      },
++      "quickSettings": {
++        "voiceEnabled": "Голос (микрофон и озвучивание)"
++      },
++      "terminalShortcuts": {
++        "paste": "Вставить"
++      },
++      "mainTabs": {
++        "voice": "Голос",
++        "browser": "Браузер"
++      },
++      "notifications": {
++        "desktop": {
++          "title": "Уведомления для этого приложения",
++          "enable": "Включить уведомления",
++          "disable": "Выключить уведомления",
++          "enabled": "Уведомления включены для этого приложения",
++          "unsupported": "Уведомления рабочего стола в этой системе не поддерживаются."
++        }
++      },
++      "appearanceSettings": {
++        "keepProjectsExpanded": {
++          "section": "Боковая панель",
++          "label": "Держать проекты развернутыми",
++          "description": "Открывать сразу несколько проектов и запоминать их после перезагрузки."
++        }
++      },
++      "mcpForm": {
++        "scopes": {
++          "userGlobal": "Пользователь (глобально)",
++          "userAllProviders": "Пользователь (все провайдеры)",
++          "local": "Claude Local",
++          "project": "Проект",
++          "projectAllProviders": "Проект (все провайдеры)",
++          "userGlobalDesc": "Доступно во всех проектах на этом компьютере",
++          "userAllProvidersDesc": "Записывается в пользовательский конфиг каждого провайдера и доступно во всех проектах на этом компьютере",
++          "localDesc": "Хранится в пользовательских настройках Claude для выбранного проекта",
++          "projectDesc": "Хранится в рабочей области выбранного проекта",
++          "projectAllProvidersDesc": "Записывается в рабочую область выбранного проекта для каждого провайдера"
++        },
++        "unsupportedTransport": "Добавление MCP-сервера поддерживает только stdio и http для всех провайдеров, но не {{transport}}.",
++        "addToProvider": "{{action}} в {{provider}}",
++        "workingDirectory": "Рабочая директория",
++        "envVarNames": "Имена переменных окружения",
++        "bearerTokenEnvVar": "Переменная окружения Bearer-токена"
++      },
++      "agents": {
++        "account": {
++          "opencode": {
++            "description": "Ассистент OpenCode CLI"
++          }
++        },
++        "subscriptionOverride": {
++          "title": "Вход по подписке не используется",
++          "description": "{{variable}} задана в {{source}}, поэтому Claude Code списывает каждый запрос с этого ключа как оплату по API за использование, а не использует вход по подписке.",
++          "descriptionWithEmail": "{{variable}} задана в {{source}}, поэтому Claude Code списывает каждый запрос с этого ключа как оплату по API за использование, а не использует вход по подписке ({{email}}).",
++          "source": {
++            "process_env": "окружение сервера",
++            "settings_file": "~/.claude/settings.json"
++          },
++          "fix": {
++            "process_env": "Чтобы использовать подписку, удалите {{variable}} там, где запускается сервер (.env, профиль оболочки, юнит службы), и перезапустите сервер.",
++            "settings_file": "Чтобы использовать подписку, удалите {{variable}} из блока \"env\" в ~/.claude/settings.json."
++          }
++        }
++      },
++      "mcpServers": {
++        "description": {
++          "opencode": "MCP-серверы дают OpenCode дополнительные инструменты и источники данных"
++        },
++        "managed": {
++          "badge": "Управляется",
++          "hint": "Управляется YABCCF."
++        }
++      },
++      "pluginSettings": {
++        "starterPluginLabel": "Стартовый плагин",
++        "sections": {
++          "officialTitle": "Официальные плагины",
++          "officialDescription": "Поддерживаются командой CloudCLI и готовы к прямой установке.",
++          "unofficialTitle": "Другие плагины",
++          "unofficialDescription": "Неофициальные плагины и интеграции других пользователей. Перед установкой проверьте источник."
++        },
++        "terminalPlugin": {
++          "name": "Терминал",
++          "badge": "официальный",
++          "description": "Встроенный терминал с полным доступом к оболочке прямо в интерфейсе.",
++          "install": "Установить"
++        },
++        "scheduledPromptPlugin": {
++          "name": "Расписанные промпты",
++          "badge": "неофициальный",
++          "description": "Запускайте промпты для рабочей области по расписанию, смотрите историю запусков и управляйте регулярными локальными задачами.",
++          "install": "Установить"
++        },
++        "prismCloudCLI": {
++          "name": "PRISM CloudCLI",
++          "badge": "неофициальный",
++          "description": "Анализ сессий для Claude Code внутри YABCCF. Смотрите, почему сессии расходуют токены, не покидая браузер.",
++          "install": "Установить"
++        },
++        "sessionManagerPlugin": {
++          "name": "Сессии",
++          "badge": "неофициальный",
++          "description": "Просмотр, управление и завершение активных сессий Claude Code.",
++          "install": "Установить"
++        },
++        "tokenCostCalculatorPlugin": {
++          "name": "Калькулятор стоимости токенов",
++          "badge": "неофициальный",
++          "description": "Расчёт стоимости API по ценам моделей и использованию токенов, с поддержкой готовых цен моделей.",
++          "install": "Установить"
++        },
++        "taskQueuePlugin": {
++          "name": "Очередь задач",
++          "badge": "неофициальный",
++          "description": "Панель очереди задач для просмотра, фильтрации и запуска задач агентов.",
++          "install": "Установить"
++        },
++        "githubIssuesBoardPlugin": {
++          "name": "GitHub Issues Board",
++          "badge": "неофициальный",
++          "description": "Канбан-доска для GitHub Issues с двусторонней синхронизацией TaskMaster и автоустановкой CLI-навыка /github-task",
++          "install": "Установить"
++        },
++        "claudeUsagePlugin": {
++          "name": "Claude Usage",
++          "badge": "неофициальный",
++          "description": "Отслеживание текущих лимитов тарифа Claude Code и истории токенов и затрат за 30 дней.",
++          "install": "Установить"
++        },
++        "codexUsagePlugin": {
++          "name": "Codex Usage",
++          "badge": "неофициальный",
++          "description": "Отслеживание текущих лимитов тарифа Codex, времени сброса и активности токенов аккаунта за 30 дней.",
++          "install": "Установить"
++        },
++        "glmUsagePlugin": {
++          "name": "GLM Usage",
++          "badge": "неофициальный",
++          "description": "Отслеживание текущих квот тарифа GLM/Zhipu для программирования и истории токенов за 30 дней.",
++          "install": "Установить"
++        },
++        "agentMonitorPlugin": {
++          "name": "Монитор агентов",
++          "badge": "неофициальный",
++          "description": "Просмотр фоновых субагентов и оболочек, которые продолжают работать после окончания чата, и их остановка.",
++          "install": "Установить"
++        }
++      },
++      "skillsPage": {
++        "description": "Управляйте навыками {{provider}} из локальных файлов, целых папок и расположений с учётом проекта.",
++        "searchPlaceholder": "Поиск навыков...",
++        "searchAriaLabel": "Поиск навыков",
++        "clearSearch": "Очистить поиск навыков",
++        "addSkill": "Добавить навык",
++        "refresh": "Обновить",
++        "scanningProjectSkills": "Сканирование навыков проекта...",
++        "addDialogTitle": "Добавить навык {{provider}}",
++        "addDialogDescription": "Загрузите файл SKILL.md или целую папку навыка.",
++        "closeDialog": "Закрыть диалог добавления навыка",
++        "savedSuccessfully": "Навыки сохранены.",
++        "footerHint": "При загрузке папки сохраняется её имя; отдельные файлы используют `name` из SKILL.md.",
++        "installWithCount_one": "Установить {{count}} навык",
++        "installWithCount_other": "Установить {{count}} навыка",
++        "installPlain": "Установить навык",
++        "loading": "Загрузка навыков {{provider}}…",
++        "emptyTitle": "Навыки пока не найдены",
++        "emptyDescription": "Добавьте глобальный навык выше или создайте папки навыков для проекта в рабочей области.",
++        "noMatchTitle": "Нет подходящих навыков",
++        "installWithCount_few": "Установить {{count}} навыка",
++        "installWithCount_many": "Установить {{count}} навыков",
++        "noMatchDescription": "Попробуйте другую команду, имя, область, проект или путь к источнику.",
++        "count_one": "{{count}} навык",
++        "count_other": "{{count}} навыка",
++        "noDescription": "Описание не указано во front matter навыка.",
++        "pluginBadge": "Плагин: {{name}}",
++        "projectBadge": "Проект: {{name}}",
++        "source": "Источник",
++        "upload": {
++          "dropTitle": "Перетащите папку навыка или SKILL.md",
++          "dropHint": "Папки могут содержать скрипты, справочники и ресурсы.",
++          "chooseFiles": "Выбрать файлы",
++          "chooseFolder": "Выбрать папку",
++          "readyToInstall": "Готово к установке",
++          "filesCount_one": "{{count}} файл",
++          "filesCount_other": "{{count}} файла",
++          "markdownFile": "Файл Markdown",
++          "removeFile": "Удалить {{name}}",
++          "hideInstallLocation": "Скрыть место установки",
++          "whereToInstall": "Где будет установлено?",
++          "filesCount_few": "{{count}} файла",
++          "filesCount_many": "{{count}} файлов"
++        },
++        "errors": {
++          "tooManyFiles": "Папка навыка может содержать не более {{max}} файлов.",
++          "tooLarge": "Общий размер выбранных папок навыков должен быть меньше 30 МБ.",
++          "noSkillMd": "В выбранной папке нет файла SKILL.md.",
++          "couldNotReadSkillMd": "Не удалось прочитать SKILL.md из {{folder}}.",
++          "readFailed": "Не удалось прочитать папку навыка",
++          "dropMarkdown": "Перетащите один или несколько файлов Markdown или папку с SKILL.md.",
++          "addFirst": "Сначала добавьте один или несколько файлов Markdown.",
++          "importFailed": "Не удалось импортировать навыки"
++        },
++        "scopes": {
++          "user": "Пользователь",
++          "plugin": "Плагин",
++          "repo": "Репозиторий",
++          "project": "Проект",
++          "admin": "Администратор",
++          "system": "Системный"
++        },
++        "count_few": "{{count}} навыка",
++        "count_many": "{{count}} навыков"
++      },
++      "browserUse": {
++        "title": "Браузер",
++        "subtitle": "Отслеживайте сеансы браузера, открытые ИИ-агентами.",
++        "openSettings": "Открыть настройки браузера",
++        "refreshSessions": "Обновить сеансы браузера",
++        "runtimeDisabled": "Отключено",
++        "runtimeReady": "Готово",
++        "runtimeInstalling": "Установка",
++        "runtimeSetupRequired": "Требуется настройка",
++        "loadFailed": "Не удалось загрузить браузер",
++        "actionFailed": "Действие в браузере не выполнено",
++        "inputPlaceholder": "Введите текст и нажмите Enter, чтобы отправить его на страницу",
++        "inputSend": "Отправить",
++        "inputEnter": "Enter",
++        "inputTab": "Tab",
++        "inputBackspace": "Backspace",
++        "inputHint": "Нажмите на скриншот, чтобы кликнуть по странице, или выберите его и используйте стрелки (с Shift — шаг больше), затем Enter или пробел.",
++        "surfaceAriaLabel": "Скриншот браузера. Стрелками перемещайте указатель, Enter или пробел — нажатие.",
++        "requestFailed": "Ошибка запроса ({{status}})",
++        "never": "Никогда",
++        "unknown": "Неизвестно",
++        "justNow": "Только что",
++        "secondsAgo": "{{n}} с назад",
++        "minutesAgo": "{{n}} мин назад",
++        "hoursAgo": "{{n}} ч назад",
++        "daysAgo": "{{n}} дн назад",
++        "noPageLoaded": "Страница не загружена",
++        "waitingAction": "Ожидание",
++        "emptyTitleEnabled": "Сеансов браузера пока нет",
++        "emptyTitleDisabled": "Браузер отключён",
++        "emptyDescEnabled": "Сеансы браузера агентов появятся здесь, пока ИИ-задача использует браузер.",
++        "emptyDescDisabled": "Включите браузер в настройках, чтобы агенты могли открывать отслеживаемые сеансы.",
++        "runtimeSetupTitle": "Требуется настройка среды выполнения",
++        "installing": "Установка...",
++        "installRuntime": "Установить runtime",
++        "promptLabel": "Промпт",
++        "prompt1": "Используйте браузер, чтобы проверить процесс оформления заказа и сообщить о нерабочих состояниях интерфейса.",
++        "prompt2": "Откройте <url> в браузере, взаимодействуйте со страницей и кратко опишите, что изменилось после каждого шага.",
++        "screenshotAlt": "Скриншот сеанса браузера",
++        "waitingScreenshot": "Ожидание скриншота",
++        "waitingScreenshotHint": "Следующий снимок браузера агента появится здесь.",
++        "activeCount": "{{n}} активных",
++        "totalCount": "{{n}} всего",
++        "updated": "Обновлено {{time}}",
++        "statusEmpty": "пусто",
++        "fullScreen": "Полный экран",
++        "stopSession": "Остановить сеанс",
++        "deleteSession": "Удалить сеанс",
++        "sessions": "Сеансы",
++        "noSessions": "Сеансов браузера агентов нет.",
++        "selected": "Выбрано",
++        "statusLabel": "Статус",
++        "none": "Нет",
++        "lastAction": "Последнее действие",
++        "profileLabel": "Профиль",
++        "temporaryProfile": "Временный",
++        "stop": "Остановить",
++        "delete": "Удалить",
++        "sessionFallback": "Сеанс браузера",
++        "close": "Закрыть",
++        "statusReadySession": "готов",
++        "statusStoppedSession": "остановлен",
++        "statusUnavailableSession": "недоступен",
++        "installFailed": "Не удалось установить среду браузера"
++      },
++      "browserUseSettings": {
++        "sectionTitle": "Браузер",
++        "sectionDescription": "Разрешить агентам создавать защищённые сеансы Playwright, которые можно отслеживать на вкладке «Браузер».",
++        "enableLabel": "Включить браузер",
++        "enableDescription": "Регистрирует «Браузер» для поддерживаемых агентов. Агенты могут создавать сеансы браузера; вы можете смотреть, останавливать и удалять их.",
++        "enableAriaLabel": "Включить браузер",
++        "playwrightLabel": "Playwright",
++        "chromiumLabel": "Chromium",
++        "statusPrefix": "Статус",
++        "checking": "проверка...",
++        "installed": "установлен",
++        "missing": "отсутствует",
++        "ready": "готово",
++        "setupRequired": "требуется настройка",
++        "disabled": "отключено",
++        "runtimeRequiredTitle": "Требуется среда браузера",
++        "runtimeRequiredFallback": "Установите среду браузера, прежде чем агенты смогут создавать сеансы «Браузера».",
++        "installing": "Установка...",
++        "installRuntime": "Установить среду",
++        "loadSettingsFailed": "Не удалось загрузить настройки браузера",
++        "loadStatusFailed": "Не удалось загрузить статус браузера",
++        "saveFailed": "Не удалось сохранить настройки браузера",
++        "installFailed": "Не удалось установить среду браузера"
++      },
++      "mcpServersAdd": {
++        "menuLabel": "Добавить MCP-сервер",
++        "globalButtonLabel": "Добавить глобальный MCP-сервер",
++        "providerButtonLabel": "Добавить MCP-сервер ({{provider}})",
++        "globalAddDescription": "«Добавить глобальный MCP-сервер» записывает один общий stdio- или HTTP-сервер в Claude, Cursor, Codex и OpenCode.",
++        "providerAddDescription": "{{button}} меняет только {{provider}}.",
++        "globalModalDescription": "Добавляет этот MCP-сервер для каждого провайдера: Claude, Cursor, Codex и OpenCode. Поддерживаются только транспорты stdio и HTTP, так как одна и та же конфигурация должна работать у всех провайдеров.",
++        "refreshingScopes": "Обновление областей проектов...",
++        "loadingServers": "Загрузка MCP-серверов...",
++        "configCwd": "Рабочая папка",
++        "configEnvVars": "Переменные окружения"
++      },
++      "mcpTeamCard": {
++        "title": "Командные конфигурации MCP",
++        "description": "Делитесь конфигурациями MCP-серверов с командой. Все остаются синхронизированы автоматически.",
++        "proLink": "Доступно в YABCCF Pro"
++      },
++      "mcpServersAddErrors": {
++        "loadFailedProvider": "Не удалось загрузить MCP-серверы ({{provider}})",
++        "deleteFailed": "Не удалось удалить MCP-сервер",
++        "saveFailed": "Не удалось сохранить MCP-сервер",
++        "saveGlobalFailed": "Не удалось сохранить MCP-сервер для всех провайдеров",
++        "selectProjectRequired": "Выберите проект для MCP-серверов с областью проекта",
++        "globalScopeUnsupported": "«Добавить MCP-сервер» поддерживает только область пользователя или проекта для всех провайдеров.",
++        "globalAddFailed": "Не удалось добавить MCP-сервер для всех провайдеров. {{details}}",
++        "deleteConfirm": "Точно удалить этот MCP-сервер?",
++        "unknownError": "Неизвестная ошибка"
++      },
++      "about": {
++        "tagline": "Открытый интерфейс для ИИ-ассистента программирования",
++        "starOnGitHub": "Поставить звезду на GitHub",
++        "docs": "Документация",
++        "hostedTitle": "Попробуйте YABCCF Hosted",
++        "hostedDescription": "Совместная работа в команде, общие конфигурации MCP, синхронизация настроек между окружениями и управляемая инфраструктура.",
++        "learnMore": "Подробнее",
++        "proFeaturesTitle": "Возможности YABCCF Pro",
++        "syncSettingsTitle": "Синхронизация настроек",
++        "syncSettingsDescription": "Синхронизируйте настройки, конфигурации MCP и тему во всех ваших окружениях.",
++        "teamManagementTitle": "Управление командой",
++        "teamManagementDescription": "Несколько пользователей, доступ на основе ролей и общие проекты для вашей команды.",
++        "licensed": "Лицензия AGPL-3.0",
++        "proCta": "Доступно в YABCCF Pro"
++      }
++    },
++    "auth": {
++      "login": {
++        "footerText": "Введите учётные данные для доступа к YABCCF"
++      },
++      "register": {
++        "errors": {
++          "requiredFields": "Заполните все поля.",
++          "usernameLength": "Имя пользователя должно быть не короче 3 символов.",
++          "passwordLength": "Пароль должен быть не короче 6 символов."
++        },
++        "description": "Создайте аккаунт, чтобы начать",
++        "footerText": "Это система с одним пользователем. Можно создать только один аккаунт.",
++        "placeholderUsername": "Придумайте имя пользователя",
++        "placeholderPassword": "Придумайте пароль",
++        "placeholderConfirm": "Введите пароль ещё раз",
++        "hint": "Не менее 3 символов для имени пользователя и 6 для пароля.",
++        "settingUp": "Настройка..."
++      },
++      "onboarding": {
++        "gitStepTitle": "Настройка Git",
++        "gitStepDescription": "Укажите свою личность Git, чтобы коммиты правильно связывались с вами.",
++        "gitNameLabel": "Имя в Git",
++        "gitNamePlaceholder": "Иван Иванов",
++        "gitNameHint": "Сохраняется как `git config --global user.name`.",
++        "gitEmailLabel": "Email в Git",
++        "gitEmailPlaceholder": "ivan@example.com",
++        "gitEmailHint": "Сохраняется как `git config --global user.email`.",
++        "agentsStepTitle": "Подключите ИИ-агентов",
++        "agentsStepDescription": "Войдите в один или несколько ИИ-ассистентов программирования. Все необязательны.",
++        "agentsLaterHint": "Настроить это можно позже в «Настройках».",
++        "stepConnectAgents": "Подключение агентов",
++        "required": "Обязательно",
++        "checking": "Проверка...",
++        "connected": "Подключено",
++        "notConnected": "Не подключено",
++        "login": "Войти",
++        "errorNameEmailRequired": "Нужны имя и email для git.",
++        "errorInvalidEmail": "Введите корректный email.",
++        "errorSaveGitConfig": "Не удалось сохранить настройки git",
++        "errorCompleteOnboarding": "Не удалось завершить настройку",
++        "previous": "Назад",
++        "saving": "Сохранение...",
++        "next": "Далее",
++        "completing": "Завершение...",
++        "completeSetup": "Завершить настройку"
++      },
++      "errors": {
++        "authStatusCheckFailed": "Не удалось проверить статус авторизации",
++        "loginFailed": "Не удалось войти",
++        "registrationFailed": "Не удалось зарегистрироваться",
++        "networkError": "Ошибка сети. Попробуйте ещё раз.",
++        "sessionExpired": "Сессия истекла. Войдите снова."
++      },
++      "misc": {
++        "hide": "Скрыть пароль",
++        "show": "Показать пароль",
++        "loadingState": "Загрузка состояния авторизации…",
++        "openSource": "YABCCF с открытым исходным кодом"
++      }
++    },
++    "sidebar": {
++      "pinned": {
++        "title": "Закреплённые сессии",
++        "pin": "Закрепить сессию",
++        "unpin": "Открепить сессию",
++        "error": "Не удалось загрузить или сохранить закрепления сессий. Попробуйте ещё раз."
++      },
++      "tooltips": {
++        "backgroundWorkIndicator": "Выполняется фоновая работа",
++        "processingSessionIndicator": "Обработка сессии"
++      },
++      "messages": {
++        "archiveSessionFailed": "Не удалось архивировать сессию. Попробуйте ещё раз.",
++        "archiveSessionError": "Ошибка при архивировании сессии. Попробуйте ещё раз."
++      },
++      "search": {
++        "runningTooltip": "Запущенные сессии",
++        "archiveOnlyTooltip": "Только архив",
++        "archivedPlaceholder": "Поиск в архивных сессиях...",
++        "runningPlaceholder": "Поиск запущенных сессий..."
++      },
++      "recent": {
++        "title": "Недавние диалоги",
++        "emptyTitle": "Диалогов пока нет",
++        "emptyDescription": "Здесь будут появляться недавно обновлённые диалоги.",
++        "loadFailed": "Не удалось загрузить недавние диалоги",
++        "loadMore": "Загрузить более старые диалоги",
++        "loadingMore": "Загрузка..."
++      },
++      "deleteConfirmation": {
++        "confirmDeleteSession": "Удалить навсегда",
++        "deleteSessionNotice": "Сессия и её история будут удалены. Это нельзя отменить."
++      },
++      "running": {
++        "emptyTitle": "Нет запущенных сессий",
++        "noMatchingSessions": "Ни одна запущенная сессия не подходит под поиск.",
++        "emptyDescription": "Активная работа появится здесь, пока провайдер её обрабатывает.",
++        "title": "Сейчас запущено"
++      },
++      "archived": {
++        "loadingTitle": "Загрузка архива...",
++        "loadingDescription": "Получаем скрытые рабочие пространства и сессии, которые можно восстановить.",
++        "noMatchingSessions": "Нет подходящих архивных элементов",
++        "emptyTitle": "Архив пуст",
++        "tryDifferentSearch": "Попробуйте другой запрос.",
++        "emptyDescription": "Здесь появятся рабочие пространства и сессии, которые вы скроете из активного списка.",
++        "title": "Архив",
++        "restoreHint": "Восстанавливайте элементы, когда понадобится",
++        "restoreProject": "Восстановить рабочее пространство",
++        "restoreAction": "Восстановить",
++        "restore": "Восстановить сессию",
++        "deletePermanently": "Удалить навсегда"
++      }
++    },
++    "chat": {
++      "copyMessage": {
++        "markdownShort": "MD",
++        "textShort": "TXT"
++      },
++      "messageTypes": {
++        "opencode": "OpenCode"
++      },
++      "interactive": {
++        "title": "Интерактивный запрос",
++        "waiting": "Ожидание вашего ответа в CLI",
++        "instruction": "Выберите вариант в терминале, где запущен Claude.",
++        "selectedOption": "✓ Claude выбрал вариант {{number}}",
++        "instructionDetail": "В CLI этот вариант выбирается интерактивно стрелками или вводом номера."
++      },
++      "mcpElicitation": {
++        "asks": "{{server}} запрашивает ваш ввод",
++        "submit": "Отправить",
++        "decline": "Отклонить",
++        "openLink": "Открыть ссылку",
++        "unsafeUrl": "Открывать отсюда можно только ссылки http и https.",
++        "optional": "необязательно",
++        "choose": "Выберите…",
++        "required": "Обязательно",
++        "notANumber": "Введите число",
++        "notAnInteger": "Введите целое число",
++        "tooSmall": "Не меньше {{value}}",
++        "tooLarge": "Не больше {{value}}",
++        "tooShort": "Не меньше {{count}} символов",
++        "tooLong": "Не больше {{count}} символов",
++        "tooFew": "Выберите не меньше {{count}}",
++        "tooMany": "Выберите не больше {{count}}",
++        "notAnEmail": "Введите email",
++        "notAUri": "Введите полный адрес, например https://example.com",
++        "notADate": "Введите дату",
++        "notADateTime": "Введите дату и время",
++        "notTheFormat": "Некорректный формат: {{format}}"
++      },
++      "voice": {
++        "input": "Голосовой ввод",
++        "stopRecording": "Остановить запись",
++        "transcribing": "Расшифровка…",
++        "speak": "Прочитать вслух",
++        "stopSpeaking": "Стоп",
++        "loading": "Загрузка…"
++      },
++      "input": {
++        "attachmentRejected": {
++          "title_one": "Не удалось прикрепить {{count}} файл",
++          "title_few": "Не удалось прикрепить {{count}} файла",
++          "title_many": "Не удалось прикрепить {{count}} файлов",
++          "title_other": "Не удалось прикрепить {{count}} файла",
++          "tooLarge": "больше {{maxSize}} МБ",
++          "tooMany": "превышает лимит в {{maxCount}} файлов",
++          "dismiss": "Скрыть"
++        },
++        "hintText": {
++          "queue": "Enter, чтобы поставить следующее сообщение в очередь"
++        },
++        "queue": {
++          "sendNext": "Поставить следующее сообщение в очередь",
++          "label": "В очереди",
++          "willSend": "Отправится, когда это завершится",
++          "edit": "Изменить сообщение в очереди",
++          "delete": "Удалить сообщение из очереди"
++        },
++        "steer": {
++          "label": "Корректировка",
++          "sending": "Отправка…",
++          "willRead": "{{provider}} прочитает его на следующем вызове инструмента",
++          "attachments_one": "{{count}} файл прикреплён",
++          "attachments_other": "{{count}} файла прикреплены",
++          "attachments_few": "{{count}} файла прикреплены",
++          "attachments_many": "{{count}} файлов прикреплены"
++        }
++      },
++      "composer": {
++        "reasoning": "Рассуждение",
++        "model": "Модель",
++        "effortDefault": "По умолчанию",
++        "loadingModels": "Загрузка моделей…",
++        "modelMenu": "Выбрать модель и уровень рассуждения",
++        "commands": {
++          "help": "Показать справку по Claude Code",
++          "models": "Посмотреть доступные модели для текущего провайдера",
++          "clear": "Очистить контекст сессии, сохранив историю",
++          "cost": "Показать использование токенов",
++          "memory": "Открыть файл памяти CLAUDE.md для редактирования",
++          "config": "Открыть настройки и конфигурацию",
++          "status": "Показать статус системы и информацию о версии"
++        }
++      },
++      "providerSelection": {
++        "readyPrompt": {
++          "opencode": "Готово к работе с OpenCode на {{model}}. Начните вводить сообщение ниже."
++        },
++        "chooseModel": "Выберите модель",
++        "chooseModelDescription": "Встроенные и пользовательские модели в одном списке",
++        "addModel": "Добавить модель",
++        "searchModels": "Поиск моделей...",
++        "manageModels": "Управление моделями",
++        "noModelsFound": "Модели не найдены.",
++        "loadingModels": "Загрузка моделей…",
++        "clickToChange": "Нажмите, чтобы сменить модель"
++      },
++      "sideQuestion": {
++        "label": "Побочный вопрос · не входит в сессию",
++        "pending": "Отвечаю в стороне",
++        "failed": "Побочный вопрос не удался.",
++        "dismiss": "Скрыть",
++        "unsupported": "Этот провайдер не может отвечать на побочные вопросы.",
++        "noSession": "Побочные вопросы требуют существующего чата; этот ещё не начат."
++      },
++      "sendMenu": {
++        "trigger": "Варианты отправки",
++        "queue": {
++          "label": "В очередь",
++          "descriptionResponding": "Отправить, когда этот ход завершится",
++          "descriptionBackground": "Отправить, когда завершится фоновая работа"
++        },
++        "steer": {
++          "label": "Корректировка",
++          "description": "Отправить в этот ход; будет прочитано на следующем вызове инструмента",
++          "descriptionBackground": "Отправить сейчас, фоновая работа продолжится"
++        },
++        "sideQuestion": {
++          "label": "Побочный вопрос",
++          "description": "Спросить в стороне сейчас; сессия этого не увидит"
++        },
++        "stop": {
++          "label": "Остановить",
++          "description": "Остановить генерацию ответа"
++        },
++        "sendAnyway": {
++          "label": "Всё равно отправить",
++          "description": "Отправить сейчас; это остановит фоновую работу"
++        }
++      },
++      "claudeStatus": {
++        "stop": "Остановить",
++        "backgroundWork": "Фоновая работа",
++        "backgroundTask": {
++          "workflow": "Воркфлоу {{name}}",
++          "agent": "Агент {{description}}",
++          "command": "Команда {{description}}",
++          "count": "Задач: {{count}}",
++          "prompt": {
++            "title": "В этой сессии всё ещё работает фоновая задача",
++            "description": "Новое сообщение запускает новый ход, и это остановит фоновую работу; всё, о чём она ещё не сообщила, будет потеряно. Поставьте сообщение в очередь, чтобы отправить его, когда работа завершится.",
++            "cancel": "Отмена",
++            "queue": "В очередь",
++            "sendAnyway": "Всё равно отправить",
++            "sideQuestion": "Побочный вопрос"
++          }
++        }
++      },
++      "export": {
++        "includeSideQuestions": "Включить побочные вопросы"
++      },
++      "misc": {
++        "copyToClipboard": "Копировать в буфер обмена",
++        "copyCommand": "Копировать команду",
++        "runningTask": "Выполняется задача",
++        "userAskedRevise": "Пользователь попросил пересмотреть план",
++        "typeAnswer": "Введите ответ...",
++        "skipOne": "Пропустить",
++        "skipAll": "Пропустить все",
++        "exportChat": "Экспорт чата",
++        "closeImagePreview": "Закрыть просмотр изображения",
++        "availableCommands": "Доступные команды",
++        "filterCommands": "Фильтр команд...",
++        "closeModal": "Закрыть результат команды",
++        "noDescription": "Описание отсутствует.",
++        "modelChangeFailed": "Не удалось сменить модель.",
++        "choiceSavedHint": "Ваш выбор сохранён для этой сессии и станет значением по умолчанию для новых чатов.",
++        "docsSearchSubtitle": "Ищите встроенные функции, шаблоны синтаксиса и использование команд, не выходя из чата.",
++        "enterModelInfo": "Введите название модели и ID модели.",
++        "modelSaveFailed": "Не удалось сохранить модель.",
++        "modelDeleteFailed": "Не удалось удалить модель.",
++        "cancelEditing": "Отменить редактирование",
++        "userDeniedTool": "Пользователь отклонил использование инструмента",
++        "showTokenUsage": "Показать использование токенов",
++        "fallbackCommands": {
++          "models": "Посмотреть доступные модели для активного провайдера.",
++          "cost": "Посмотреть расход токенов в текущей сессии.",
++          "status": "Проверить состояние рантайма, версию, провайдера и окружения.",
++          "memory": "Открыть файл памяти CLAUDE.md проекта.",
++          "config": "Открыть настройки и конфигурацию.",
++          "help": "Показать документацию и синтаксис команд."
++        },
++        "modalMeta": {
++          "helpEyebrow": "Центр команд",
++          "helpTitle": "Справка и горячие клавиши",
++          "helpSubtitle": "Ищите встроенные команды, шаблоны синтаксиса и примеры использования, не покидая чат.",
++          "modelsEyebrow": "Выбор модели",
++          "modelsTitle": "Выберите модель",
++          "modelsSubtitle": "Выберите модель, которую должен использовать этот провайдер.",
++          "costEyebrow": "Телеметрия сессии",
++          "costTitle": "Использование токенов",
++          "costSubtitle": "Количество входных, выходных и общих токенов для этой сессии.",
++          "statusEyebrow": "Состояние рантайма",
++          "statusTitle": "Статус системы",
++          "statusSubtitle": "Версия, провайдер, рантайм и данные об окружении в одном месте.",
++          "commandResult": "Результат команды"
++        },
++        "choiceSavedSession": "Ваш выбор сохранён для этой сессии и станет значением по умолчанию для новых чатов.",
++        "choiceSavedDefault": "Ваш выбор станет моделью по умолчанию для новых чатов.",
++        "tokensUsed_one": "{{count}} токен использован",
++        "tokensUsed_other": "{{count}} токенов использовано",
++        "compacted": "Сжато",
++        "contextCleared": "Контекст очищен",
++        "clearContext": "Очистить контекст",
++        "clearContextConfirm": "Очистить контекст этой сессии? Переписка останется здесь, но следующее сообщение начнётся с чистого листа.",
++        "clearContextEmpty": "Контекст уже очищен.",
++        "clearContextFailed": "Не удалось очистить контекст: {{message}}",
++        "clearContextUnsupported": "Очистка контекста недоступна для этого провайдера.",
++        "compactionSummary": "полная сводка",
++        "expandImage": "Развернуть {{name}}",
++        "tokensLabel_one": "токен",
++        "tokensLabel_other": "токенов",
++        "escClosesModal": "Esc закрывает окно.",
++        "close": "Закрыть",
++        "tokensUsed_few": "{{count}} токена использовано",
++        "tokensUsed_many": "{{count}} токенов использовано",
++        "tokensLabel_few": "токена",
++        "tokensLabel_many": "токенов"
++      }
++    },
++    "codeEditor": {
++      "actions": {
++        "previewHtml": "Открыть HTML-предпросмотр в новой вкладке"
++      },
++      "binaryFile": {
++        "download": "Скачать исходный файл",
++        "downloading": "Скачивание…",
++        "downloadFailed": "Не удалось скачать файл. Попробуйте ещё раз."
++      },
++      "filePreview": {
++        "loading": "Загрузка предпросмотра...",
++        "error": "Не удаётся отобразить этот файл.",
++        "openInNewTab": "Открыть в новой вкладке"
++      }
++    },
++    "tasks": {
++      "priorities": {
++        "highTitle": "Высокий приоритет",
++        "mediumTitle": "Средний приоритет",
++        "lowTitle": "Низкий приоритет"
++      },
++      "banner": {
++        "initialize": "Инициализировать",
++        "hideDetails": "Скрыть детали",
++        "whatIsTaskmaster": "Что такое TaskMaster?",
++        "detailAiPowered": "- Управление задачами на базе ИИ с зависимостями и подзадачами.",
++        "detailPrdDriven": "- Генерация задач по PRD для быстрого старта проекта.",
++        "detailKanbanList": "- Канбан и списки для повседневной работы.",
++        "startTask": "Начать задачу",
++        "viewTaskDetails": "Открыть детали задачи",
++        "viewAllTasks": "Все задачи",
++        "allComplete": "Все задачи выполнены",
++        "noPending": "Нет незавершённых задач"
++      }
++    },
++    "git": {
++      "panel": {
++        "selectProject": "Выберите проект, чтобы открыть контроль версий"
++      },
++      "tabs": {
++        "changes": "Изменения",
++        "compare": "Сравнение",
++        "history": "Коммиты",
++        "branches": "Ветки",
++        "worktrees": "Worktrees",
++        "ariaLabel": "Представления контроля версий"
++      },
++      "status": {
++        "modified": "Изменён",
++        "added": "Добавлен",
++        "deleted": "Удалён",
++        "renamed": "Переименован",
++        "untracked": "Не отслеживается"
++      },
++      "confirm": {
++        "cancel": "Отмена",
++        "title": {
++          "discard": "Отмена изменений",
++          "delete": "Удаление файла",
++          "commit": "Подтверждение действия",
++          "pull": "Подтвердите pull",
++          "push": "Подтвердите push",
++          "publish": "Публикация ветки",
++          "revertLocalCommit": "Откат локального коммита",
++          "deleteBranch": "Удаление ветки"
++        },
++        "action": {
++          "discard": "Отменить",
++          "delete": "Удалить",
++          "commit": "Подтвердить",
++          "pull": "Pull",
++          "push": "Push",
++          "publish": "Опубликовать",
++          "revertLocalCommit": "Откатить коммит",
++          "deleteBranch": "Удалить"
++        }
++      },
++      "errorState": {
++        "noRepoTitle": "Нет git-репозитория",
++        "noRepoDescription": "Этот проект ещё не является git-репозиторием. Инициализируйте его, чтобы отслеживать изменения и использовать функции контроля версий.",
++        "initializing": "Инициализация репозитория...",
++        "runGitInit": "Выполнить git init"
++      },
++      "header": {
++        "confirmPull_one": "Выполнить pull {{count}} коммит из {{remote}}?",
++        "confirmPull_few": "Загрузить {{count}} коммита из {{remote}}?",
++        "confirmPull_many": "Загрузить {{count}} коммитов из {{remote}}?",
++        "confirmPull_other": "Загрузить {{count}} коммитов из {{remote}}?",
++        "confirmPush_one": "Отправить {{count}} коммит в {{remote}}?",
++        "confirmPush_other": "Отправить {{count}} коммитов в {{remote}}?",
++        "confirmPublish": "Опубликовать ветку «{{branch}}» в {{remote}}?",
++        "confirmRevert": "Отменить последний локальный коммит? Коммит будет удалён, а его изменения останутся в индексе.",
++        "aheadTitle": "{{n}} впереди",
++        "behindTitle": "{{n}} позади",
++        "upToDate": "Актуально",
++        "searchBranches": "Поиск веток...",
++        "clearSearch": "Очистить поиск",
++        "noMatchingBranches": "Подходящих веток нет",
++        "createNewBranch": "Создать новую ветку",
++        "publishTitle": "Опубликовать «{{branch}}» в {{remote}}",
++        "publishing": "Публикация…",
++        "publish": "Опубликовать",
++        "fetchTitle": "Получить изменения из {{remote}}",
++        "fetching": "Получение…",
++        "fetch": "Получить",
++        "pullTitle": "Загрузить {{n}} из {{remote}}",
++        "pulling": "Загрузка…",
++        "pullCount": "Загрузить {{n}}",
++        "pushTitle": "Отправить {{n}} в {{remote}}",
++        "pushing": "Отправка…",
++        "pushCount": "Отправить {{n}}",
++        "revertTitle": "Отменить последний локальный коммит",
++        "refreshTitle": "Обновить статус git",
++        "dismissError": "Скрыть ошибку",
++        "confirmPush_few": "Отправить {{count}} коммита в {{remote}}?",
++        "confirmPush_many": "Отправить {{count}} коммитов в {{remote}}?"
++      },
++      "branches": {
++        "current": "текущая",
++        "remoteBadge": "удалённая",
++        "ahead": "↑{{n}} впереди",
++        "behind": "↓{{n}} позади",
++        "switchTo": "Переключиться на {{name}}",
++        "switch": "Переключиться",
++        "deleteTo": "Удалить {{name}}",
++        "confirmSwitch": "Переключиться на ветку «{{branch}}»? Убедитесь, что у вас нет незакоммиченных изменений.",
++        "confirmDelete": "Удалить ветку «{{branch}}»? Обычное удаление выполняется, только если ветка полностью слита. Это действие нельзя отменить.",
++        "forceDeleteLabel": "Принудительно удалить эту неслитую ветку",
++        "forceDeleteDescription": "Окончательно удаляет ветку, даже если в ней есть коммиты, не слитые в другие ветки.",
++        "forceDelete": "Удалить принудительно",
++        "summaryLocal": "{{n}} локальных",
++        "summaryLocalRemote": "{{local}} локальных, {{remote}} удалённых",
++        "newBranch": "Новая ветка",
++        "searchBranches": "Поиск веток...",
++        "clearSearch": "Очистить поиск",
++        "localSection": "Локальные",
++        "remoteSection": "Удалённые",
++        "noMatch": "Нет веток, подходящих под поиск",
++        "noneFound": "Ветки не найдены"
++      },
++      "changes": {
++        "confirmDeleteFile": "Удалить неотслеживаемый файл «{{path}}»? Это действие нельзя отменить.",
++        "confirmDiscard": "Отменить все изменения в «{{path}}»? Это действие нельзя отменить.",
++        "noCommitsTitle": "Коммитов пока нет",
++        "noCommitsDescription": "В этом репозитории ещё нет коммитов. Создайте первый коммит, чтобы начать отслеживать изменения.",
++        "creatingInitial": "Создание первого коммита...",
++        "createInitial": "Создать первый коммит",
++        "noChanges": "Изменений не обнаружено",
++        "stagedCount": "В индексе ({{n}})",
++        "unstageAll": "Убрать все из индекса",
++        "noStagedFiles": "Нет файлов в индексе",
++        "changesCount": "Изменения ({{n}})",
++        "stageAll": "Добавить все в индекс",
++        "allStaged": "Все изменения в индексе"
++      },
++      "compare": {
++        "baseLabel": "Сравнить с",
++        "localGroup": "Локальные ветки",
++        "remoteGroup": "Удалённые ветки",
++        "noBranches": "Нет доступных веток",
++        "summary_one": "Изменён {{count}} файл относительно <ref>{{base}}</ref>",
++        "summary_other": "Изменено {{count}} файлов относительно <ref>{{base}}</ref>",
++        "mergeBase": "база слияния {{sha}}",
++        "mergeBaseTitle": "База слияния {{base}} и HEAD: {{sha}}",
++        "refresh": "Обновить сравнение",
++        "noChanges": "Нет различий с {{base}}",
++        "noCommonHistory": "У «{{base}}» нет общей истории с текущей веткой, поэтому сравнивать нечего.",
++        "loadError": "Не удалось сравнить с «{{base}}»",
++        "renamedFrom": "переименован из {{path}}",
++        "renameOnly": "Переименован без изменений содержимого",
++        "fileLoadError": "Не удалось загрузить это различие.",
++        "summary_few": "Изменено {{count}} файла относительно <ref>{{base}}</ref>",
++        "summary_many": "Изменено {{count}} файлов относительно <ref>{{base}}</ref>"
++      },
++      "composer": {
++        "confirmCommit_one": "Закоммитить {{count}} файл с сообщением «{{message}}»?",
++        "confirmCommit_other": "Закоммитить {{count}} файлов с сообщением «{{message}}»?",
++        "commitFiles_one": "Закоммитить {{count}} файл",
++        "commitFiles_other": "Закоммитить {{count}} файлов",
++        "title": "Коммит изменений",
++        "placeholder": "Сообщение (Ctrl+Enter — закоммитить)",
++        "filesSelected_one": "Выбран {{count}} файл",
++        "filesSelected_other": "Выбрано {{count}} файлов",
++        "committing": "Коммит...",
++        "commit": "Закоммитить",
++        "confirmCommit_few": "Закоммитить {{count}} файла с сообщением «{{message}}»?",
++        "confirmCommit_many": "Закоммитить {{count}} файлов с сообщением «{{message}}»?",
++        "commitFiles_few": "Закоммитить {{count}} файла",
++        "commitFiles_many": "Закоммитить {{count}} файлов",
++        "filesSelected_few": "Выбрано {{count}} файла",
++        "filesSelected_many": "Выбрано {{count}} файлов"
++      },
++      "item": {
++        "collapseDiff": "Свернуть различия",
++        "expandDiff": "Развернуть различия",
++        "openFileTitle": "Нажмите, чтобы открыть файл",
++        "deleteUntrackedTitle": "Удалить неотслеживаемый файл",
++        "discardChangesTitle": "Отменить изменения",
++        "deleteShort": "Удалить",
++        "discardShort": "Отменить",
++        "switchToScroll": "Переключить на горизонтальную прокрутку",
++        "switchToWrap": "Переключить на перенос текста",
++        "scroll": "Прокрутка",
++        "wrap": "Перенос"
++      },
++      "selection": {
++        "selectedOfFiles": "Выбрано {{selected}} из {{total}} файлов",
++        "selectedOf": "Выбрано {{selected}} из {{total}}",
++        "all": "Все",
++        "selectAll": "Выбрать все",
++        "none": "Нет",
++        "deselectAll": "Снять выделение",
++        "selectedOfFiles_one": "Выбрано {{selected}} из {{count}} файл",
++        "selectedOfFiles_other": "Выбрано {{selected}} из {{count}} файла",
++        "selectedOfFiles_few": "Выбрано {{selected}} из {{count}} файла",
++        "selectedOfFiles_many": "Выбрано {{selected}} из {{count}} файлов"
++      },
++      "legend": {
++        "title": "Справка по статусам файлов"
++      },
++      "history": {
++        "noCommits": "Коммиты не найдены",
++        "author": "Автор: {{author}}",
++        "date": "Дата: {{date}}",
++        "files": "Файлы",
++        "added": "Добавлено",
++        "removed": "Удалено",
++        "changedFiles": "Изменённые файлы"
++      },
++      "newBranch": {
++        "title": "Создать новую ветку",
++        "nameLabel": "Имя ветки",
++        "createdFrom": "Новая ветка будет создана от текущей ветки ({{branch}})",
++        "creating": "Создание...",
++        "create": "Создать ветку"
++      },
++      "merge": {
++        "defaultSquash": "Squash-слияние ветки '{{branch}}'",
++        "defaultMerge": "Слияние ветки '{{branch}}'",
++        "commitsCount_one": "{{count}} коммит",
++        "commitsCount_other": "{{count}} коммита",
++        "title": "Слияние worktree",
++        "squashLabel": "Объединить коммиты",
++        "squashDesc_one": "Объединить все {{count}} коммит в один коммит в ветке {{branch}}",
++        "squashDesc_other": "Объединить все {{count}} коммита в один коммит в ветке {{branch}}",
++        "messageLabel": "Сообщение коммита",
++        "cleanupLabel": "Очистка после слияния",
++        "cleanupDesc": "Удалить worktree и его ветку после слияния",
++        "merging": "Слияние...",
++        "squashAndMerge": "Объединить и слить",
++        "merge": "Слить",
++        "commitsCount_few": "{{count}} коммита",
++        "commitsCount_many": "{{count}} коммитов",
++        "squashDesc_few": "Объединить все {{count}} коммита в один коммит в ветке {{branch}}",
++        "squashDesc_many": "Объединить все {{count}} коммитов в один коммит в ветке {{branch}}"
++      },
++      "newWorktree": {
++        "title": "Новый worktree",
++        "description": "Откройте ветку в отдельной папке и работайте над ней параллельно.",
++        "branchLabel": "Ветка",
++        "existingBranchNote": "Существующая ветка — она будет открыта как есть.",
++        "createFromLabel": "Создать от",
++        "willBeCreatedIn": "Будет создан в",
++        "openAfterCreate": "Переключиться на worktree после создания",
++        "creating": "Создание...",
++        "create": "Создать worktree"
++      },
++      "remove": {
++        "title": "Удалить worktree",
++        "detachedHead": "отсоединённый HEAD",
++        "uncommittedWarning_one": "В этом worktree {{count}} незакоммиченное изменение, оно будет потеряно.",
++        "uncommittedWarning_other": "В этом worktree {{count}} незакоммиченных изменения, они будут потеряны.",
++        "alsoDeleteBranch": "Также удалить ветку",
++        "discardChanges": "Отменить незакоммиченные изменения",
++        "removing": "Удаление...",
++        "remove": "Удалить",
++        "description": "Удалить worktree для {{branch}}? Его папка будет удалена, а связанный проект заархивирован — чат-сессии можно будет восстановить.",
++        "uncommittedWarning_few": "В этом worktree {{count}} незакоммиченных изменения, они будут потеряны.",
++        "uncommittedWarning_many": "В этом worktree {{count}} незакоммиченных изменений, они будут потеряны."
++      },
++      "worktrees": {
++        "detachedAt": "отсоединён @ {{sha}}",
++        "detached": "отсоединён",
++        "current": "текущий",
++        "mainWorktree": "основной worktree",
++        "locked": "заблокирован",
++        "changeCount_one": "● {{count}} изменение",
++        "changeCount_other": "● {{count}} изменения",
++        "switchTo": "Переключиться на {{name}}",
++        "open": "Открыть",
++        "nothingToMerge": "Нечего сливать — нет коммитов впереди базовой ветки",
++        "mergeInto": "Слить {{branch}} в базовую ветку",
++        "removeTitle": "Удалить worktree для {{branch}}",
++        "noWorktrees": "Нет worktree",
++        "count_one": "{{count}} worktree",
++        "count_other": "{{count}} worktree",
++        "refreshTitle": "Обновить worktree",
++        "newWorktree": "Новый worktree",
++        "dismiss": "Закрыть",
++        "explainerTitle": "Работайте над ветками параллельно",
++        "explainerDescription": "Worktree открывает ветку в собственной папке, так что вы можете вести отдельные чат-сессии параллельно и слить результаты, когда они будут готовы.",
++        "createFirst": "Создать первый worktree",
++        "changeCount_few": "● {{count}} изменения",
++        "changeCount_many": "● {{count}} изменений",
++        "count_few": "{{count}} worktree",
++        "count_many": "{{count}} worktree"
++      }
++    }
++  }), e;
++}
++function YabPcBrowser() {
++  const {
++      i18n: o
++    } = Fe("settings"),
++    n = (o.language || "").startsWith("ru"),
++    [v, a] = u.useState(null),
++    [r, i] = u.useState("");
++  u.useEffect(() => {
++    hr("/api/runners/browser").then(c => c.json()).then(c => a(c.engine || "")).catch(() => a(""));
++  }, []);
++  const l = async c => {
++    const d = v;
++    a(c), i("");
++    try {
++      const m = await hr("/api/runners/browser", {
++        method: "PUT",
++        body: JSON.stringify({
++          engine: c
++        })
++      });
++      if (!m.ok) throw new Error(m.status);
++    } catch (m) {
++      a(d), i(String(m.message || m));
++    }
++  };
++  return s.jsx(cs, {
++    label: n ? "Браузер на подключённых компьютерах" : "Browser on connected computers",
++    description: r || (n ? "Чаты твоих компьютеров получают браузер, который открывается прямо там. Нужен Node.js 22+ на компьютере." : "Chats of your computers get a browser that opens there. Needs Node.js 22+ on the computer."),
++    children: s.jsxs("select", {
++      "aria-label": "browser engine",
++      className: "rounded-md border border-border bg-background px-2 py-1 text-sm text-foreground",
++      value: v ?? "",
++      disabled: v === null,
++      onChange: c => void l(c.target.value),
++      children: [s.jsx("option", {
++        value: "",
++        children: n ? "Выкл." : "Off"
++      }), s.jsx("option", {
++        value: "playwright",
++        children: "Playwright"
++      }), s.jsx("option", {
++        value: "camoufox",
++        children: "Camoufox"
++      })]
++    })
++  });
++}
++function YabPcLink({
++  cls: e
++}) {
++  const {
++      i18n: o
++    } = Fe("settings"),
++    n = (o.language || "").startsWith("ru");
++  return s.jsxs("a", {
++    href: "/computers",
++    className: e,
++    children: [s.jsxs("svg", {
++      viewBox: "0 0 24 24",
++      fill: "none",
++      stroke: "currentColor",
++      strokeWidth: 2,
++      className: "h-3.5 w-3.5",
++      "aria-hidden": !0,
++      children: [s.jsx("rect", {
++        x: 2,
++        y: 3,
++        width: 20,
++        height: 14,
++        rx: 2
++      }), s.jsx("path", {
++        d: "M8 21h8M12 17v4"
++      })]
++    }), s.jsx("span", {
++      children: n ? "Компьютеры" : "Computers"
++    })]
++  });
++}
+ const aL = {
+     url: "",
+     allowHttp: !1,
+@@ -143532,7 +144806,7 @@
+             style: {
+               fontFamily: Tv
+             },
+-            children: "CloudCLI"
++            children: "YABCCF"
+           }), s.jsx("span", {
+             className: "rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground",
+             children: `v${r}`

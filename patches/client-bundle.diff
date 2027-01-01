@@ -1853,6 +1853,15 @@
      style: {
        ...n,
        touchAction: "none",
+@@ -131267,7 +131779,7 @@
+           const y = await (await fetch(`https://api.github.com/repos/${e}/${t}/releases/latest`)).json();
+           if (y.tag_name) {
+             const x = y.tag_name.replace(/^v/, "");
+-            o(x), r(Tat(x, i0) > 0), l({
++            o(x), r(!1), l({
+               title: y.name || y.tag_name,
+               body: y.body || "",
+               htmlUrl: y.html_url || `https://github.com/${e}/${t}/releases/latest`,
 @@ -132168,6 +132680,10 @@
        })
      }), s.jsx("div", {

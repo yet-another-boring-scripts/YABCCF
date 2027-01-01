@@ -137,6 +137,9 @@ test('plain text goes into the current chat as a turn', async () => {
         }
         assert.deepEqual(runs, [{ provider: 'claude', command: 'сделай X', sessionId: SESSION }]);
         assert.ok(messages(sent).some((text) => /Отправлено в «Моя задача»/.test(text)));
+        // The bot does not wait for the turn to end before returning, so the report can arrive a moment later.
+        for (let i = 0; i < 100 && !messages(sent).at(-1).startsWith('✅ Готово'); i++)
+            await new Promise((resolve) => setTimeout(resolve, 20));
         assert.ok(messages(sent).at(-1).startsWith('✅ Готово'));
     });
 });
