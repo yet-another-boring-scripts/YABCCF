@@ -69,6 +69,8 @@ const TOOL_APPROVAL_TIMEOUT_MS = parseInt(process.env.CLAUDE_TOOL_APPROVAL_TIMEO
 // that never reports at all, so an abandoned session cannot leak a CLI process
 // forever. The timer resets on every message, so it measures silence, not total time.
 const BG_WAIT_CEILING_MS = 30 * 60 * 1000;
+// A task the CLI still reports as running outlives that silence, up to this age.
+const BG_TASK_MAX_MS = 12 * 60 * 60 * 1000;
 // How long a turn that ended with steered messages still unread waits for the
 // follow-up turn the CLI runs them in, before giving up and ending the run.
 // That turn normally starts within milliseconds of the `result`; this only
@@ -1126,6 +1128,17 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             // other hold, so an unanswered question is rechecked instead of being
             // left to wait on `askSideQuestion`'s own resolution alone.
             scheduleRelease();
+            return;
+        }
+        // Closing stdin under a running task leaves the turn that reports it with no connection (every tool
+        // call fails), so wait for it; a task past the age limit is stopped first, which pushes no turn.
+        if (isIdleCeiling && entry && backgroundWork.hasOutstanding(sessionKey())) {
+            if (backgroundWork.outstanding(sessionKey()).some((task) => Date.now() - task.startedAt < BG_TASK_MAX_MS)) {
+                scheduleRelease();
+            }
+            else {
+                releaseHeldSession(sessionKey());
+            }
             return;
         }
         if (entry) {
