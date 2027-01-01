@@ -1,0 +1,1 @@
+{ "name": "yabccf-git", "displayName": "Не в Git", "version": "1.0.0", "description": "Репозитории проектов, где есть незакоммиченное или незапушенное.", "type": "module", "slot": "tab", "entry": "index.js", "server": "server.js" }
