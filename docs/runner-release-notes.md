@@ -1,5 +1,7 @@
 Run Claude Code on your own computer from your YABCCF server.
 
+Only for machines without the YABCCF app (a server with no screen): the desktop app already has the runner inside.
+
 1. Download the file for your system (`yabccf-runner-windows-amd64.exe` for most Windows PCs).
 2. Run it. It asks for the server address and a token (YABCCF → `/computers` → Add a computer).
 3. `yabccf-runner install` starts it when you sign in; `yabccf-runner doctor` checks the setup.
