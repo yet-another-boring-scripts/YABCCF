@@ -160,7 +160,8 @@ function mirror(conn, m) {
 function onMessage(conn, raw) {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
-    if (m.t === 'hello') { conn.info = { name: m.name, os: m.os, arch: m.arch, version: m.version, claude: m.claude || null, home: m.home, sep: m.sep }; bus.emit('online', conn.id); return; }
+    if (m.t === 'hello') { conn.info = { name: m.name, os: m.os, arch: m.arch, version: m.version, claude: m.claude || null, home: m.home, sep: m.sep, control: !!m.control }; bus.emit('online', conn.id); return; }
+    if (m.t === 'cu-esc') return void bus.emit('esc', conn.id);
     if (m.t === 'req') return void forward(conn, m);
     if (m.t === 'fsr') { conn.fs.get(m.rid)?.(m); return; }
     if (m.t === 'cn') return void relay(conn, m);
@@ -300,6 +301,20 @@ export const runnerService = {
         r.projects = r.projects.filter((p) => normPath(p) !== normPath(dir));
         save(all);
         return r.projects;
+    },
+    /** Remote control is off until the user allows it for that computer. */
+    setControl(id, on) {
+        const all = load(); const r = all.find((x) => x.id === id);
+        if (!r) return false;
+        r.control = !!on;
+        save(all);
+        return true;
+    },
+    /** One remote-control step on the computer, answered like a file operation. */
+    control(id, act) {
+        const conn = conns.get(id);
+        if (!conn) return Promise.reject(new Error('the computer is offline'));
+        return fsCall(conn, { t: 'cu', act });
     },
     browser() { return appConfigDb.get(ENGINE_KEY) || ''; },
     setBrowser(engine) {

@@ -33,6 +33,24 @@ after a yes accepts the token from `/yabccf-app/token#<id>.<token>` of the same 
 **Browser on computers.** Settings → Browser → «Браузер на подключённых компьютерах»: chats of a computer's project get
 a browser MCP server (Playwright, or Camoufox) that starts on that computer. It needs Node.js 22+ there.
 
+## Remote control (Windows; app 0.5.0+ or runner 0.2.0+)
+
+Agents can see the screen of a connected computer and use its mouse and keyboard. It is off until you tick **Remote
+control** for that computer on `/computers`; after that every Claude chat (from its next message) has the tool
+`computer`, without asking at each click.
+
+- While an agent works, a banner at the top of the screen says **YABCCF is using computer. ESC to cancel.** The banner
+  does not appear in the agent's screenshots.
+- **ESC** pressed by you takes control away at once, also in the middle of typing; the key does not reach your
+  application. Chats get the computer back only with your next message. An ESC the agent sends itself goes to the
+  application as usual.
+- One chat at a time. The banner goes away when the chat's turn ends, or after 90 seconds without an action.
+- Limits: the primary monitor only; windows running as administrator, the lock screen and permission prompts cannot be
+  controlled; macOS and Linux are not supported yet.
+
+Anyone who can use your chats can use the computer this way while it is ticked, and so can a model that is tricked by
+text it reads. Untick it when you do not need it.
+
 ## Set up without the app
 
 1. On the server open `/computers` (sign in to the chat first), **Add a computer**, copy the address and the token.
@@ -82,6 +100,8 @@ JSON text frames over `wss://<server>/runner/ws` (header `Authorization: Bearer 
 | Direction | Frame | Meaning |
 |---|---|---|
 | runner → server | `hello {name, os, arch, version, claude, home, sep}` | sent on connect and again when `claude` is ready |
+| server → runner | `cu {rid, act}` | one remote-control step (`screenshot`, `left_click`, `type`, `key` …, `release`), answered by `fsr` |
+| runner → server | `cu-esc` | the user pressed ESC |
 | server → runner | `spawn {id, args, cwd, env}` | start `claude` there; `env` is only the allow-listed claude switches |
 | server → runner | `in {id, d}` · `inend {id}` · `kill {id, sig}` | stdin, close stdin, signal |
 | runner → server | `out {id, d}` · `err {id, d}` · `exit {id, code, sig, err}` | stdout, stderr, end |

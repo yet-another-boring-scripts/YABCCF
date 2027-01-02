@@ -12,6 +12,7 @@
  * - WebSocket message streaming
  */
 import { runnerService } from '../../../runner/runner.service.js';
+import { COMPUTER_TOOL, computerServer, endTurn as releaseComputer, userSpoke } from '../../../runner/computer-control.service.js';
 import crypto from 'crypto';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -1230,6 +1231,13 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             sdkOptions.mcpServers = { ...sdkOptions.mcpServers, chats: agentChatServer(sessionId) };
             sdkOptions.allowedTools = [...(sdkOptions.allowedTools ?? []), ...CHAT_TOOLS];
         }
+        // Computers that allow remote control (modules/runner/computer-control.service.js). The banner and ESC on the
+        // computer are the user's say, so the tool does not ask for permission at every click.
+        const computer = sessionId ? computerServer(sessionId) : null;
+        if (computer) {
+            sdkOptions.mcpServers = { ...sdkOptions.mcpServers, computer };
+            sdkOptions.allowedTools = [...(sdkOptions.allowedTools ?? []), COMPUTER_TOOL];
+        }
         // A project bound to one of the user's own computers runs the CLI there (modules/runner); the model calls come back through this server.
         runnerService.attach(sdkOptions, options.cwd);
         // Makes the CLI echo each message it reads from stdin, at the moment it
@@ -1637,6 +1645,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
             }
             if (message.type === 'result') {
                 turnInFlight = false;
+                releaseComputer(sessionId);
                 recordUsage({ bucket: usageBucket, model: mainThreadModel, result: message });
                 const abortPending = sessionKey() ? abortedSessionIds.has(sessionKey()) : false;
                 if (pendingSteerIds.size > 0 && !abortPending) {
@@ -1659,6 +1668,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         // entry. A superseding run may have replaced it, and deleting here would
         // strand that run.
         if (sessionKey() && getSession(sessionKey())?.instance === queryInstance) {
+            releaseComputer(sessionId);
             removeSession(sessionKey());
         }
         // A superseded run winds down silently: the map entry, the abort flag,
@@ -1688,6 +1698,7 @@ async function queryClaudeSDK(command, options = {}, ws, context) {
         // Clean up session on error — only while this run still owns the map entry
         // (a superseding run may have replaced it).
         if (sessionKey() && getSession(sessionKey())?.instance === queryInstance) {
+            releaseComputer(sessionId);
             removeSession(sessionKey());
         }
         if (queryInstance && supersededInstances.has(queryInstance)) {
@@ -1807,6 +1818,7 @@ async function steerClaudeSDKSession(sessionId, command, options = {}) {
     const messageId = typeof options.messageId === 'string' && options.messageId
         ? options.messageId
         : crypto.randomUUID();
+    userSpoke(sessionId);
     return session.steerInput({ command, images: options.images, files: options.files, messageId });
 }
 /**

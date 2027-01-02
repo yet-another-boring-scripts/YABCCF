@@ -40,6 +40,7 @@ type Msg struct {
 	Root    string            `json:"root"`
 	Path    string            `json:"path"`
 	Content string            `json:"content"`
+	Act     Action            `json:"act"`
 }
 
 var errUnauthorized = errors.New("the server refused the token")
@@ -59,6 +60,7 @@ type Runner struct {
 
 	tunnelPort int
 	sync       *Transcripts
+	ctl        *control // nil where remote control is not offered
 }
 
 func run(args []string) error {
@@ -84,6 +86,9 @@ func run(args []string) error {
 	}
 	r := &Runner{cfg: cfg, procs: map[string]*Proc{}, reqs: map[string]chan Msg{}}
 	r.sync = newTranscripts(r)
+	if d := newDesktop(); d != nil {
+		r.ctl = &control{d: d, onEsc: func() { r.send(map[string]any{"t": "cu-esc"}) }}
+	}
 	if err := r.listen(); err != nil {
 		return err
 	}
@@ -146,7 +151,7 @@ func (r *Runner) hello() {
 	r.mu.Lock()
 	ver := r.claudeVer
 	r.mu.Unlock()
-	r.send(map[string]any{"t": "hello", "name": r.cfg.Name, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": version, "claude": ver, "home": home, "sep": string(os.PathSeparator)})
+	r.send(map[string]any{"t": "hello", "name": r.cfg.Name, "os": runtime.GOOS, "arch": runtime.GOARCH, "version": version, "claude": ver, "home": home, "sep": string(os.PathSeparator), "control": r.ctl != nil})
 }
 
 func (r *Runner) session(ctx context.Context) error {
@@ -166,6 +171,9 @@ func (r *Runner) session(ctx context.Context) error {
 	r.claudeOK = make(chan struct{})
 	r.mu.Unlock()
 	defer func() {
+		if r.ctl != nil {
+			r.ctl.release()
+		}
 		r.mu.Lock()
 		r.conn = nil
 		r.mu.Unlock()
@@ -226,10 +234,25 @@ func (r *Runner) session(ctx context.Context) error {
 			}
 		case "fs":
 			r.fs(m)
+		case "cu":
+			go r.control(m, time.Now())
 		case "tr-at":
 			r.sync.at(m)
 		}
 	}
+}
+
+// control runs one remote-control step and answers like a file operation ("fsr").
+func (r *Runner) control(m Msg, arrived time.Time) {
+	reply := map[string]any{"t": "fsr", "rid": m.Rid}
+	if r.ctl == nil {
+		reply["error"] = "remote control is not available on this computer"
+	} else if data, err := r.ctl.do(m.Act, arrived); err != nil {
+		reply["error"] = err.Error()
+	} else {
+		reply["data"] = data
+	}
+	r.send(reply)
 }
 
 func (r *Runner) proc(id string) *Proc {
