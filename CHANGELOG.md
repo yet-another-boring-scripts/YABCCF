@@ -4,6 +4,7 @@ Releases are tagged `client-v*` (desktop and Android client) and `runner-v*` (ru
 [releases page](https://github.com/yet-another-boring-scripts/YABCCF/releases).
 
 ## Unreleased
+- Gmail for agents: an MCP server with OAuth sign-in ([docs/gmail.md](docs/gmail.md)).
 - Remote control of your Windows computer: agents see the screen and use mouse and keyboard, with a banner on top and ESC to cancel ([docs/runner.md](docs/runner.md)). Client 0.5.0, Runner 0.2.0.
 - While background work runs, a new message goes straight into the chat (steer) instead of opening a dialog.
 - New UI plugins: Background tasks (with a Stop button), Not in Git, Ports. Catalog entries that duplicate built-in features are gone.
