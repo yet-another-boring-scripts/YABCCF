@@ -15,5 +15,5 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
-russh = "0.66"
+russh = "0.67"
 tokio = { version = "1", features = ["net", "time", "sync", "io-util", "macros"] }
