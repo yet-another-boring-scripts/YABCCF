@@ -135,13 +135,13 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	old, _, _ := selectObject.Call(mem, bmp)
 	ok, _, err := bitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, 0, 0, 0x00CC0020|0x40000000) // SRCCOPY|CAPTUREBLT
 	selectObject.Call(mem, old)
-	if ok == 0 {
+	if uint32(ok) == 0 { // Windows sets only the low half of a 32-bit result
 		return nil, fmt.Errorf("cannot capture the screen (locked, or a permission prompt is open): %w", err)
 	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	info := bitmapInfo{size: 40, width: int32(w), height: int32(-h), planes: 1, bits: 32} // negative height: top row first
-	if n, _, _ := getDIBits.Call(screen, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&info)), 0); int(n) != h {
-		return nil, errors.New("cannot read the screen pixels")
+	if n, _, err := getDIBits.Call(screen, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&info)), 0); int(int32(n)) != h {
+		return nil, fmt.Errorf("cannot read the screen pixels (%d of %d lines): %w", int32(n), h, err)
 	}
 	for i := 0; i < len(img.Pix); i += 4 { // BGRA to RGBA
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
@@ -168,7 +168,7 @@ type keyInput struct {
 }
 
 func send(p unsafe.Pointer) error {
-	if n, _, err := sendInput.Call(1, uintptr(p), 40); n != 1 {
+	if n, _, err := sendInput.Call(1, uintptr(p), 40); uint32(n) != 1 {
 		return fmt.Errorf("Windows refused the input (a window running as administrator is in front?): %w", err)
 	}
 	return nil
@@ -383,7 +383,7 @@ func (d *winDesktop) Show(cancel func()) error {
 	d.mu.Lock()
 	d.cancel = cancel
 	d.mu.Unlock()
-	if r, _, err := postThread.Call(d.thread, wmShow, 0, 0); r == 0 {
+	if r, _, err := postThread.Call(d.thread, wmShow, 0, 0); uint32(r) == 0 {
 		return err
 	}
 	return <-d.result
