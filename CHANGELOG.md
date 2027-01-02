@@ -4,6 +4,7 @@ Releases are tagged `client-v*` (desktop and Android client) and `runner-v*` (ru
 [releases page](https://github.com/yet-another-boring-scripts/YABCCF/releases).
 
 ## Unreleased
+- Chats on your computer no longer die with "terminated by signal SIGHUP" when the conversation is large (many screenshots). Client 0.5.1, Runner 0.2.1.
 - Gmail for agents: an MCP server with OAuth sign-in ([docs/gmail.md](docs/gmail.md)).
 - Remote control of your Windows computer: agents see the screen and use mouse and keyboard, with a banner on top and ESC to cancel ([docs/runner.md](docs/runner.md)). Client 0.5.0, Runner 0.2.0.
 - While background work runs, a new message goes straight into the chat (steer) instead of opening a dialog.

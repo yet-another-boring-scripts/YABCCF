@@ -243,6 +243,8 @@ export function upgrade(req, socket, head) {
         conns.set(rec.id, conn);
         let alive = true;
         ws.on('pong', () => { alive = true; });
+        // A long upload counts too: the pong of a computer busy sending megabytes waits behind them.
+        socket.on('data', () => { alive = true; });
         const beat = setInterval(() => { if (!alive) return ws.terminate(); alive = false; try { ws.ping(); } catch { ws.terminate(); } }, 20_000);
         ws.on('message', (raw) => onMessage(conn, raw.toString()));
         ws.on('close', () => {
