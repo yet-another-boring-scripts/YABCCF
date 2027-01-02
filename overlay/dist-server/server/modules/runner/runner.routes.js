@@ -18,6 +18,12 @@ runnerApiRoutes.put('/browser', (req, res) => {
     if (!runnerService.setBrowser(String(req.body?.engine || ''))) return res.status(400).json({ error: 'unknown browser' });
     res.json({ engine: runnerService.browser() });
 });
+runnerApiRoutes.put('/:id/control', (req, res) => {
+    const on = req.body?.enabled === true;
+    if (!runnerService.setControl(req.params.id, on)) return res.status(404).json({ error: 'no such computer' });
+    if (!on) runnerService.control(req.params.id, { action: 'release' }).catch((error) => console.warn('[computer] release failed:', error.message));
+    res.json({ enabled: on });
+});
 runnerApiRoutes.delete('/:id', (req, res) => { runnerService.remove(req.params.id); res.json({ ok: true }); });
 runnerApiRoutes.post('/:id/projects', (req, res) => {
     const dir = String(req.body?.path || '').trim();

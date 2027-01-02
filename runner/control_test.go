@@ -83,6 +83,22 @@ func TestEscStopsTypingAndWhatWasOnItsWay(t *testing.T) {
 	}
 }
 
+func TestReleaseStopsTypingToo(t *testing.T) {
+	f := &fakeDesktop{}
+	c := &control{d: f}
+	f.onRune = func(n int) {
+		if n == 2 {
+			c.release()
+		}
+	}
+	if _, err := c.do(Action{Action: "type", Text: "abcdefgh"}, time.Now()); !errors.Is(err, errReleased) || f.runes != 2 {
+		t.Fatal("input must not go on without the banner", err, f.runes)
+	}
+	if _, err := c.do(Action{Action: "screenshot"}, time.Now()); err != nil {
+		t.Fatal("control can be taken again", err)
+	}
+}
+
 func TestKeys(t *testing.T) {
 	f := &fakeDesktop{}
 	c := &control{d: f}

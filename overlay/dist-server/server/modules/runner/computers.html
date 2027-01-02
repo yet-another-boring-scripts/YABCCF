@@ -56,7 +56,8 @@ const L = { en: {
     'To start it when you sign in: <code>yabccf-runner install</code>. To check everything: <code>yabccf-runner doctor</code>.',
     'Come back here, add a project folder of that computer, then open it in the chat.'],
   server: 'Server address', token: 'Token', info: 'claude', copy: 'Copy', copied: 'Copied', needSignIn: 'Sign in to the chat first, then reload this page.',
-  thisPc: 'This computer', connectThis: 'Connect this computer', connecting: 'Connecting… the first start downloads claude, this takes a few minutes.', connected: 'Connected: chats of its folders run here.' },
+  thisPc: 'This computer', connectThis: 'Connect this computer', connecting: 'Connecting… the first start downloads claude, this takes a few minutes.', connected: 'Connected: chats of its folders run here.',
+  control: 'Remote control: agents see the screen and use the mouse and keyboard. A banner is shown on top while they do; ESC takes control away.', controlOld: 'Remote control: update the app or the runner on this computer.' },
 ru: {
   title: 'Ваши компьютеры', back: '← Чат', add: 'Добавить компьютер', create: 'Создать', name: 'Название, например «Домашний ПК»',
   lead: 'Запускайте Claude Code на своём компьютере из этого веб-приложения. Компьютер не обращается к Anthropic: все запросы к модели идут через этот сервер.',
@@ -68,7 +69,8 @@ ru: {
     'Автозапуск при входе в систему: <code>yabccf-runner install</code>. Проверка всего: <code>yabccf-runner doctor</code>.',
     'Вернитесь сюда, добавьте папку проекта этого компьютера и откройте её в чате.'],
   server: 'Адрес сервера', token: 'Токен', info: 'claude', copy: 'Копировать', copied: 'Скопировано', needSignIn: 'Сначала войдите в чат, потом обновите эту страницу.',
-  thisPc: 'Этот компьютер', connectThis: 'Подключить этот компьютер', connecting: 'Подключаюсь… при первом запуске скачивается claude, это несколько минут.', connected: 'Подключён: чаты его папок работают прямо на нём.' } };
+  thisPc: 'Этот компьютер', connectThis: 'Подключить этот компьютер', connecting: 'Подключаюсь… при первом запуске скачивается claude, это несколько минут.', connected: 'Подключён: чаты его папок работают прямо на нём.',
+  control: 'Remote control: агенты видят экран и управляют мышью и клавиатурой. Пока управляют, вверху экрана плашка; ESC забирает управление.', controlOld: 'Remote control: обновите приложение или раннер на этом компьютере.' } };
 const t = L[(navigator.language || 'en').startsWith('ru') ? 'ru' : 'en'];
 document.querySelectorAll('[data-t]').forEach((e) => { e.textContent = t[e.dataset.t]; });
 document.querySelectorAll('[data-p]').forEach((e) => { e.placeholder = t[e.dataset.p]; });
@@ -93,6 +95,9 @@ async function load() {
       <div class="row" style="justify-content:space-between"><div><span class="dot ${r.online ? 'on' : ''}"></span><b>${esc(r.name)}</b>
         <span class="dim"> · ${r.online ? t.online : t.offline}${r.info ? ` · ${esc(r.info.os)}/${esc(r.info.arch)} · ${t.info} ${esc(r.info.claude || '?')} · runner ${esc(r.info.version)}` : ` · ${t.lastSeen}: ${ago(r.lastSeen)}`}</span></div>
         <button class="danger" data-del="${esc(r.id)}">${t.del}</button></div>
+      ${r.info?.os !== 'windows' ? '' : r.info.control
+        ? `<label class="row" style="margin-top:10px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" style="flex:0 0 auto;margin-top:4px" data-control="${esc(r.id)}" ${r.control ? 'checked' : ''}><span>${t.control}</span></label>`
+        : `<p class="dim">${t.controlOld}</p>`}
       <h2 style="margin-top:12px">${t.projects}</h2>
       <ul>${r.projects.length ? r.projects.map((p) => `<li><code>${esc(p)}</code><button data-unbind="${esc(r.id)}" data-path="${esc(p)}">${t.remove}</button></li>`).join('') : `<li class="dim">${t.noProjects}</li>`}</ul>
       <form class="row" data-bind="${esc(r.id)}"><input name="path" placeholder="${esc(t.pathPh)}" required autocomplete="off"><button class="primary">${t.addProject}</button></form>
@@ -109,6 +114,10 @@ document.addEventListener('submit', async (e) => {
     await api('POST', `/${e.target.dataset.bind}/projects`, { path: e.target.path.value.trim() });
   }
   await load();
+});
+document.addEventListener('change', async (e) => {
+  const id = e.target.dataset.control; if (!id) return;
+  try { await api('PUT', `/${id}/control`, { enabled: e.target.checked }); } finally { await load(); }
 });
 document.addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;

@@ -37,7 +37,10 @@ const (
 	settle     = 400 * time.Millisecond
 )
 
-var errEscaped = errors.New("cancelled: the user pressed ESC")
+var (
+	errEscaped  = errors.New("cancelled: the user pressed ESC")
+	errReleased = errors.New("cancelled: control was released")
+)
 
 // Action is one step, named like the model's own computer tool.
 type Action struct {
@@ -56,11 +59,12 @@ type control struct {
 
 	run sync.Mutex // one action at a time
 
-	mu      sync.Mutex
-	escaped time.Time
-	idle    *time.Timer
-	shot    image.Point // size of the screenshot the model last saw: its coordinates are in it
-	screen  image.Point
+	mu       sync.Mutex
+	escaped  time.Time
+	released time.Time
+	idle     *time.Timer
+	shot     image.Point // size of the screenshot the model last saw: its coordinates are in it
+	screen   image.Point
 }
 
 func (c *control) cancel() {
@@ -75,15 +79,22 @@ func (c *control) cancel() {
 	}()
 }
 
-// stopped says whether ESC has taken back an action that arrived at this time.
-func (c *control) stopped(arrived time.Time) bool {
+// stopped says why an action that arrived at this time must not go on: ESC, or the control was released since.
+func (c *control) stopped(arrived time.Time) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return !c.escaped.IsZero() && !arrived.After(c.escaped.Add(escGrace))
+	if !c.escaped.IsZero() && !arrived.After(c.escaped.Add(escGrace)) {
+		return errEscaped
+	}
+	if arrived.Before(c.released) {
+		return errReleased
+	}
+	return nil
 }
 
 func (c *control) release() {
 	c.mu.Lock()
+	c.released = time.Now()
 	if c.idle != nil {
 		c.idle.Stop()
 	}
@@ -99,8 +110,8 @@ func (c *control) do(a Action, arrived time.Time) (map[string]any, error) {
 	}
 	c.run.Lock()
 	defer c.run.Unlock()
-	if c.stopped(arrived) {
-		return nil, errEscaped
+	if err := c.stopped(arrived); err != nil {
+		return nil, err
 	}
 	// No banner and no ESC means no control at all.
 	if err := c.d.Show(c.cancel); err != nil {
@@ -118,8 +129,8 @@ func (c *control) do(a Action, arrived time.Time) (map[string]any, error) {
 		}
 		time.Sleep(settle)
 	}
-	if c.stopped(arrived) {
-		return nil, errEscaped
+	if err := c.stopped(arrived); err != nil {
+		return nil, err
 	}
 	return c.look()
 }
@@ -237,8 +248,8 @@ func (c *control) input(a Action, arrived time.Time) error {
 			return errors.New("text is not valid UTF-8")
 		}
 		for _, r := range strings.ReplaceAll(a.Text, "\r\n", "\n") {
-			if c.stopped(arrived) {
-				return errEscaped
+			if err := c.stopped(arrived); err != nil {
+				return err
 			}
 			var err error
 			switch r {
@@ -263,8 +274,8 @@ func (c *control) input(a Action, arrived time.Time) error {
 		return c.tap(keys)
 	case "wait":
 		for end := time.Now().Add(time.Duration(min(max(a.Duration, 0), 10) * float64(time.Second))); time.Now().Before(end); {
-			if c.stopped(arrived) {
-				return errEscaped
+			if err := c.stopped(arrived); err != nil {
+				return err
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
