@@ -139,11 +139,29 @@ func (r *Runner) send(m map[string]any) {
 		return
 	}
 	b, _ := json.Marshal(m)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	// Long enough for tens of megabytes on a slow uplink, also for whoever waits behind them.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	if err := c.Write(ctx, websocket.MessageText, b); err != nil {
+	if err := writeInPieces(ctx, c, b); err != nil {
 		c.Close(websocket.StatusGoingAway, "write failed")
 	}
+}
+
+// writeInPieces sends one message as many frames. A model request carries the whole conversation, screenshots
+// included; as a single frame it held back the answer to the server's ping until the connection was dropped.
+func writeInPieces(ctx context.Context, c *websocket.Conn, b []byte) error {
+	w, err := c.Writer(ctx, websocket.MessageText)
+	if err != nil {
+		return err
+	}
+	for len(b) > 0 {
+		n := min(len(b), 32<<10)
+		if _, err := w.Write(b[:n]); err != nil {
+			return err
+		}
+		b = b[n:]
+	}
+	return w.Close()
 }
 
 func (r *Runner) hello() {
