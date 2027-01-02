@@ -46,10 +46,10 @@ var (
 	nextHook         = user32.NewProc("CallNextHookEx")
 
 	createDC      = gdi32.NewProc("CreateCompatibleDC")
-	createBitmap  = gdi32.NewProc("CreateCompatibleBitmap")
+	createDIB     = gdi32.NewProc("CreateDIBSection")
 	selectObject  = gdi32.NewProc("SelectObject")
 	bitBlt        = gdi32.NewProc("BitBlt")
-	getDIBits     = gdi32.NewProc("GetDIBits")
+	gdiFlush      = gdi32.NewProc("GdiFlush")
 	deleteObject  = gdi32.NewProc("DeleteObject")
 	deleteDC      = gdi32.NewProc("DeleteDC")
 	solidBrush    = gdi32.NewProc("CreateSolidBrush")
@@ -127,22 +127,22 @@ func (d *winDesktop) Capture() (*image.RGBA, error) {
 	defer releaseDC.Call(0, screen)
 	mem, _, _ := createDC.Call(screen)
 	defer deleteDC.Call(mem)
-	bmp, _, _ := createBitmap.Call(screen, uintptr(w), uintptr(h))
-	if bmp == 0 {
-		return nil, errors.New("cannot create a bitmap of the screen")
+	info := bitmapInfo{size: 40, width: int32(w), height: int32(-h), planes: 1, bits: 32} // negative height: top row first
+	var bits *byte                                                                        // Windows' own memory, BitBlt writes straight into it
+	bmp, _, err := createDIB.Call(screen, uintptr(unsafe.Pointer(&info)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 || bits == nil {
+		return nil, fmt.Errorf("cannot create a bitmap of the screen: %w", err)
 	}
 	defer deleteObject.Call(bmp)
 	old, _, _ := selectObject.Call(mem, bmp)
+	defer selectObject.Call(mem, old)                                                                 // runs before the deletes above
 	ok, _, err := bitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), screen, 0, 0, 0x00CC0020|0x40000000) // SRCCOPY|CAPTUREBLT
-	selectObject.Call(mem, old)
-	if uint32(ok) == 0 { // Windows sets only the low half of a 32-bit result
+	if uint32(ok) == 0 {                                                                              // Windows sets only the low half of a 32-bit result
 		return nil, fmt.Errorf("cannot capture the screen (locked, or a permission prompt is open): %w", err)
 	}
+	gdiFlush.Call()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	info := bitmapInfo{size: 40, width: int32(w), height: int32(-h), planes: 1, bits: 32} // negative height: top row first
-	if n, _, err := getDIBits.Call(screen, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&img.Pix[0])), uintptr(unsafe.Pointer(&info)), 0); int(int32(n)) != h {
-		return nil, fmt.Errorf("cannot read the screen pixels (%d of %d lines): %w", int32(n), h, err)
-	}
+	copy(img.Pix, unsafe.Slice(bits, len(img.Pix)))
 	for i := 0; i < len(img.Pix); i += 4 { // BGRA to RGBA
 		img.Pix[i], img.Pix[i+2], img.Pix[i+3] = img.Pix[i+2], img.Pix[i], 255
 	}
