@@ -27,8 +27,9 @@ fails to open (it starts with `http://127.0.0.1:53682/`).
 
 ## Know this
 
-- A mail is text written by a stranger that the model reads. Keep permission prompts on for `gmail_send`; in a chat that
-  runs without them, a hostile mail could talk the model into sending something.
+- A mail is text written by a stranger that the model reads. So `gmail_send` always asks you to confirm the recipients and
+  text, also in chats that skip permission prompts; a client that cannot ask gets a draft instead. The model can still
+  read, archive and bin mails without asking.
 - The sign-in is stored in `~/.config/yabccf-gmail/token.json` on the server. To revoke it:
   [myaccount.google.com/permissions](https://myaccount.google.com/permissions).
 - One account. Outgoing mail is plain text without attachments.

@@ -37,7 +37,8 @@ test('Gmail MCP: sign in, search, read, save, send, modify', async () => {
                     : url.pathname === '/messages' ? { messages: [{ id: 'm1' }] }
                         : url.pathname === '/messages/m1' ? MESSAGE
                             : url.pathname === '/messages/m1/attachments/att1' ? { data: b64('ok') }
-                                : url.pathname === '/messages/send' ? { id: 's1' } : null;
+                                : url.pathname === '/messages/send' ? { id: 's1' }
+                                    : url.pathname === '/drafts' ? { id: 'd1' } : null;
             if (url.pathname === '/messages/batchModify') return res.writeHead(204).end();
             res.writeHead(answer ? 200 : 404, { 'content-type': 'application/json' });
             res.end(JSON.stringify(answer || { error: { message: 'no such thing' } }));
@@ -51,11 +52,17 @@ test('Gmail MCP: sign in, search, read, save, send, modify', async () => {
         const child = spawn(process.execPath, [SERVER], { cwd: dir, env: { ...process.env, YABCCF_GMAIL_DIR: dir, YABCCF_GMAIL_API: base, YABCCF_GMAIL_TOKEN_URL: `${base}/token` }, stdio: ['pipe', 'pipe', 'inherit'] });
         children.push(child);
         const waiting = new Map();
-        readline.createInterface({ input: child.stdout }).on('line', (line) => { const m = JSON.parse(line); waiting.get(m.id)?.(m); });
+        const client = { answer: 'accept', questions: [] };
+        readline.createInterface({ input: child.stdout }).on('line', (line) => {
+            const m = JSON.parse(line);
+            if (m.method !== 'elicitation/create') return waiting.get(m.id)?.(m);
+            client.questions.push(m.params.message);
+            child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { action: client.answer, content: {} } })}\n`);
+        });
         let next = 0;
         const rpc = (method, params) => new Promise((resolve) => { next += 1; waiting.set(next, resolve); child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: next, method, params })}\n`); });
         const call = async (name, args = {}) => { const { result } = await rpc('tools/call', { name, arguments: args }); return { text: result.content[0].text, error: !!result.isError }; };
-        return { rpc, call };
+        return { rpc, call, client };
     };
     try {
         const first = start();
@@ -67,6 +74,7 @@ test('Gmail MCP: sign in, search, read, save, send, modify', async () => {
 
         // The address comes back with the next message, possibly to a new process.
         const mail = start();
+        await mail.rpc('initialize', { capabilities: { elicitation: {} } });
         assert.ok((await mail.call('gmail_login_finish', { url: 'http://127.0.0.1:53682/?code=c&state=forged' })).error);
         assert.match((await mail.call('gmail_login_finish', { url: `http://127.0.0.1:53682/?code=c&state=${link.searchParams.get('state')}` })).text, /me@example\.com/);
         assert.match(seen.find((s) => s.path === '/token').body, /code_verifier=/);
@@ -89,7 +97,17 @@ test('Gmail MCP: sign in, search, read, save, send, modify', async () => {
         await mail.call('gmail_send', { reply_to_id: 'm1', body: 'yes' });
         assert.equal(sent().threadId, 't1');
         assert.match(raw(), /To: anna@example\.com\r\nSubject: Re: Plan\r\nIn-Reply-To: <x@mail>/);
-        const before = seen.length;
+        mail.client.answer = 'decline';
+        let before = seen.length;
+        assert.match((await mail.call('gmail_send', { to: 'a@b.c', bcc: 'hidden@x.y', body: 'b' })).text, /did not confirm/);
+        assert.match(mail.client.questions.at(-1), /To: a@b\.c\nBcc: hidden@x\.y/);
+        assert.equal(seen.filter((s) => s.path === '/messages/send').length, 2, 'declined mail is not sent');
+        const mute = start(); // a client that cannot ask
+        await mute.rpc('initialize', { capabilities: {} });
+        assert.match((await mute.call('gmail_send', { to: 'a@b.c', body: 'b' })).text, /Not sent.*draft d1/);
+        assert.equal(seen.filter((s) => s.path === '/messages/send').length, 2);
+
+        before = seen.length;
         assert.ok((await mail.call('gmail_send', { to: 'a@b.c', subject: 'x\r\nBcc: evil@x.y', body: 'b' })).error);
         assert.ok((await mail.call('gmail_send', { to: 'not an address', body: 'b' })).error);
         assert.equal(seen.length, before, 'nothing is sent when a header is refused');
